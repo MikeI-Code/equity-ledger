@@ -50,11 +50,20 @@ export async function stageFormationImport(store, keys, auth, companyId, body, n
 }
 
 // Called by the pending-import resolver: accept marks the staged documents filed, discard deletes them. Idempotent.
-export async function settleFormationBatch(store, keys, auth, companyId, importId, docIds, action, now = Date.now()) {
+// extraIds: documents the reviewer added while reviewing (stored as pending by the app, listed in the accept body). Only a pending
+// document that carries the formation marker is filed, and one whose bytes are already filed on the company is dropped (dedupe).
+export async function settleFormationBatch(store, keys, auth, companyId, importId, docIds, action, now = Date.now(), extraIds = []) {
   let filed = 0, dropped = 0;
-  for (const id of docIds || []) {
+  const staged = new Set(docIds || []);
+  const extra = action === 'accept' ? [...new Set((Array.isArray(extraIds) ? extraIds : []).map(String))].filter((id) => validId(id) && !staged.has(id)).slice(0, MAX_STAGED_DOCS) : [];
+  const filedHashes = new Set();
+  if (extra.length) for (const row of await store.listDocuments(companyId)) { if (staged.has(row.id) || extra.includes(row.id)) continue; const st = await documentStatus(store, keys, companyId, row.id); if (st && st.status === 'filed' && st.sha256) filedHashes.add(st.sha256); }
+  for (const id of [...(docIds || []), ...extra]) {
     const st = await documentStatus(store, keys, companyId, id);
     if (!st || st.status !== 'pending') continue;
+    if (!staged.has(id) && !st.formation) continue; // not part of a formation import: left alone
+    if (!staged.has(id) && st.sha256 && filedHashes.has(st.sha256)) { await store.deleteDocument(companyId, id); dropped++; continue; }
+    if (!staged.has(id) && st.sha256) filedHashes.add(st.sha256);
     if (action === 'accept') { await setDocumentStatus(store, keys, companyId, id, 'filed', now); filed++; }
     else { await store.deleteDocument(companyId, id); dropped++; }
   }

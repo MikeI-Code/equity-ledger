@@ -2665,7 +2665,7 @@ function formationCtx() {
   return {
     ...d, serverMode: serverMode(), companyId: cur?.id,
     stage: (body) => formationStage(cur.id, body),
-    accept: async (id) => { await acceptPendingImport(cur.id, id); refreshPendingImports(); },
+    accept: async (id, body) => { await acceptPendingImport(cur.id, id, body); refreshPendingImports(); },
     discard: async (id) => { await discardPendingImport(cur.id, id); refreshPendingImports(); },
     onDone: () => { uploads.key = null; refreshPendingImports?.(); render(); },
   };

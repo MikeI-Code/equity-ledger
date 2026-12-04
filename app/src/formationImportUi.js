@@ -53,6 +53,22 @@ async function readText(f, { ocr }) {
   try { const { extractText } = await import('./ocr.js'); return (await extractText(new File([f.bytes], f.name, { type: f.mime }))).text || ''; } catch { return ''; }
 }
 
+// The one place a pick becomes reviewed files: expand (folders, zips, nested zips), then drop duplicates, read and classify.
+async function expandPicked(picked) { return F.expandUpload(await toItems(picked)); }
+async function classifyUpload(ex, record, ctx, { ocr, extra = [], onProgress } = {}) {
+  const existing = [...(ctx.store ? await ctx.store.list().catch(() => []) : []), ...extra];
+  const { unique, duplicates } = F.dedupeFiles(ex.files, existing);
+  const files = [];
+  let n = 0;
+  for (const f of unique) {
+    onProgress?.(++n, unique.length);
+    const text = await readText(f, { ocr });
+    const cls = F.classifyFormationFile({ name: f.name, path: f.path, text, founders: record.founders });
+    files.push({ ...f, text, cls, type: cls.type, fields: cls.fields, hasText: cls.hasText });
+  }
+  return { files, duplicates, skipped: ex.skipped };
+}
+
 // ---------------------------------------------------------------------------------------------- building the review model
 // files: [{ name, path, paths, sources, folder, mime, size, sha256, bytes?, text, hasText, type, fields, docId? }]
 function describeFiles(record, files) {
@@ -89,13 +105,21 @@ function reconcileHtml(S) {
   const word = { update: 'vesting update', same: 'matches the ledger', conflict: 'different vesting on the ledger', 'share-mismatch': 'different share count' };
   return `<section class="card"><h2>Compared with the ledger</h2><ul class="docimp-items">${rows.map((r) => `<li class="${r.status === 'same' ? '' : 'docimp-conflict'}"><b>${esc(r.name)}</b> <span class="tag ${r.status === 'same' ? 'ok' : 'warn'}">${esc(word[r.status] || r.status)}</span><div class="muted">ledger: ${esc(r.ledger || 'no issuance')} / record: ${esc(r.record || '')}</div></li>`).join('')}</ul></section>`;
 }
+// the add-documents controls: the same inputs as the start screen (files or a zip, a folder, drag and drop)
+function addDocsHtml(S) {
+  return `<section class="card"><h2>Add documents</h2><p class="muted">PDFs or images, the zip the service gave you, a zip inside a zip, or the folder it was extracted to. They are matched to the staged record and filed when you accept. Nothing is stored until you do.</p>
+    <div class="fi-drop" data-fi-drop tabindex="0" role="group" aria-label="Drop files or a folder here" style="border:2px dashed var(--line);border-radius:var(--r-md);padding:var(--s3);text-align:center">Drop files or a folder here</div>
+    <div class="row"><label class="btn small">Choose files or a zip<input type="file" multiple accept="${ACCEPT}" data-fi-files hidden></label><label class="btn small">Choose a folder<input type="file" webkitdirectory directory multiple data-fi-folder hidden></label></div>
+    <label class="check"><input type="checkbox" data-fi-ocr ${S.ocr ? 'checked' : ''}> Also read scanned pages with text recognition (slow; the text layer of a PDF is always read)</label>
+    <p class="muted" data-fi-adding role="status">${esc(S.notice || '')}</p></section>`;
+}
 function docsHtml(S, canEdit) {
   if (!S.files.length) return `<section class="card"><h2>Documents</h2><p class="muted">No documents were added${S.record.documents.length ? ` (the record lists ${S.record.documents.length})` : ''}. You can still import the record; the checklist below shows what is missing.</p></section>`;
   const opts = (m) => `<option value="">Not in the record</option>${S.record.documents.map((d, i) => `<option value="${i}" ${m.recordIndex === i ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}`;
   const rows = S.files.map((f, i) => { const m = S.matches[i];
     return `<tr><td>${esc(f.name)}<div class="muted">${esc(f.path !== f.name ? f.path : '')}${f.paths?.length > 1 ? ` · also at ${esc(f.paths.filter((p) => p !== f.path).join(', '))}` : ''}</div></td>
       <td>${esc(DOC_TYPES[f.type] || 'Not recognised')}${f.hasText ? '' : '<div class="muted">no readable text</div>'}</td>
-      <td>${canEdit ? `<select data-fi-match="${i}" aria-label="Record entry for ${esc(f.name)}">${opts(m)}</select>` : esc(m.recordIndex != null ? S.record.documents[m.recordIndex].name : 'Not in the record')}${m.via ? `<div class="muted">matched by ${esc(VIA[m.via] || m.via)}</div>` : ''}${m.ambiguous ? '<div class="docimp-why">More than one entry fits. Choose one.</div>' : ''}${m.note && m.via !== 'name' ? `<div class="muted">${esc(m.note)}</div>` : ''}</td>
+      <td>${canEdit || !f.docId ? `<select data-fi-match="${i}" aria-label="Record entry for ${esc(f.name)}">${opts(m)}</select>` : esc(m.recordIndex != null ? S.record.documents[m.recordIndex].name : 'Not in the record')}${m.via ? `<div class="muted">matched by ${esc(VIA[m.via] || m.via)}</div>` : ''}${m.ambiguous ? '<div class="docimp-why">More than one entry fits. Choose one.</div>' : ''}${m.note && m.via !== 'name' ? `<div class="muted">${esc(m.note)}</div>` : ''}</td>
       <td>${esc(S.links?.[i] || '')}</td></tr>`; }).join('');
   const dups = S.duplicates?.length ? `<p class="muted">${S.duplicates.length} file${S.duplicates.length === 1 ? ' was' : 's were'} left out as duplicates: ${esc(S.duplicates.map((d) => `${d.name} (${d.reason}${d.of ? ' of ' + d.of : ''})`).join('; '))}.</p>` : '';
   const skipped = S.skipped?.length ? `<details><summary>${S.skipped.length} other file${S.skipped.length === 1 ? '' : 's'} ignored</summary><ul>${S.skipped.map((s) => `<li>${esc(s.path)}: ${esc(s.reason)}</li>`).join('')}</ul></details>` : '';
@@ -140,7 +164,7 @@ function mountReview(layer, root, S, ctx, { staged = null } = {}) {
   const paint = () => {
     S.links = S.files.map((f, i) => { const k = checkFiles(S.record, [f], [S.matches[i]])[0]; const l = F.resolveDocLinks(ctx.getData(), S.record, { founderKey: k.founderKey }); const h = (ctx.getData().stakeholders || []).find((x) => x.id === l.stakeholders[0]); return h ? h.name + (l.ledger.length ? ' and their issuance' : '') : 'Not linked yet (the stakeholder is created when you apply)'; });
     const n = selectedIds(S).size;
-    root.innerHTML = `${S.head || ''}<p class="muted">${esc(PRIVACY)}</p>${recordHtml(S)}${reconcileHtml(S)}${docsHtml(S, canEdit)}
+    root.innerHTML = `${S.head || ''}<p class="muted">${esc(PRIVACY)}</p>${recordHtml(S)}${reconcileHtml(S)}${docsHtml(S, canEdit)}${staged ? addDocsHtml(S) : ''}
       <section class="card"><h2>What would change</h2><p class="muted">Nothing changes until you press the button below. Ledger entries and conflicts ask again. Founder shares are listed with a price of $0 because the record has no price: check them against the purchase agreements.</p><div data-fi-proposal>${proposalHtml(S.proposal, selectedIds(S), S.record.warnings || [])}</div></section>
       ${checklistHtml(S)}
       <div class="row"><button type="button" class="btn primary" data-fi-apply>${n ? `Apply ${n} change${n === 1 ? '' : 's'} and file the documents` : 'File the documents'}</button>${staged ? '<button type="button" class="btn danger ghost" data-fi-discard>Discard this import</button>' : ''}<button type="button" class="btn" data-ui="close">Cancel</button></div><p class="error" data-fi-err role="alert"></p>`;
@@ -153,7 +177,43 @@ function mountReview(layer, root, S, ctx, { staged = null } = {}) {
     if (t.matches('[data-di-item]')) { S.touched.set(t.dataset.diItem, t.checked); paint(); return; }
     if (t.matches('[data-fi-inc]')) { S.overrides.incorporated = /^\d{4}-\d{2}-\d{2}$/.test(t.value) ? t.value : undefined; reprop(); return; }
     if (t.matches('[data-fi-pool]')) { const v = String(t.value).replace(/[,\s]/g, ''); S.overrides.poolShares = /^\d+$/.test(v) ? Number(v) : undefined; reprop(); return; }
+    if (t.matches('[data-fi-ocr]')) { S.ocr = t.checked; return; }
+    if (t.matches('[data-fi-files]') || t.matches('[data-fi-folder]')) { const l = fromInput(t.files); t.value = ''; if (staged) addDocs(l); return; }
     if (t.matches('[data-fi-match]')) { const i = Number(t.dataset.fiMatch); F.assignMatch(S.matches, i, t.value === '' ? null : Number(t.value), S.record); recompute(S, ctx); paint(); }
+  });
+  // documents added while reviewing a staged import: matched to the staged record, stored (pending) only when the import is accepted
+  async function addDocs(picked) {
+    if (S.busy || !picked.length) return;
+    S.busy = true; err('');
+    const note = (m) => { S.notice = m; const e = root.querySelector('[data-fi-adding]'); if (e) e.textContent = m; };
+    try {
+      note('Reading…');
+      const ex = await expandPicked(picked);
+      const notes = [];
+      if (ex.jsons.length) {
+        let same = false;
+        if (ex.jsons.length === 1) { try { const r = F.parseFormationRecord(new TextDecoder().decode(ex.jsons[0].bytes)).record; same = JSON.stringify(r.founders.map((f) => [f.name, f.shares])) === JSON.stringify(S.record.founders.map((f) => [f.name, f.shares])) && r.company.legalName === S.record.company.legalName; } catch { /* not a record */ } }
+        notes.push(`${ex.jsons.length} JSON file${ex.jsons.length === 1 ? ' was' : 's were'} ignored: the record is already staged${ex.jsons.length === 1 && !same ? ' and this one differs from it (to use a different record, discard this import and start a new one)' : ''}.`);
+      }
+      const r = await classifyUpload(ex, S.record, ctx, { ocr: S.ocr, extra: S.files, onProgress: (i, n) => note(`Reading ${i} of ${n}…`) });
+      const prior = S.matches.map((m) => m.recordIndex);
+      r.files.forEach((f) => { f.fresh = true; });
+      S.files.push(...r.files);
+      S.duplicates = [...(S.duplicates || []), ...r.duplicates]; S.skipped = [...(S.skipped || []), ...(r.skipped || [])];
+      S.matches = describeFiles(S.record, S.files);
+      prior.forEach((ri, i) => F.assignMatch(S.matches, i, ri, S.record));
+      recompute(S, ctx);
+      notes.unshift(`${r.files.length} document${r.files.length === 1 ? '' : 's'} added.`);
+      S.notice = notes.join(' ');
+      paint();
+    } catch (e) { note(''); err(e instanceof F.FormationError ? e.message : 'Could not read the documents: ' + (e?.message || e)); }
+    S.busy = false;
+  }
+  layer.addEventListener('dragover', (ev) => { if (staged && ev.target.closest?.('[data-fi-drop]')) ev.preventDefault(); });
+  layer.addEventListener('drop', async (ev) => {
+    if (!staged || !ev.target.closest?.('[data-fi-drop]')) return;
+    ev.preventDefault();
+    try { await addDocs(await filesFromDrop(ev.dataTransfer)); } catch (e) { err('Could not read what was dropped: ' + (e?.message || e)); }
   });
   layer.addEventListener('click', async (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
@@ -166,9 +226,20 @@ function mountReview(layer, root, S, ctx, { staged = null } = {}) {
     S.busy = true; b.disabled = true; err('');
     try {
       if (staged) {
-        const docIds = S.files.map((f) => f.docId);
-        if (!(await applySelected(S, ctx, staged.id, docIds))) { S.busy = false; b.disabled = false; return; }
-        try { await staged.accept(); } catch (e) { toast('The changes were applied, but the import could not be marked accepted: ' + (e?.message || e), 'error'); }
+        // documents added in this review are stored now (pending) and filed by the server on accept; removed again if nothing is applied
+        const stored = [];
+        let docIds;
+        try {
+          for (let i = 0; i < S.files.length; i++) { const f = S.files[i]; if (f.docId) continue; f.docId = newDocId(); const rec = fileRecord(S, f, i, ctx, 'pending'); rec.formation.importId = staged.id; await ctx.store.put(rec, f.bytes.buffer.slice(f.bytes.byteOffset, f.bytes.byteOffset + f.bytes.byteLength)); stored.push(f.docId); }
+          docIds = S.files.map((f) => f.docId);
+          if (!(await applySelected(S, ctx, staged.id, docIds))) throw Object.assign(new Error('Cancelled.'), { cancelled: true });
+        } catch (e) {
+          for (const id of stored) { try { await ctx.store.remove(id); } catch { /* only a pending file */ } }
+          S.files.forEach((f) => { if (stored.includes(f.docId)) delete f.docId; });
+          if (e.cancelled) { S.busy = false; b.disabled = false; return; }
+          throw e;
+        }
+        try { await staged.accept({ docIds: stored }); } catch (e) { toast('The changes were applied, but the import could not be marked accepted: ' + (e?.message || e), 'error'); }
       } else await saveNew(S, ctx);
       closeOverlays(); toast(`Formation import done: ${S.files.length} document${S.files.length === 1 ? '' : 's'} filed.`); ctx.onDone?.();
     } catch (e) { err(e?.message || 'The import could not be completed.'); }
@@ -228,23 +299,13 @@ export function openFormationImport(ctx) {
     S.busy = true; err('');
     root.querySelector('[data-fi-go]').disabled = true;
     try {
-      const items = await toItems(S.picked);
-      const ex = await F.expandUpload(items);
+      const ex = await expandPicked(S.picked);
       let recordSource = S.recordText.trim();
       if (!recordSource && ex.jsons.length === 1) recordSource = new TextDecoder().decode(ex.jsons[0].bytes);
       else if (!recordSource && ex.jsons.length > 1) throw new F.FormationError(`${ex.jsons.length} JSON files were found. Paste or choose the one that is the formation record.`);
       if (!recordSource) throw new F.FormationError('Paste the record, or choose its JSON file.');
       const { record, warnings } = F.parseFormationRecord(recordSource); record.warnings = warnings;
-      const existing = ctx.store ? await ctx.store.list().catch(() => []) : [];
-      const { unique, duplicates } = F.dedupeFiles(ex.files, existing);
-      const files = [];
-      let n = 0;
-      for (const f of unique) {
-        root.querySelector('[data-fi-go]').textContent = `Reading ${++n} of ${unique.length}…`;
-        const text = await readText(f, { ocr: S.ocr });
-        const cls = F.classifyFormationFile({ name: f.name, path: f.path, text, founders: record.founders });
-        files.push({ ...f, text, cls, type: cls.type, fields: cls.fields, hasText: cls.hasText });
-      }
+      const { files, duplicates } = await classifyUpload(ex, record, ctx, { ocr: S.ocr, onProgress: (i, n) => { root.querySelector('[data-fi-go]').textContent = `Reading ${i} of ${n}…`; } });
       Object.assign(S, { record, files, duplicates, skipped: ex.skipped });
       S.matches = describeFiles(record, files);
       recompute(S, ctx);
@@ -288,10 +349,10 @@ export async function openFormationReview(ctx, pending) {
     S.matches = F.matchFiles(record, S.files.map((f) => ({ name: f.name, path: f.path, text: f.text, classification: f.cls })));
     (pending.payload.docs || []).forEach((d, i) => { if (Number.isInteger(d.recordIndex) && record.documents[d.recordIndex]) F.assignMatch(S.matches, i, d.recordIndex, record); });
     recompute(S, ctx);
-    S.head = `<p class="muted">Staged ${pending.by ? 'by ' + esc(pending.by) : ''}${pending.via ? ' (' + esc(pending.via) + ')' : ''}. ${S.files.length ? '' : 'It has no documents: only the record was staged.'}</p>`;
+    S.head = `<p class="muted">Staged ${pending.by ? 'by ' + esc(pending.by) : ''}${pending.via ? ' (' + esc(pending.via) + ')' : ''}. ${S.files.length ? '' : 'Only the record was staged: add the document files below, or accept it without documents.'}</p>`;
     root.removeAttribute('data-fi-root'); root.innerHTML = '<div data-fi-root></div>';
     const inner = root.querySelector('[data-fi-root]');
-    mountReview(layer, inner, S, ctx, { staged: { id: pending.id, fixed: true, accept: () => ctx.accept(pending.id), discard: () => ctx.discard(pending.id) } });
+    mountReview(layer, inner, S, ctx, { staged: { id: pending.id, fixed: true, accept: (body) => ctx.accept(pending.id, body), discard: () => ctx.discard(pending.id) } });
   } catch (e) { root.innerHTML = `<p class="error" role="alert">${esc(e?.message || 'Could not open this import.')}</p>`; }
   return layer;
 }

@@ -111,7 +111,7 @@ export async function resolvePendingImport(store, auth, companyId, id, action, n
   if (p && p.meta.kind === 'formation') {
     // a staged formation import's documents were stored with status 'pending': accept files them, discard deletes them
     const { settleFormationBatch } = await import('./formationImport.js');
-    await settleFormationBatch(store, keys, auth, companyId, p.id, p.meta.formationDocIds || [], action === 'accept' ? 'accept' : 'discard', now);
+    await settleFormationBatch(store, keys, auth, companyId, p.id, p.meta.formationDocIds || [], action === 'accept' ? 'accept' : 'discard', now, action === 'accept' ? body?.docIds : []);
   }
   if (!p || !(await store.deletePending(companyId, p.id))) throw new AccountError(404, 'not_found', 'Pending import not found. It may have been accepted or discarded already.');
   await audit(store, { companyId, userId: auth.user.id, action: action === 'accept' ? 'mcp.import_accepted' : 'mcp.import_discarded', detail: { importId: p.id, kind: p.meta.kind, target: p.meta.target, via: p.meta.tokenName || '', counts: p.meta.counts || {} } }, now);

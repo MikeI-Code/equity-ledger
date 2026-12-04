@@ -501,6 +501,32 @@ const imps = (await A.call('GET', `/companies/${CO_ID}/imports`)).body.imports;
 r = await A.call('DELETE', `/companies/${CO_ID}/imports/${imps[0].id}`);
 assert(r.status === 200 && !(await A.call('GET', `/companies/${CO_ID}/documents`)).body.documents.some((d) => d.id === d4.id), 'discard: the staged documents are deleted with the import');
 assert(JSON.stringify(await dataOf()) === before, 'accept and discard on the server do not themselves change the cap table (the app applies the reviewed changes)');
+// a record-only staged import (what the MCP tool stages) gains documents in the review: the app stores them as pending and lists them on accept
+{
+  const pdfNew1 = await pdf(['Added in review one']), pdfNew2 = await pdf(['Added in review two']);
+  r = await A.call('POST', `/companies/${CO_ID}/formation-imports/stage`, { record: minimal, docs: [] });
+  const RO = r.body.importId;
+  assert(r.status === 200 && r.body.counts.documents === 0, 'record only: staged with no documents');
+  const n1 = await putPending(A, 'Added One.pdf', pdfNew1), n2 = await putPending(A, 'Added Two.pdf', pdfNew2);
+  const dupe = await putPending(A, 'Bylaws copy.pdf', pdfA); // the same bytes as d1, which is already filed
+  const stray = await putPending(A, 'Stray.pdf', pdfC, { formation: undefined }); // pending, but not part of any formation import
+  const statusOf = async (id) => (await A.call('GET', `/companies/${CO_ID}/documents`)).body.documents.find((d) => d.id === id)?.status;
+  r = await A.call('POST', `/companies/${CO_ID}/imports/${RO}/accept`, { docIds: [n1.id, n2.id, dupe.id, stray.id, 'not a valid id'] });
+  assert(r.status === 200 && (await statusOf(n1.id)) === 'filed' && (await statusOf(n2.id)) === 'filed', 'record only: documents added during review are filed on accept, not left pending');
+  assert((await statusOf(dupe.id)) === undefined && (await statusOf(d1.id)) === 'filed', 'record only: a document whose bytes are already filed is dropped (dedupe still applies)');
+  assert((await statusOf(stray.id)) === 'pending', 'record only: a pending document that belongs to no formation import is not filed by being listed');
+  assert((await A.call('GET', `/companies/${CO_ID}/imports`)).body.imports.every((i) => i.id !== RO), 'record only: the import is marked accepted (removed from pending)');
+  // discard: nothing the review would add is filed or kept
+  const filedBefore = (await A.call('GET', `/companies/${CO_ID}/documents`)).body.documents.filter((d) => d.status === 'filed').map((d) => d.id).sort().join();
+  r = await A.call('POST', `/companies/${CO_ID}/formation-imports/stage`, { record: minimal, docs: [] });
+  const RO2 = r.body.importId;
+  const n3 = await putPending(A, 'Never accepted.pdf', await pdf(['Added then discarded']));
+  r = await A.call('DELETE', `/companies/${CO_ID}/imports/${RO2}`, { docIds: [n3.id] });
+  const filedAfter = (await A.call('GET', `/companies/${CO_ID}/documents`)).body.documents.filter((d) => d.status === 'filed').map((d) => d.id).sort().join();
+  assert(r.status === 200 && filedAfter === filedBefore && (await statusOf(n3.id)) === 'pending', 'record only: discard files nothing, even if document ids are sent');
+  assert((await A.call('GET', `/companies/${CO_ID}/imports`)).body.imports.every((i) => i.id !== RO2), 'record only: discard removes the staged import');
+  assert(JSON.stringify(await dataOf()) === before, 'record only: the server still does not change the cap table');
+}
 // audit
 { const audits = Object.values(store.d.audit || {}).flat?.() || []; const acts = JSON.stringify(store.d); assert(/formation_import\.staged/.test(acts) && /formation_import\.filed/.test(acts) && /formation_import\.discarded/.test(acts), 'audit: staging, filing and discarding are recorded'); }
 
