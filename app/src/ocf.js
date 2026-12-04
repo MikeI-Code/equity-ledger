@@ -119,9 +119,9 @@ export function toOCF(data, { asOf } = {}) {
   }
   if (asOf) for (let i = tx.length - 1; i >= 0; i--) if (tx[i].date > asOf) tx.splice(i, 1);
 
-  // Valuations from data.fmvs. UNCERTAIN: valuation_type '409A'; stock_class_id should be the common class.
+  // Valuations from data.fmvs. Board determinations and internal estimates are not 409A valuations, so they are not exported as one. UNCERTAIN: valuation_type '409A'; stock_class_id should be the common class.
   const common = data.classes.find(c => c.kind === 'common');
-  const valuations = (data.fmvs || []).map(v => ({ object_type: 'VALUATION', id: v.id, provider: v.source || undefined, effective_date: v.date, price_per_share: money(v.value), stock_class_id: common?.id, valuation_type: '409A' }));
+  const valuations = (data.fmvs || []).filter(v => v.type !== 'board' && v.type !== 'internal').map(v => ({ object_type: 'VALUATION', id: v.id, provider: v.source || undefined, effective_date: v.date, price_per_share: money(v.value), stock_class_id: common?.id, valuation_type: '409A' }));
 
   const files = {};
   const wrap = (file_type, items) => ({ file_type, items });

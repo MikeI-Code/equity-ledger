@@ -752,10 +752,13 @@ export function healthChecks(data, state) {
 // ---------- Compliance & tax ----------
 // 409A / fair market value records: data.fmvs = [{ id, date, value, source }].
 // A value is treated as current for 12 months, unless a priced round closes after it.
+// Records made by the valuation workbench carry a `type` ('independent' | 'board' | 'internal'). An independent appraisal
+// stays current for 12 months from its report date; every other record (and older records with no type) from its date.
+export const fmvExpiry = (f) => addMonths(f.type === 'independent' && f.reportDate ? f.reportDate : f.date, 12);
 export function fmvAt(data, date) {
   const list = (data.fmvs || []).filter(f => f.date <= date).sort((a, b) => b.date.localeCompare(a.date));
   const f = list[0]; if (!f) return null;
-  const expires = addMonths(f.date, 12);
+  const expires = fmvExpiry(f);
   const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
   const roundAfter = data.ledger.find(t => t.type === 'issue' && pref.has(t.classId) && t.date > f.date && t.date <= date);
   return { ...f, expires, expired: date > expires, roundAfter: roundAfter ? roundAfter.date : null, valid: date <= expires && !roundAfter };
@@ -774,7 +777,7 @@ export function fmvHistory(data, asOf) {
     const lastPref = [...prefIssues].reverse().find(t => t.date <= f.date);
     const prefPrice = lastPref ? (+lastPref.price || +data.classes.find(c => c.id === lastPref.classId)?.issuePrice || 0) : 0;
     const next = list[i + 1];
-    const expires = addMonths(f.date, 12);
+    const expires = fmvExpiry(f);
     const round = prefIssues.find(t => t.date > f.date);
     const stops = [next && { date: next.date, why: 'replaced by a newer value' }, round && { date: round.date, why: 'priced round closed' }, { date: expires, why: '12 months passed' }]
       .filter(Boolean).sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -788,11 +791,16 @@ export function fmvHistory(data, asOf) {
   });
 }
 
-// Standard normal CDF (Abramowitz–Stegun 7.1.26 approximation via erf).
-function normCdf(x) {
-  const t = 1 / (1 + 0.3275911 * Math.abs(x) / Math.SQRT2);
-  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x / 2);
-  return x >= 0 ? (1 + y) / 2 : (1 - y) / 2;
+// Standard normal CDF to about 1e-15: erf from the series erf(z) = 2/sqrt(pi) * exp(-z^2) * sum 2^n z^(2n+1) / (2n+1)!!
+// (all terms positive, so no cancellation), accurate for |z| below about 6.5.
+export function normCdf(x) {
+  if (x === Infinity) return 1; if (x === -Infinity) return 0;
+  const z = Math.abs(x) / Math.SQRT2;
+  if (z > 6.5) return x > 0 ? 1 : 0;
+  let term = z, sum = z;
+  for (let n = 1; n < 400; n++) { term *= 2 * z * z / (2 * n + 1); sum += term; if (term < sum * 1e-17) break; }
+  const erf = 2 / Math.sqrt(Math.PI) * Math.exp(-z * z) * sum;
+  return x >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
 }
 export function blackScholesCall(S, K, T, r, sigma) {
   if (T <= 0 || sigma <= 0) return Math.max(0, S - K * Math.exp(-r * T));
