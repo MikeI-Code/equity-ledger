@@ -73,11 +73,14 @@ export function filterEntries(entries, f = {}) {
 
 // ------------------------------------------------------------------------------------------------ presets
 // A preset chooses a starting set of documents from the catalog; the owner can change it before building.
+export const FORMATION_DOCS_PRESET = 'formation-docs';
 export const PRESETS = [
   { id: DATA_ROOM_PRESET, name: 'Investor data room', purpose: 'Investor due diligence', blurb: 'Ownership summary, funding history, incumbency, SAFE and note terms, your agreements, and the ownership table.',
     pick: (es) => es.filter(e => ['gen:ownership', 'gen:rounds', 'gen:incumbency', 'rep:captable'].includes(e.ref) || /^gen:(safe|doc):/.test(e.ref)).map(e => e.ref) },
   { id: 'formation', name: 'Corporate formation', purpose: 'Corporate formation records for counsel', blurb: 'Charter, bylaws, consents, founder stock paperwork and the other formation records on file.',
     pick: (es) => es.filter(e => e.formation && !e.sensitive).map(e => e.ref) },
+  { id: FORMATION_DOCS_PRESET, name: 'Formation documents', purpose: 'Formation documents for counsel or diligence', blurb: 'The documents filed by a formation provider import (certificate of incorporation, bylaws, consents, founder stock paperwork, 83(b) election and proof of filing). Documents carrying the company EIN are left out unless you tick the EIN box. 83(b) elections can carry a personal taxpayer ID: look before you share.',
+    pick: (es) => es.filter(e => e.source === 'upload' && e.formation && !e.sensitive).map(e => e.ref) },
   { id: 'signed', name: 'All signed documents', purpose: 'Signed documents and certificates', blurb: 'Every completed signed document with its certificate of completion.',
     pick: (es) => es.filter(e => e.signed).map(e => e.ref) },
   { id: 'blank', name: 'Choose my own', purpose: '', blurb: 'Start empty and pick documents one by one.', pick: () => [] },

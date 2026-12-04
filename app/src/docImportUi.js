@@ -17,7 +17,7 @@ const ACCEPT_ATTR = '.pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const when = (ms) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 const size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-const KIND_TITLE = { stakeholder: 'New stakeholders', class: 'Share classes', pool: 'Equity plans', profile: 'Company profile', draft: 'Draft sets (reviewed before anything is issued)', ledger: 'Ledger entries', election: '83(b) election', task: 'Deadlines', fmv: 'Valuations', signatory: 'Signatories', check: 'To check' };
+const KIND_TITLE = { stakeholder: 'New stakeholders', class: 'Share classes', pool: 'Equity plans', profile: 'Company profile', draft: 'Draft sets (reviewed before anything is issued)', ledger: 'Ledger entries', election: '83(b) election', task: 'Deadlines', fmv: 'Valuations', signatory: 'Signatories', director: 'Directors', check: 'To check' };
 const fmtValue = (name, v) => v === true ? 'yes' : v === false ? 'no' : isSensitiveField(name) ? String(maskValue(name, v)) : String(v ?? '');
 
 // ---------------------------------------------------------------------------------------------- shared pieces

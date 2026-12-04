@@ -9,6 +9,7 @@
 //           csv(name)             -> string          'captable' | 'ledger' | 'stakeholders'
 //           ocf()                 -> string          the OCF export as JSON text
 //           uploads               -> [{ id, filename, mime, type, typeLabel, uploadedAt }] | null
+//                                    formation: true for a document filed by the formation import (FORMATION-IMPORT.md); holderIds: the stakeholders it is linked to
 //           loadUpload(id)        -> Uint8Array      the original, byte for byte
 //           envelopes             -> [{ id, docRef, title, status, completedAt, files? }]
 //           loadSigned(id, kind)  -> Uint8Array,     kind: 'signed' | 'certificate'
@@ -23,8 +24,8 @@ export const roundKey = (r) => `${r.kind}|${r.date}|${r.name}`;
 export const roundOptions = (data) => fundingRounds(data).map(r => ({ key: roundKey(r), label: `${r.name} (${r.date})` }));
 
 // Document types that are corporate formation records, and the ones that exist to carry the company EIN.
-const FORMATION_TYPES = new Set(['ein_notice', 'ein_verification', 'agent_designation', 'charter', 'charter_amendment', 'franchise_tax', 'bylaws', 'written_consent', 'stock_purchase', 'election_83b']);
-const EIN_TYPES = new Set(['ein_notice', 'ein_verification']);
+const FORMATION_TYPES = new Set(['ein_notice', 'ein_verification', 'agent_designation', 'charter', 'charter_amendment', 'franchise_tax', 'bylaws', 'written_consent', 'stock_purchase', 'election_83b', 'ss4', 'form_8821', 'incorporator_consent', 'secretary_certificate', 'ciiaa', 'indemnification', 'escrow_instructions', 'stock_assignment', 'stock_certificate', 'proof_83b']);
+const EIN_TYPES = new Set(['ein_notice', 'ein_verification', 'ss4', 'form_8821']);
 const MIME_EXT = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' };
 const extOf = (name, mime) => (/\.(pdf|png|jpe?g)$/i.exec(String(name || ''))?.[1] || MIME_EXT[mime] || 'bin').toLowerCase().replace('jpeg', 'jpg');
 const stem = (name) => String(name || '').replace(/\.[A-Za-z0-9]{1,5}$/, '');
@@ -61,7 +62,7 @@ export function buildCatalog(ctx) {
   // ---- uploaded originals: byte for byte
   for (const u of ctx.uploads || []) {
     const known = u.type && u.type !== 'unknown';
-    add({ ref: 'up:' + u.id, source: 'upload', group: 'Uploaded documents', title: known ? `${u.typeLabel || u.type} - ${stem(u.filename)}` : stem(u.filename) || 'Uploaded document', ext: extOf(u.filename, u.mime), mime: u.mime || 'application/octet-stream',
+    add({ ref: 'up:' + u.id, source: 'upload', group: u.formation ? 'Formation documents' : 'Uploaded documents', holderIds: u.holderIds || [], fromFormation: !!u.formation, title: known ? `${u.typeLabel || u.type} - ${stem(u.filename)}` : stem(u.filename) || 'Uploaded document', ext: extOf(u.filename, u.mime), mime: u.mime || 'application/octet-stream',
       date: dateOf(u.uploadedAt), formation: FORMATION_TYPES.has(u.type), sensitive: EIN_TYPES.has(u.type) ? 'ein' : null, load: () => ctx.loadUpload(u.id) });
   }
 

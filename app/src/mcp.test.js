@@ -97,7 +97,7 @@ const MH = { 'mcp-protocol-version': '2026-07-28' };
 r = await rpc('server/discover', { _meta: META }, { headers: { ...MH, 'mcp-method': 'server/discover' } });
 assert(r.status === 200 && r.body.result.resultType === 'complete' && r.body.result.supportedVersions.join() === SUPPORTED_VERSIONS.join() && r.body.result._meta['io.modelcontextprotocol/serverInfo'].name === 'equity-ledger', 'server/discover (2026-07-28)');
 r = await rpc('tools/list', { _meta: META }, { headers: { ...MH, 'mcp-method': 'tools/list' } });
-assert(r.status === 200 && r.body.result.resultType === 'complete' && r.body.result.tools.length === 10, 'tools/list with per-request _meta and headers');
+assert(r.status === 200 && r.body.result.resultType === 'complete' && r.body.result.tools.length === 12, 'tools/list with per-request _meta and headers');
 r = await rpc('tools/list', { _meta: META }, { headers: { ...MH, 'mcp-method': 'tools/call' } });
 assert(r.status === 400 && r.body.error.code === -32020, 'Mcp-Method that differs from the body: 400 / -32020');
 r = await rpc('tools/list', { _meta: META }, { headers: { 'mcp-method': 'tools/list' } });
@@ -119,8 +119,8 @@ assert((await post([])).status === 400, 'empty batch refused');
 // ================= tools/list =================
 r = await rpc('tools/list');
 const tools = r.body.result.tools;
-const NAMES = ['get_company', 'get_cap_table', 'list_stakeholders', 'list_securities', 'get_ledger', 'list_documents', 'export_ocf', 'preview_import_ocf', 'stage_import_ocf', 'stage_entries'];
-assert(tools.map(t => t.name).join() === NAMES.join(), 'tools/list: the ten tools, in a stable order');
+const NAMES = ['get_company', 'get_cap_table', 'list_stakeholders', 'list_securities', 'get_ledger', 'list_documents', 'export_ocf', 'preview_import_ocf', 'stage_import_ocf', 'stage_entries', 'preview_formation_record', 'stage_formation_record'];
+assert(tools.map(t => t.name).join() === NAMES.join(), 'tools/list: the twelve tools, in a stable order');
 assert(tools.every(t => /^[A-Za-z0-9_.-]{1,128}$/.test(t.name) && t.description.length > 40 && t.inputSchema.type === 'object' && t.annotations && typeof t.annotations.readOnlyHint === 'boolean'), 'every tool has a valid name, description, object inputSchema and annotations');
 const T = Object.fromEntries(tools.map(t => [t.name, t]));
 assert(T.get_cap_table.inputSchema.properties.by.enum.join() === 'holder,class' && T.get_cap_table.inputSchema.properties.asOf.pattern, 'get_cap_table schema: asOf and by');
@@ -131,7 +131,7 @@ const ent = T.stage_entries.inputSchema.properties.entries.items.oneOf;
 assert(T.stage_entries.inputSchema.required.join() === 'entries' && ent.length === 13 && ent.every(s => s.additionalProperties === false && s.required.includes('id') && s.required.includes('date')) && ent.some(s => s.properties.type.const === 'transfer' && s.required.includes('certId')), 'stage_entries schema documents every entry type strictly');
 assert(['stage_import_ocf', 'stage_entries'].every(n => /never change the cap table/i.test(T[n].description) && T[n].annotations.readOnlyHint === false && T[n].annotations.destructiveHint === false) && /changes nothing/i.test(T.preview_import_ocf.description), 'draft tool descriptions say plainly that nothing changes until a person approves');
 assert(T.export_ocf.annotations.readOnlyHint && T.get_ledger.annotations.readOnlyHint, 'read tools are annotated read-only');
-assert((await rpc('tools/list', undefined, { token: TREAD })).body.result.tools.map(t => t.name).join() === NAMES.slice(0, 8).join(), 'a read-only token is not offered the draft tools');
+assert((await rpc('tools/list', undefined, { token: TREAD })).body.result.tools.map(t => t.name).join() === NAMES.filter(n => !n.startsWith('stage_')).join(), 'a read-only token is not offered the draft tools');
 
 // ================= auth failures =================
 r = await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { token: null });
@@ -166,7 +166,7 @@ assert(r.err === true && /read-only/.test(r.text), 'a viewer token cannot stage'
 const demote = (await mk(B, CO, 'draft')).body.token;
 await store.putMembership({ userId: await uidOf('bob@x.test'), companyId: CO, role: 'viewer', createdAt: NOW });
 r = await call('stage_entries', { entries: [] }, { token: demote });
-assert(r.err === true && /no longer allows/.test(r.text) && (await rpc('tools/list', undefined, { token: demote })).body.result.tools.length === 8, 'a draft token cannot exceed the member\'s current role: demoted to viewer, drafting stops and the tools disappear');
+assert(r.err === true && /no longer allows/.test(r.text) && (await rpc('tools/list', undefined, { token: demote })).body.result.tools.length === 9, 'a draft token cannot exceed the member\'s current role: demoted to viewer, drafting stops and the tools disappear');
 assert((await call('get_company', {}, { token: demote })).sc.access.canStageDrafts === false, 'and get_company says so');
 await store.putMembership({ userId: await uidOf('bob@x.test'), companyId: CO, role: 'admin', createdAt: NOW });
 assert((await V.call('GET', `/companies/${CO}/imports`)).status === 403, 'viewers cannot list pending imports in the app');

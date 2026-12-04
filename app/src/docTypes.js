@@ -26,6 +26,16 @@ export const DOC_TYPES = {
   stock_purchase: 'Restricted or founder stock purchase agreement',
   election_83b: 'Section 83(b) election',
   safe: 'YC post-money SAFE',
+  ss4: 'Form SS-4 (application for an EIN)',
+  form_8821: 'Form 8821 (tax information authorization)',
+  incorporator_consent: 'Action by written consent of the sole incorporator',
+  secretary_certificate: 'Certificate of the secretary',
+  ciiaa: 'Confidential information and invention assignment agreement',
+  indemnification: 'Indemnification agreement',
+  escrow_instructions: 'Joint escrow instructions',
+  stock_assignment: 'Stock assignment separate from certificate',
+  stock_certificate: 'Stock certificate',
+  proof_83b: 'Proof of 83(b) election filing',
   unknown: 'Unrecognised document',
 };
 export const TYPE_IDS = Object.keys(DOC_TYPES);
@@ -60,13 +70,14 @@ const NUMTOK = '(?:[A-Za-z]+(?:-[A-Za-z]+)?\\s*\\(\\d{1,3}\\)|one|two|three|four
 const intOf = (s) => { const p = String(s).match(/\((\d{1,3})\)/); if (p) return +p[1]; const w = String(s).trim().toLowerCase(); return NUMWORDS[w] ?? (/^\d+$/.test(w) ? +w : NaN); };
 const toNum = (s) => Number(String(s).replace(/[$,\s]/g, ''));
 const clip = (s) => { s = String(s).replace(/^\s+|\s+$/g, ''); return s.length > 260 ? s.slice(0, 260) : s; };
-const NAME = "[A-Z][A-Za-z.'’-]+(?: [A-Z][A-Za-z.'’-]+){0,3}";
+// a person's name: capitalised words, stopping at a label that follows it when the text has lost its line breaks ("Maren Holt Dated: ...")
+const NAME = "[A-Z][A-Za-z.'’-]+(?: (?!(?:Dated|Date|Type|Tax|Taxpayer|RESOLVED|FURTHER|Address|Reason|Status|Mailed|Tracking|Closing|Effective|Form|Section|Sender|Appointee|Name|Title|Signature|By|Its|Witness|Email)\\b)[A-Z][A-Za-z.'’-]+){0,3}";
 // the leading capitalized words of a captured string, at most four: a person or entity name
 const pn = (s) => { const out = []; for (const w of String(s || '').trim().split(/\s+/)) { if (!/^[A-Z]/.test(w)) break; out.push(w); if (out.length === 4) break; } return out.join(' ').replace(/,$/, ''); };
 const STOP_NAME = /^(?:The|This|Corporation|Company|Board|Stockholders?|Purchaser|Investor|Section|Article|Schedule)\b/;
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', DC: 'District of Columbia' };
+export const STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', DC: 'District of Columbia' };
 
 // Collects fields. add(name, value, source, confidence): source is a RegExp match or the snippet text itself.
 function collector() {
@@ -94,9 +105,19 @@ const SIGNALS = {
   charter_amendment: { min: 6, list: [[/certificate of amendment/i, 5], [/amended and restated certificate of incorporation/i, 5], [/hereby amended|is amended to read|amended (?:by|to) (?:replacing|striking|restating|read)/i, 2], [/Section 242\b|Sections? 242 and 245/i, 2], [/certificate of incorporation/i, 1]] },
   franchise_tax: { min: 6, list: [[/franchise tax/i, 3], [/annual (?:franchise tax )?report/i, 2], [/Division of Corporations/i, 1], [/State of Delaware/i, 1], [/\bFile Number\b/i, 1], [/(?:tax year|year ending|for the year)/i, 1], [/(?:amount|tax|balance) due/i, 1]] },
   bylaws: { min: 6, list: [[/\bBYLAWS OF\b/, 4], [/(?:amended and restated )?bylaws of [A-Z]/i, 3], [/Article [IVX]+\b/, 1], [/number of directors/i, 1], [/fiscal year/i, 1], [/Secretary/, 1], [/(?:Section|Sec\.) \d+\.\d+/, 1], [/certificate of (?:adoption|secretary)|adopted (?:by|as)/i, 1], [/written consent of the (?:board|stockholders)/i, -4], [/stock purchase agreement/i, -4], [/Simple Agreement for Future Equity/i, -4], [/\bconsent in lieu\b/i, -4]] },
-  written_consent: { min: 5, list: [[/(?:unanimous )?written consent (?:in lieu of (?:a |the )?(?:special |annual )?meeting )?of the (?:board of directors|stockholders|sole stockholder|holders|directors)/i, 4], [/(?:action|actions) (?:taken )?by (?:unanimous )?written consent/i, 3], [/Section 141\(f\)|Section 228\b/i, 2], [/\bRESOLVED\b/, 2], [/\bWHEREAS\b/, 1]] },
+  written_consent: { min: 5, list: [[/(?:unanimous )?written consent (?:in lieu of (?:a |the )?(?:special |annual )?meeting )?of the (?:board of directors|stockholders|sole stockholder|holders|directors)/i, 4], [/(?:action|actions) (?:taken )?by (?:unanimous )?written consent/i, 3], [/Section 141\(f\)|Section 228\b/i, 2], [/\bRESOLVED\b/, 2], [/\bWHEREAS\b/, 1], [/sole incorporator/i, -3], [/(?:stockholder|board|director)s?['’]?s? consent/i, 2]] },
   stock_purchase: { min: 6, list: [[/(?:restricted |founder(?:s['’]?)? )?stock purchase agreement/i, 4], [/Repurchase Option|right to repurchase/i, 2], [/\bPurchaser\b/, 1], [/purchase price/i, 1], [/\bvest(?:s|ing|ed)?\b/i, 1], [/\bfounder\b/i, 1], [/Simple Agreement for Future Equity/i, -6]] },
   election_83b: { min: 6, list: [[/83\(b\)/, 4], [/election to include in gross income/i, 3], [/Internal Revenue Code/i, 1], [/taxpayer/i, 1], [/fair market value/i, 1], [/transferred/i, 1]] },
+  ss4: { min: 6, list: [[/\bForm\s+SS-4\b/i, 3], [/Application for Employer Identification Number/i, 4], [/Responsible party/i, 2], [/Reason for applying/i, 2], [/Closing month of accounting year/i, 2], [/Type of entity/i, 1]] },
+  form_8821: { min: 6, list: [[/Tax Information Authorization/i, 4], [/\bForm\s+8821\b/i, 3], [/\bAppointee\b/i, 1], [/Tax matters/i, 1], [/Taxpayer information/i, 1]] },
+  incorporator_consent: { min: 6, list: [[/(?:written consent|action)(?: in lieu of[^.]{0,40})? of (?:the )?sole incorporator/i, 6], [/\bsole incorporator\b/i, 2], [/\bRESOLVED\b/, 1], [/elect(?:s|ed)?[^.]{0,60}(?:as )?(?:the )?(?:initial )?directors?/i, 1], [/\bbylaws\b/i, 1]] },
+  secretary_certificate: { min: 6, list: [[/Certificate of (?:the )?Secretary|Secretary['’]?s Certificate/i, 4], [/true,? (?:correct )?and complete copy of the bylaws/i, 3], [/(?:I|undersigned),[^.]{2,80}(?:the )?duly (?:elected|appointed)[^.]{0,40}Secretary/i, 3], [/Secretary of [A-Z]/, 1]] },
+  ciiaa: { min: 6, list: [[/(?:confidential|proprietary) information(?:,)? (?:and|&) invention(?:s)? assignment/i, 5], [/\bCIIAA\b/, 3], [/Prior Inventions/i, 2], [/work(?:s)? made for hire/i, 1], [/Company (?:Confidential|Proprietary) Information/i, 1]] },
+  indemnification: { min: 6, list: [[/Indemnification Agreement/i, 3], [/\bIndemnitee\b/, 3], [/advancement of expenses/i, 2], [/Section 145/, 1], [/to the fullest extent permitted/i, 1], [/\bRESOLVED\b/, -3], [/written consent/i, -4]] },
+  escrow_instructions: { min: 6, list: [[/Joint Escrow Instructions/i, 5], [/Escrow Agent/i, 2], [/Stock Assignment Separate from Certificate/i, 1], [/Repurchase Option|right of first refusal/i, 1]] },
+  stock_assignment: { min: 6, list: [[/Stock Assignment Separate from Certificate/i, 6], [/Assignment Separate from Certificate/i, 3], [/hereby sells?,? assigns? and transfers? unto/i, 3], [/irrevocably constitute and appoint/i, 1], [/Joint Escrow Instructions/i, -4]] },
+  stock_certificate: { min: 6, list: [[/\bCERTIFICATE\s+(?:NO\.?|NUMBER)/i, 2], [/(?:this )?(?:is to )?certif(?:y|ies) that[^.]{0,100}is the (?:registered )?(?:holder|owner) of/i, 4], [/transferable (?:only )?on the books of the (?:Corporation|Company)/i, 3], [/Incorporated under the laws of/i, 2], [/fully paid and non-?assessable/i, 2], [/shares? of (?:the )?(?:Common |Preferred )?(?:Capital )?Stock/i, 1], [/Stock Purchase Agreement/i, -4]] },
+  proof_83b: { min: 6, list: [[/Certified Mail/i, 2], [/Return Receipt/i, 2], [/United States Postal Service|\bUSPS\b/i, 2], [/Tracking (?:Number|#)/i, 2], [/\b83\(b\)/, 2], [/\bDelivered\b/, 1], [/election to include in gross income/i, -4]] },
   safe: { min: 7, list: [[/Simple Agreement for Future Equity/i, 4], [/THIS CERTIFIES THAT in exchange for the payment by/i, 4], [/Post-Money Valuation Cap/i, 3], [/Purchase Amount/, 1], [/Discount Rate/i, 1], [/Y Combinator/i, 1]] },
 };
 export function classifyDocument(text) {
@@ -457,12 +478,132 @@ function extractSafe(t) {
   return c;
 }
 
+// ---------------------------------------------------------------------------------------------- formation documents
+// Light readers for the rest of a formation set. They read names, numbers and dates only: a taxpayer ID or SSN printed on
+// an SS-4, Form 8821 or 83(b) form is never read.
+const cleanNm = (v) => { const n = pn(String(v || '').replace(/\s+(?:Address|Date|Title|Inc|Corp)\b.*$/, '')); return n && !STOP_NAME.test(n) ? n : ''; };
+const COMPANY_RE = '.{2,70}?(?:Inc|Corp|Corporation|LLC|Co|Ltd|PBC)\\.?';
+function extractSs4(t) {
+  const c = collector();
+  const nm = t.match(new RegExp(`Legal name of entity[^:]{0,40}:?\\s*(${COMPANY_RE})(?=\\s|$)`, 'i'));
+  if (nm) c.add('legalName', nm[1].trim(), nm, 0.7); else c.warn('The legal name was not found.');
+  const rp = t.match(new RegExp(`Name of responsible party\\s*:?\\s*(${NAME})`, 'i'));
+  if (rp && cleanNm(rp[1])) c.add('responsibleParty', cleanNm(rp[1]), rp, 0.7);
+  const ds = t.match(new RegExp(`Date business started or acquired[^:0-9A-Za-z]{0,20}:?\\s*(${DATE_SRC})`, 'i'));
+  if (ds && parseDate(ds[1])) c.add('dateStarted', parseDate(ds[1]), ds, 0.8);
+  const cm = t.match(/Closing month of accounting year\s*:?\s*([A-Za-z]{3,9})/i);
+  if (cm) c.add('closingMonth', cm[1], cm, 0.8);
+  const ty = t.match(/Type of entity[^:]{0,30}:?\s*(Corporation|LLC|Partnership|Sole proprietor|Other)/i);
+  if (ty) c.add('entityType', ty[1], ty, 0.7);
+  return c;
+}
+function extract8821(t) {
+  const c = collector();
+  const tp = t.match(new RegExp(`Taxpayer name\\s*:?\\s*(${COMPANY_RE})(?=\\s|$)`, 'i'));
+  if (tp) c.add('taxpayerName', tp[1].trim(), tp, 0.7); else c.warn('The taxpayer name was not found.');
+  const ap = t.match(new RegExp(`Appointee(?: name)?\\s*:?\\s*(${NAME})`));
+  if (ap && cleanNm(ap[1])) c.add('appointee', cleanNm(ap[1]), ap, 0.65);
+  const dt = t.match(new RegExp(`(?:Date|Signed)\\s*:?\\s*(${DATE_SRC})`, 'i'));
+  if (dt && parseDate(dt[1])) c.add('signedOn', parseDate(dt[1]), dt, 0.6);
+  return c;
+}
+function extractIncorporatorConsent(t) {
+  const c = collector();
+  const inc = first(t, [[new RegExp(`(${NAME}),?\\s*,?\\s*(?:the )?Sole Incorporator`), 0.85], [new RegExp(`Sole Incorporator\\s*:\\s*(?:/s/\\s*)?(${NAME})`), 0.8]]);
+  if (inc && cleanNm(inc[0][1])) c.add('incorporator', cleanNm(inc[0][1]), inc[0], inc[1]); else c.warn('The sole incorporator was not found.');
+  const dt = first(t, [[new RegExp(`(?:Dated|Date|effective(?: as of)?|as of)\\s*:?\\s*(${DATE_SRC})`, 'i'), 0.85]]);
+  if (dt && parseDate(dt[0][1])) c.add('effectiveDate', parseDate(dt[0][1]), dt[0], dt[1]);
+  const co = t.match(new RegExp(`(?:BYLAWS|incorporator) of\\s+(${COMPANY_RE})(?=[\\s,]|$)`, 'i'));
+  if (co) c.add('company', co[1].trim(), co, 0.7);
+  const dir = t.match(new RegExp(`(?:elect(?:s|ed)?|appoint(?:s|ed)?)[^.:]{0,60}(?:as )?(?:the )?(?:initial )?directors?[^:.]{0,20}:\\s*(${NAME}(?:\\s*(?:,|and)\\s*${NAME})*)`, 'i'));
+  if (dir) dir[1].split(/\s*(?:,|\band\b)\s*/).map(cleanNm).filter(Boolean).slice(0, 8).forEach((n, i) => c.add(`director${i + 1}_name`, n, dir, 0.75));
+  const by = t.match(/adopt(?:s|ed)?[^.]{0,40}bylaws/i);
+  if (by) c.add('bylawsAdopted', true, by, 0.85);
+  return c;
+}
+function extractSecretaryCertificate(t) {
+  const c = collector();
+  const sec = t.match(new RegExp(`(?:I,\\s*|undersigned,\\s*)(${NAME}),?\\s*(?:hereby certify[^.]{0,80}?)?(?:the )?(?:duly (?:elected|appointed)[^.]{0,40})?Secretary`));
+  if (sec && cleanNm(sec[1])) c.add('secretary', cleanNm(sec[1]), sec, 0.75); else c.warn('The secretary was not found.');
+  const co = t.match(new RegExp(`Secretary of\\s+(${COMPANY_RE})(?=[\\s,]|$)`, 'i'));
+  if (co) c.add('company', co[1].trim(), co, 0.8);
+  const dt = t.match(new RegExp(`(?:Dated|Date)\\s*:?\\s*(${DATE_SRC})`, 'i'));
+  if (dt && parseDate(dt[1])) c.add('date', parseDate(dt[1]), dt, 0.8);
+  const by = t.match(/[^.]{0,60}bylaws[^.]{0,60}/i);
+  if (by) c.add('certifiesBylaws', true, by, 0.8);
+  return c;
+}
+function extractCiiaa(t) {
+  const c = collector();
+  const em = first(t, [[new RegExp(`(${NAME})\\s*\\((?:the )?[“"]?Employee`), 0.85], [new RegExp(`Employee\\s*:\\s*(${NAME})`), 0.8], [new RegExp(`between\\s+${COMPANY_RE},?\\s+(?:and|&)\\s+(${NAME})`, 'i'), 0.75]]);
+  if (em && cleanNm(em[0][1])) c.add('employee', cleanNm(em[0][1]), em[0], em[1]); else c.warn('The employee name was not found.');
+  const co = t.match(new RegExp(`(?:between|by and between)\\s+(${COMPANY_RE}),?\\s+(?:and|&|an?)\\b`, 'i'));
+  if (co) c.add('company', co[1].trim(), co, 0.7);
+  const dt = t.match(new RegExp(`(?:Effective Date|dated|as of|Date)\\s*:?\\s*(${DATE_SRC})`, 'i'));
+  if (dt && parseDate(dt[1])) c.add('date', parseDate(dt[1]), dt, 0.8);
+  return c;
+}
+function extractIndemnification(t) {
+  const c = collector();
+  const ie = first(t, [[new RegExp(`(${NAME})\\s*\\((?:the )?[“"]?Indemnitee`), 0.88], [new RegExp(`Indemnitee\\s*:\\s*(${NAME})`), 0.8]]);
+  if (ie && cleanNm(ie[0][1])) c.add('indemnitee', cleanNm(ie[0][1]), ie[0], ie[1]); else c.warn('The indemnitee was not found.');
+  const co = t.match(new RegExp(`(?:between|by and between)\\s+(${COMPANY_RE}),?\\s+(?:and|an?)\\b`, 'i'));
+  if (co) c.add('company', co[1].trim(), co, 0.8);
+  const dt = t.match(new RegExp(`(?:made|entered into|dated)(?: and entered into)? (?:as of|on|effective)?\\s*(${DATE_SRC})`, 'i'));
+  if (dt && parseDate(dt[1])) c.add('date', parseDate(dt[1]), dt, 0.8);
+  return c;
+}
+function extractEscrow(t) {
+  const c = collector();
+  const hd = first(t, [[new RegExp(`(?:Purchaser|Stockholder|Holder)\\s*:\\s*(${NAME})`), 0.75], [new RegExp(`and\\s+(${NAME})\\s*\\((?:the )?[“"]?(?:Purchaser|Stockholder|Holder)`), 0.85]]);
+  if (hd && cleanNm(hd[0][1])) c.add('holder', cleanNm(hd[0][1]), hd[0], hd[1]); else c.warn('The stockholder was not found.');
+  const dt = t.match(new RegExp(`(?:dated|as of|Date)\\s*:?\\s*(${DATE_SRC})`, 'i'));
+  if (dt && parseDate(dt[1])) c.add('date', parseDate(dt[1]), dt, 0.75);
+  return c;
+}
+function extractStockAssignment(t) {
+  const c = collector();
+  const as = t.match(new RegExp(`For value received,?\\s+(${NAME})\\s+hereby`, 'i'));
+  if (as && cleanNm(as[1])) c.add('assignor', cleanNm(as[1]), as, 0.75);
+  const sh = t.match(/([0-9][0-9,]{2,})\s+shares/i);
+  if (sh) c.add('shares', toNum(sh[1]), sh, 0.7);
+  const dt = t.match(new RegExp(`(?:Dated|Date)\\s*:?\\s*(${DATE_SRC})`, 'i'));
+  if (dt && parseDate(dt[1])) c.add('date', parseDate(dt[1]), dt, 0.7);
+  return c;
+}
+function extractStockCertificate(t) {
+  const c = collector();
+  const hd = t.match(new RegExp(`certif(?:y|ies) that\\s+(${NAME})\\s+is the (?:registered )?(?:holder|owner) of\\s+([0-9][0-9,]*)\\s+(?:fully paid and non-?assessable\\s+)?shares`, 'i'));
+  if (hd && cleanNm(hd[1])) { c.add('holder', cleanNm(hd[1]), hd, 0.9); c.add('shares', toNum(hd[2]), hd, 0.9); } else c.warn('The holder and share count were not found.');
+  const cl = t.match(new RegExp(`shares of (?:the )?${CLS}`, 'i'));
+  if (cl) c.add('class', cl[1].replace(/\b\w/g, (x) => x.toUpperCase()).replace(/\bstock\b/i, 'Stock'), cl, 0.8);
+  const no = t.match(/CERTIFICATE\s+(?:NO\.?|NUMBER)\s*:?\s*([A-Z0-9-]{1,16})/i);
+  if (no) c.add('certificateNumber', no[1], no, 0.85);
+  const dt = t.match(new RegExp(`(?:Dated|Date|issued)\\s*:?\\s*(?:on |as of )?(${DATE_SRC})`, 'i'));
+  if (dt && parseDate(dt[1])) c.add('date', parseDate(dt[1]), dt, 0.75);
+  return c;
+}
+function extractProof83b(t) {
+  const c = collector();
+  const tp = t.match(new RegExp(`(?:Taxpayer|Sender|From|Name)\\s*:\\s*(${NAME})`));
+  if (tp && cleanNm(tp[1])) c.add('taxpayer', cleanNm(tp[1]), tp, 0.6);
+  const mo = first(t, [[new RegExp(`(?:Mailed|Postmark(?:ed)?|Date Mailed|Accepted|Acceptance Date)\\s*(?:on|date)?\\s*:?\\s*(${DATE_SRC})`, 'i'), 0.85]]);
+  if (mo && parseDate(mo[0][1])) c.add('mailedOn', parseDate(mo[0][1]), mo[0], mo[1]); else c.warn('The mailing date was not found.');
+  const dv = t.match(new RegExp(`Delivered(?: on)?\\s*:?\\s*(${DATE_SRC})`, 'i'));
+  if (dv && parseDate(dv[1])) c.add('deliveredOn', parseDate(dv[1]), dv, 0.8);
+  const tr = t.match(/(?:Tracking (?:Number|#)|Article Number)\s*:?\s*((?:\d[ ]?){20,22}|[A-Z]{2}\d{9}[A-Z]{2})/i);
+  if (tr) c.add('tracking', tr[1].replace(/\s/g, ''), tr, 0.8);
+  return c;
+}
+
 // ---------------------------------------------------------------------------------------------- entry points
 const EXTRACTORS = {
   ein_notice: (t) => extractEinLetter(t, 'ein_notice'), ein_verification: (t) => extractEinLetter(t, 'ein_verification'),
   agent_designation: extractAgent, charter: (t) => extractCharter(t, 'charter'), charter_amendment: (t) => extractCharter(t, 'charter_amendment'),
   franchise_tax: extractFranchiseTax, bylaws: extractBylaws, written_consent: extractConsent, stock_purchase: extractStockPurchase,
   election_83b: extractElection83b, safe: extractSafe,
+  ss4: extractSs4, form_8821: extract8821, incorporator_consent: extractIncorporatorConsent, secretary_certificate: extractSecretaryCertificate, ciiaa: extractCiiaa,
+  indemnification: extractIndemnification, escrow_instructions: extractEscrow, stock_assignment: extractStockAssignment, stock_certificate: extractStockCertificate, proof_83b: extractProof83b,
 };
 // -> { fields, warnings }. The text may be raw OCR output; it is normalized first. Unknown types give no fields.
 export function extractFields(type, text) {
@@ -483,6 +624,8 @@ const LABELS = {
   consentType: 'Consent of (board or stockholder)', plan_name: 'Equity plan adopted', plan_reserve: 'Shares reserved for the plan', valuation409a_adopted: '409A valuation adopted', valuation409a_fmv: '409A value per share', valuation409a_date: '409A valuation date',
   purchaser: 'Purchaser', shares: 'Shares', price: 'Price per share', date: 'Date', class: 'Share class', vestingMonths: 'Vesting length (months)', vestingCliff: 'Cliff (months)', vestingEvery: 'Vests every (months)', vestingStart: 'Vesting start date', repurchaseOption: 'Company repurchase option',
   taxpayer: 'Taxpayer', transferDate: 'Date of transfer', amountPaid: 'Amount paid', fairMarketValue: 'Fair market value', signedOn: 'Date signed',
+  responsibleParty: 'Responsible party', dateStarted: 'Date business started', closingMonth: 'Closing month of accounting year', entityType: 'Type of entity', taxpayerName: 'Taxpayer name', appointee: 'Appointee',
+  secretary: 'Secretary', certifiesBylaws: 'Certifies the bylaws', employee: 'Employee', indemnitee: 'Indemnitee', holder: 'Holder', assignor: 'Assignor', certificateNumber: 'Certificate number', mailedOn: 'Date mailed', deliveredOn: 'Date delivered', tracking: 'Tracking number', bylawsAdopted: 'Adopts bylaws',
   investor: 'Investor', cap: 'Post-money valuation cap', discount: 'Discount (fraction, 0.2 = 20%)', safeKind: 'SAFE form',
 };
 const SUBLABELS = { name: 'name', kind: 'kind', authorized: 'authorized shares', par: 'par value', holder: 'holder', shares: 'shares', price: 'price per share', class: 'class', strike: 'exercise price', type: 'type (ISO or NSO)', title: 'title' };
@@ -499,11 +642,13 @@ export const EXPECTED_FIELDS = {
   charter: ['name', 'state', 'filingDate', 'fileNumber', 'authenticationNumber', 'incorporator'], charter_amendment: ['name', 'state', 'filingDate', 'fileNumber', 'authenticationNumber'],
   franchise_tax: ['taxYear', 'amount', 'dueDate', 'fileNumber'], bylaws: ['boardSizeMode', 'fiscalYearEnd'],
   written_consent: ['consentType', 'effectiveDate'], stock_purchase: ['purchaser', 'shares', 'price', 'date', 'vestingMonths', 'vestingCliff', 'vestingStart'],
-  election_83b: ['taxpayer', 'shares', 'transferDate', 'amountPaid', 'fairMarketValue', 'signedOn'], safe: ['investor', 'amount', 'cap', 'discount', 'date'], unknown: [],
+  election_83b: ['taxpayer', 'shares', 'transferDate', 'amountPaid', 'fairMarketValue', 'signedOn'], safe: ['investor', 'amount', 'cap', 'discount', 'date'],
+  ss4: ['legalName', 'responsibleParty', 'dateStarted', 'closingMonth'], form_8821: ['taxpayerName', 'appointee', 'signedOn'], incorporator_consent: ['incorporator', 'effectiveDate'], secretary_certificate: ['secretary', 'date'], ciiaa: ['employee', 'date'],
+  indemnification: ['indemnitee', 'date'], escrow_instructions: ['holder', 'date'], stock_assignment: ['assignor', 'shares', 'date'], stock_certificate: ['holder', 'shares', 'class', 'certificateNumber', 'date'], proof_83b: ['taxpayer', 'mailedOn', 'deliveredOn', 'tracking'], unknown: [],
 };
-const DATE_FIELDS = /(?:^|_)(?:date|effectiveDate|filingDate|dueDate|transferDate|vestingStart|letterDate|dateAssigned|signedOn)$|^valuation409a_date$/;
+const DATE_FIELDS = /(?:^|_)(?:date|effectiveDate|filingDate|dueDate|transferDate|vestingStart|letterDate|dateAssigned|signedOn|dateStarted|mailedOn|deliveredOn)$|^valuation409a_date$/;
 const NUM_FIELDS = /^(?:shares|price|amount|cap|discount|par|taxYear|totalAuthorized|boardSize|boardMin|boardMax|vestingMonths|vestingCliff|vestingEvery|amountPaid|fairMarketValue|plan_reserve|valuation409a_fmv)$|_(?:shares|price|authorized|par|strike)$/;
-const BOOL_FIELDS = /^(?:repurchaseOption|valuation409a_adopted)$/;
+const BOOL_FIELDS = /^(?:repurchaseOption|valuation409a_adopted|bylawsAdopted|certifiesBylaws)$/;
 // 'date' | 'number' | 'bool' | 'text': the kind of input the review table shows
 export const fieldKind = (name) => BOOL_FIELDS.test(name) ? 'bool' : (DATE_FIELDS.test(name) && name !== 'date' ? 'date' : name === 'date' ? 'date' : NUM_FIELDS.test(name) ? 'number' : 'text');
 export function analyzeDocument(text, forceType = null) {

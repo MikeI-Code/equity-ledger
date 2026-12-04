@@ -174,7 +174,7 @@ const UNKNOWN = `Dear team, the offsite lunch is moved to Thursday at noon. Plea
 // ======================================================================================== helpers
 assert(parseDate('March 14, 2024') === '2024-03-14' && parseDate('03/14/2024') === '2024-03-14' && parseDate('03-14-24') === '2024-03-14' && parseDate('14th day of March, 2024') === '2024-03-14' && parseDate('the twelfth day of March A.D. 2024'.replace(/^the /, '')) === '2024-03-12' && parseDate('2024-03-14') === '2024-03-14', 'parseDate reads the date shapes used by the documents');
 assert(parseDate('February 30, 2024') === '' && parseDate('13/40/2024') === '' && parseDate('soon') === '', 'parseDate rejects impossible dates');
-assert(TYPE_IDS.length === 12 && Object.keys(DOC_TYPES).every((t) => typeof DOC_TYPES[t] === 'string'), 'twelve types including unknown, each with a label');
+assert(TYPE_IDS.length === 22 && Object.keys(DOC_TYPES).every((t) => typeof DOC_TYPES[t] === 'string'), 'twenty-two types including unknown, each with a label');
 
 // ======================================================================================== EIN notice (CP 575), with OCR noise
 {

@@ -12,6 +12,7 @@ import * as mcp from './accounts/mcp.js';
 import * as docs from './accounts/documents.js';
 import * as pshare from './accounts/packageShares.js';
 import * as sgi from './accounts/signedImport.js';
+import * as fmi from './accounts/formationImport.js';
 import { limited } from './portal.js';
 
 export const COOKIE = 'account_session';
@@ -139,8 +140,8 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       if (sub === '/imports' && m === 'GET') return json(200, await mcp.listPendingImports(store, auth, id));
       const pm = sub.match(/^\/imports\/([^/]+)(\/accept)?$/);
       if (pm && m === 'GET' && !pm[2]) return json(200, await mcp.getPendingImport(store, keys, auth, id, decodeURIComponent(pm[1])));
-      if (pm && m === 'POST' && pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'accept', now, body));
-      if (pm && m === 'DELETE' && !pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'discard', now));
+      if (pm && m === 'POST' && pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'accept', now, body, keys));
+      if (pm && m === 'DELETE' && !pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'discard', now, {}, keys));
       // uploaded documents (Documents > Import a document): viewers read, owners and admins write
       if (sub === '/documents' && m === 'GET') return json(200, await docs.listDocuments(store, keys, auth, id));
       const dm = sub.match(/^\/documents\/([^/]+)(\/file)?$/);
@@ -160,6 +161,8 @@ export async function handleAccount(req, env = process.env, { store: given, now 
           return json(200, await docs.putDocumentFile(store, keys, auth, id, did, Buffer.from(await req.arrayBuffer()), now));
         }
       }
+      // formation provider import (FORMATION-IMPORT.md): owners and admins stage a record plus documents already stored as 'pending'
+      if (sub === '/formation-imports/stage' && m === 'POST') return json(200, await fmi.stageFormationImport(store, keys, auth, id, body, now));
       // signed envelopes imported from another SignuDoc instance (SIGNED-IMPORT.md): viewers read filed ones, owners and admins do the rest
       if (sub === '/signed-imports' && m === 'GET') return json(200, await sgi.listSignedImports(store, keys, auth, id, now));
       if (sub === '/signed-imports/begin' && m === 'POST') return json(200, await sgi.beginSignedImport(store, auth, id, now));

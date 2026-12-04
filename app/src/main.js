@@ -12,6 +12,8 @@ import { renderBuilder, applyChange, runCustom, toCSV, newDef, saveDef, isBuilde
 import { downloadOCF, toOCF } from './ocf.js';
 import { openOcfImport } from './ocfImportUi.js';
 import { openDocImport, openDocDetails } from './docImportUi.js';
+import { openFormationImport, openFormationReview } from './formationImportUi.js';
+import { holdersOfDoc } from './formationImport.js';
 import { createDocStore } from './docStore.js';
 import { createSignedStore } from './signedStore.js';
 import { openSignedImport, openSignedReview, signedImportsSection, handleSignedAct } from './signedImportUi.js';
@@ -19,7 +21,7 @@ import { linksFor } from './signedImport.js';
 import { exportableData, maskEin } from './docSensitive.js';
 import { applyDraftToData } from './pendingImport.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm } from './portalAdmin.js';
-import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
+import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
@@ -1468,7 +1470,7 @@ function safes() {
   <section class="card">${st.safes.length ? safeTable(st.safes) : emptyState('No convertibles on file', 'A SAFE or note sits outside the scale until it converts. Record one above and it is tracked here with its cap and discount.')}<p class="muted">SAFEs convert their amount; convertible notes convert their principal plus simple interest up to the round date. Both convert into preferred shares in the next priced round at the lower of the cap price and the discounted round price — see <a href="#/round">Model a round</a>.</p></section>`;
 }
 
-const TX = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended', change_of_control: 'Change of control' };
+const TX = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended', vesting_amend: 'Vesting terms recorded', change_of_control: 'Change of control' };
 function txDetail(t) {
   switch (t.type) {
     case 'issue': return `${num(t.shares)} ${clsName(t.classId)} to ${holderName(t.holderId)} at ${price(t.price)}`;
@@ -1481,6 +1483,7 @@ function txDetail(t) {
     case 'settle': return `${t.shares == null ? 'All vested units' : num(t.shares) + ' units'} of ${esc(data.ledger.find(x => x.id === t.grantId)?.label)} into shares`;
     case 'forfeit': return `${t.shares == null ? 'All units' : num(t.shares) + ' units'} of ${esc(data.ledger.find(x => x.id === t.grantId)?.label)} given up${t.reason ? ' (' + esc(t.reason) + ')' : ''}`;
     case 'repurchase': return `${t.shares == null ? 'All unvested shares' : num(t.shares) + ' shares'} bought back from ${data.ledger.find(x => x.id === t.certId)?.holderId ? holderName(data.ledger.find(x => x.id === t.certId).holderId) : 'the holder'}${t.price != null ? ' at ' + price(t.price) : ''}`;
+    case 'vesting_amend': { const r = t.restricted || {}; return `${esc(holderName(data.ledger.find(x => x.id === t.certId)?.holderId))}: ${r.months || 0} months${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''} from ${esc(r.vestStart || '')}`; }
     case 'safe_amend': return `${esc(data.ledger.find(x => x.id === t.safeId)?.label)}: cap ${t.cap ? money(t.cap) : 'none'}, discount ${pct(t.discount || 0, 0)}${t.fromSafeId ? ` (terms of ${esc(data.ledger.find(x => x.id === t.fromSafeId)?.label)})` : ''}`;
     case 'safe': return `${t.kind === 'note' ? 'Note ' + pct(t.rate || 0, 1) + ' interest: ' : ''}${money(t.amount)} from ${holderName(t.holderId)}${t.cap ? ', cap ' + money(t.cap) : ''}`;
     case 'safe_convert': return `${esc(data.ledger.find(x => x.id === t.safeId)?.label)} → ${num(t.shares)} shares`;
@@ -2533,7 +2536,7 @@ function pkgCatalogCtx(includeEin) {
     ocf: () => JSON.stringify(toOCF(view(), { asOf: ui.asOf }), null, 2),
     signedImports: (uploads.signed || []).filter(s => s.status === 'filed').map(s => ({ ...s, holderIds: linksFor(data, s.id).filter(l => l.kind === 'stakeholder').map(l => l.refId) })),
     loadImported: async (id, kind) => new Uint8Array(await (await signedCtx().store.file(id, kind)).blob.arrayBuffer()),
-    uploads: uploads.list, loadUpload: async (id) => new Uint8Array(await (await docCtx().store.file(id)).blob.arrayBuffer()),
+    uploads: uploads.list && uploads.list.map(d => ({ ...d, holderIds: holdersOfDoc(data, d.id) })), loadUpload: async (id) => new Uint8Array(await (await docCtx().store.file(id)).blob.arrayBuffer()),
     envelopes: sigEnvs(), loadSigned: (id, kind) => fetchSignedBytes(id, kind),
   };
 }
@@ -2632,6 +2635,7 @@ async function reviewPendingImport(importId) {
   try {
     const imp = await pendingImport(cur.id, importId);
     if (imp.kind === 'signed') { await openSignedReview(signedCtx(), { ...imp, id: importId }); return; }
+    if (imp.kind === 'formation') { await openFormationReview(formationCtx(), { ...imp, id: importId }); return; }
     startOcfImport({ ...imp, companyId: cur.id, accept: async () => { await acceptPendingImport(cur.id, importId); refreshPendingImports(); }, discard: async () => { await discardPendingImport(cur.id, importId); refreshPendingImports(); } });
   } catch (e) { toast(e.message || 'Could not open the pending import.', 'error'); }
 }
@@ -2654,6 +2658,19 @@ function signedCtx() {
     applyToData: d.applyToData, onDone: () => { uploads.key = null; refreshPendingImports(); render(); },
   };
 }
+// Formation provider import (FORMATION-IMPORT.md): the record and its document set.
+function formationCtx() {
+  const cur = serverMode() ? currentCompany() : null;
+  const d = docCtx();
+  return {
+    ...d, serverMode: serverMode(), companyId: cur?.id,
+    stage: (body) => formationStage(cur.id, body),
+    accept: async (id) => { await acceptPendingImport(cur.id, id); refreshPendingImports(); },
+    discard: async (id) => { await discardPendingImport(cur.id, id); refreshPendingImports(); },
+    onDone: () => { uploads.key = null; refreshPendingImports?.(); render(); },
+  };
+}
+const startFormationImport = () => { if (!user || !data) return; try { openFormationImport(formationCtx()); } catch (e) { toast(e?.message || 'Could not start the import.', 'error'); } };
 const startSignedImport = () => { if (!user || !data) return; try { openSignedImport(signedCtx()); } catch (e) { toast(e?.message || 'Could not start the import.', 'error'); } };
 function docCtx() {
   const cur = serverMode() ? currentCompany() : null;
@@ -2671,7 +2688,7 @@ function docCtx() {
 }
 function startDocImport(file, fallbackType = null) { if (!user || !data) return; try { openDocImport(docCtx(), { file, fallbackType }); } catch (e) { toast(e?.message || 'Could not start the import.', 'error'); } }
 async function loadUploads(key) {
-  try { const list = (await docCtx().store.list()).filter(d => !d.signedImport); if (uploads.key === key) { uploads.list = list; uploads.error = ''; } }
+  try { const list = (await docCtx().store.list()).filter(d => !d.signedImport && d.status !== 'pending'); if (uploads.key === key) { uploads.list = list; uploads.error = ''; } }
   catch (e) { if (uploads.key === key) { uploads.list = []; uploads.error = e?.message || 'Could not load the uploaded documents.'; } }
   try { const s = await signedCtx().store.list(); if (uploads.key === key) { uploads.signed = s; uploads.signedError = ''; } }
   catch (e) { if (uploads.key === key) { uploads.signed = []; uploads.signedError = e?.message || 'Could not load the signed imports.'; } }
@@ -2684,7 +2701,7 @@ function uploadsSection() {
     : list === null ? '<p class="muted">Loading…</p>'
     : !list.length ? '<p class="muted">Nothing uploaded yet. Choose Import a document to read an EIN letter, a certificate of incorporation, a consent, a purchase agreement, an 83(b) election or a SAFE.</p>'
     : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td><button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button></td></tr>`).join('')}</tbody></table>`;
-  return `<section class="card scroll"><div class="row between"><h2>Uploaded documents</h2>${storeCanWrite() ? '<button class="btn small primary" data-docimp="import">Import a document</button>' : ''}</div>
+  return `<section class="card scroll"><div class="row between"><h2>Uploaded documents</h2>${storeCanWrite() ? '<span><button class="btn small" data-docimp="formation">Import a formation record</button> <button class="btn small primary" data-docimp="import">Import a document</button></span>' : ''}</div>
     <p class="muted">The original is kept with the company, encrypted. Fields are read from it and nothing changes until you review and confirm.</p>${body}</section>
   ${signedImportsSection({ canWrite: storeCanWrite() }, uploads.signed, uploads.signedError)}`;
 }
@@ -2694,6 +2711,7 @@ app.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-docimp]'); if (!b || !user || !data) return;
   const what = b.dataset.docimp;
   if (what === 'import') { startDocImport(null); return; }
+  if (what === 'formation') { startFormationImport(); return; }
   const doc = (uploads.list || []).find(x => x.id === b.dataset.id);
   if (what === 'open' && doc) openDocDetails(docCtx(), doc);
   else if (what === 'download' && doc) { try { const { saveBlob } = await import('./docStore.js'); const x = await docCtx().store.file(doc.id); saveBlob(x.blob, x.filename || doc.filename); } catch (e) { toast(e?.message || 'Download failed.', 'error'); } }
@@ -2728,6 +2746,7 @@ function paletteItems() {
     act('Export the ownership table (CSV)', () => downloadCSV(), { keywords: 'download cap table' }),
     act('Export company data (JSON)', () => download('company.json', JSON.stringify(exportableData(data), null, 2), 'application/json'), { keywords: 'download backup' }),
     act('Export company data including tax ID (JSON)', () => download('company-with-tax-id.json', JSON.stringify(exportableData(data, { includeSensitive: true }), null, 2), 'application/json'), { keywords: 'download backup ein' }),
+    act('Import a formation record and its documents', () => startFormationImport(), { keywords: 'formation incorporation founders vesting option pool rspa 83(b) certificate bylaws zip folder provider export' }),
     act('Import signed envelopes from another SignuDoc instance', () => startSignedImport(), { keywords: 'signed pdf certificate of completion envelope signudoc pull upload verify hash' }),
     act('Import a document (PDF or image)', () => startDocImport(null), { keywords: 'upload scan ein certificate consent safe 83(b) agreement' }),
     act('Export in Open Cap Format (OCF)', () => downloadOCF(data, { asOf: ui.asOf }), { keywords: 'ocf download' }),

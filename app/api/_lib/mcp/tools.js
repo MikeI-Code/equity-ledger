@@ -9,6 +9,8 @@ import { parseOCF, ocfToLedger, OCFImportError } from '../../../src/ocfImport.js
 import { validateStaged, ENTRY_TYPES, entrySchemas, listSchemas } from '../../../src/pendingImport.js';
 import { decryptJson } from '../accounts/datakey.js';
 import { stagePending } from '../accounts/mcp.js';
+import { parseFormationRecord, proposeFormation, proposalCounts, recordSummary, DROPPED_FIELDS, FormationError } from '../../../src/formationImport.js';
+import { blankData } from '../accounts/formationImport.js';
 
 export class ToolError extends Error {}
 
@@ -217,7 +219,40 @@ export const TOOLS = [
       return { summary: `${PENDING_NOTE} ${previewText('Staged', p.counts, p.reconciliation)}`, data: { importId: rec.id, status: 'pending', target, changesAppliedToCapTable: false, message: PENDING_NOTE, ...p } };
     },
   },
+  {
+    name: 'preview_formation_record', title: 'Preview a formation record import', annotations: READ,
+    description: 'Read-only. Parses a company-formation service export (the "application" JSON: company, equity, founders with vesting, document list) and shows what would be proposed against this company: profile changes, authorized shares, officers and directors, founder issuances, vesting updates for issuances already on the ledger, and an option pool proposal. Date of birth, phone numbers and founder addresses are discarded and never shown. Changes nothing and saves nothing.',
+    inputSchema: { type: 'object', properties: { record: { type: 'object', description: 'The formation record: { application: { ... } } or the application object itself.' } }, required: ['record'], additionalProperties: false },
+    async run(ctx, args) { const p = await formationPreview(ctx, args); return { summary: p.summary + ' Nothing was saved.', data: p.data }; },
+  },
+  {
+    name: 'stage_formation_record', title: 'Stage a formation record as a draft', annotations: DRAFT, draft: true,
+    description: `Stages a company-formation service record (the "application" JSON, for example one you read from that service's own connector) as a pending import for a person to review. ${NEVER} Needs a read and draft token and an owner or admin membership. Date of birth, phone numbers and founder addresses are discarded when the record is read: do not try to pass them on. The reviewer then adds the formation documents (PDFs or a zip) in the app, where they are matched to the record and cross-checked. The record is proposals only: authorized shares, officers, directors, founder issuances with vesting, and an option pool that the person must confirm the board adopted.`,
+    inputSchema: { type: 'object', properties: { record: { type: 'object', description: 'The formation record: { application: { ... } } or the application object itself.' } }, required: ['record'], additionalProperties: false },
+    async run(ctx, args) {
+      needDraft(ctx);
+      const p = await formationPreview(ctx, args);
+      const rec = await stagePending(ctx.store, ctx.keys, ctx.who, ctx.companyId, { kind: 'formation', target: 'this_company', payload: { kind: 'formation', record: p.record, docs: [] }, counts: p.counts }, ctx.now);
+      return { summary: `${PENDING_NOTE} ${p.summary}`, data: { importId: rec.id, status: 'pending', target: 'this_company', changesAppliedToCapTable: false, message: PENDING_NOTE, ...p.data } };
+    },
+  },
 ];
+
+async function formationPreview(ctx, args) {
+  let parsed;
+  try { parsed = parseFormationRecord(args.record); } catch (e) { if (e instanceof FormationError) throw new ToolError(e.message + (e.problems?.length ? '\n- ' + e.problems.slice(0, 20).join('\n- ') : '')); throw e; }
+  let data; try { data = (await load(ctx)).data; } catch { data = blankData(); }
+  const { record, warnings } = parsed;
+  const proposal = proposeFormation(record, data, {});
+  const counts = proposalCounts(proposal, record);
+  const out = {
+    record: recordSummary(record), counts, warnings: [...warnings, ...proposal.warnings],
+    proposals: proposal.items.filter(i => i.op || i.same).map(i => ({ kind: i.kind, label: i.label, detail: i.detail, alreadyOnRecord: !!i.same, conflict: i.conflict || null, needsConfirmation: i.confirm || null, changesLedger: !!i.ledger })),
+    vestingReconciliation: proposal.reconciliation, optionPool: { proposedShares: proposal.pool.shares, basis: proposal.pool.assumption, note: 'A proposal only. Confirm the board adopted it before keeping it.' },
+    notImported: DROPPED_FIELDS,
+  };
+  return { record, counts, data: out, summary: `Formation record for ${record.company.legalName}: ${record.founders.length} founders, ${record.documents.length} listed documents, ${counts.items} proposed change(s), ${counts.vestingUpdates} vesting update(s) to existing issuances, ${counts.conflicts} conflict(s).` };
+}
 
 export const toolDefs = (who) => TOOLS.filter(t => !t.draft || who.canDraft).map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }));
 export { ENTRY_TYPES };

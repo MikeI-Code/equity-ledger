@@ -14,7 +14,7 @@
 // option grants never touch the ledger at all: they become draft issuance sets, reviewed and approved on Issue equity.
 import { deriveState, uid, normalizeData } from './model.js';
 
-const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const SUFFIX = /\s(?:inc|incorporated|corp|corporation|llc|co|company|ltd|pbc)$/;
 const entityKey = (s) => norm(s).replace(SUFFIX, '');
 const classKey = (s) => norm(s).replace(/\sstock$/, '');
@@ -26,28 +26,28 @@ const dateOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 
 export const findHolder = (data, name) => (data.stakeholders || []).find((s) => norm(s.name) === norm(name)) || null;
 export const findClass = (data, name) => (data.classes || []).find((c) => classKey(c.name) === classKey(name)) || null;
-const commonClass = (data) => (data.classes || []).find((c) => c.kind === 'common') || null;
+export const commonClass = (data) => (data.classes || []).find((c) => c.kind === 'common') || null;
 const orgLike = /\b(?:fund|capital|ventures?|partners|llc|l\.l\.c|lp|inc|corp|holdings|angels|trust|group|co)\b/i;
 
 // ---------------------------------------------------------------------------------------------- item builders
-function makeItem(kind, key, o) { return { id: `${kind}:${key}`, kind, label: '', detail: '', conflict: null, blocked: null, same: false, ledger: false, ...o, defaultOn: !(o.conflict || o.blocked || o.same) && o.defaultOn !== false }; }
-const profileItem = (data, path, label, next, { sensitive = false, format = (x) => String(x) } = {}) => {
+export function makeItem(kind, key, o) { return { id: `${kind}:${key}`, kind, label: '', detail: '', conflict: null, blocked: null, same: false, ledger: false, ...o, defaultOn: !(o.conflict || o.blocked || o.same) && o.defaultOn !== false }; }
+export const profileItem = (data, path, label, next, { sensitive = false, format = (x) => String(x) } = {}) => {
   const cur = path.split('.').reduce((o, k) => (o == null ? o : o[k]), data);
   const same = has(cur) && String(cur) === String(next);
   const conflict = has(cur) && !same ? `This company has ${format(cur)} on record; the document says ${format(next)}.` : null;
   return makeItem('profile', path, { label, op: { op: 'set', path, value: next }, from: has(cur) ? cur : '', to: next, sensitive, same, conflict, detail: has(cur) && !same ? `Replaces ${sensitive ? 'the value on record' : format(cur)}` : same ? 'Already on record' : 'Not on record yet' });
 };
-const checkItem = (key, label, message) => makeItem('check', key, { label, detail: message, conflict: message, op: null, defaultOn: false, checkOnly: true });
+export const checkItem = (key, label, message) => makeItem('check', key, { label, detail: message, conflict: message, op: null, defaultOn: false, checkOnly: true });
 
 // A stakeholder that must be created for a name that is not in the company yet.
-function holderRef(data, name, items, extra = {}) {
+export function holderRef(data, name, items, extra = {}) {
   const h = findHolder(data, name);
   if (h) return { found: h, key: h.id };
   const key = norm(name);
   if (!items.some((i) => i.id === `stakeholder:${key}`)) items.push(makeItem('stakeholder', key, { label: `Add stakeholder ${name}`, detail: 'Not in this company yet', op: { op: 'addStakeholder', name, ...extra } }));
   return { found: null, key };
 }
-const issuedOf = (data, classId) => deriveState(data, '9999-12-31').certs.filter((c) => c.classId === classId).reduce((a, c) => a + c.shares, 0);
+export const issuedOf = (data, classId) => deriveState(data, '9999-12-31').certs.filter((c) => c.classId === classId).reduce((a, c) => a + c.shares, 0);
 
 // ---------------------------------------------------------------------------------------------- per type
 function einItems(f, data, items, warnings) {
@@ -66,7 +66,7 @@ function agentItems(f, data, items) {
   const st = val(f, 'state');
   if (has(st) && has(data.company?.state) && norm(st) !== norm(data.company.state)) items.push(checkItem('agentState', 'State differs', `The agent is in ${st} but the company is incorporated in ${data.company.state}.`));
 }
-const defaultClass = (name, kind, authorized, par) => {
+export const defaultClass = (name, kind, authorized, par) => {
   const preferred = kind === 'preferred';
   return { id: uid('cls'), name, kind, prefix: preferred ? 'P' + (name.replace(/\b(?:Series|Class|Preferred|Stock)\b/gi, '').trim().slice(0, 1).toUpperCase() || 'P') : 'CS', authorized, issuePrice: par || 0, par: par ?? 0, liqPref: preferred ? 1 : 0, participating: false, participationCap: 0, seniority: preferred ? 1 : 0, conversionRatio: 1 };
 };
@@ -227,7 +227,7 @@ export function proposeChanges(type, fields, data, { filename = '' } = {}) {
   if (!map) warnings.push('Nothing is proposed for an unrecognised document. It is kept with its text.');
   else if (!items.length) warnings.push('No changes could be proposed from these fields.');
   // stakeholders come first so rows can refer to them
-  const order = { stakeholder: 0, class: 1, pool: 2, profile: 3, draft: 4, ledger: 5, election: 6, task: 7, fmv: 8, signatory: 9, check: 10 };
+  const order = { stakeholder: 0, class: 1, pool: 2, director: 2.5, profile: 3, draft: 4, ledger: 5, election: 6, task: 7, fmv: 8, signatory: 9, check: 10 };
   items.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9));
   return { type, items, warnings, conflicts: items.filter((i) => i.conflict).map((i) => ({ id: i.id, label: i.label, message: i.conflict })) };
 }
@@ -249,9 +249,14 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
   // every holder a chosen row refers to must exist already or be added by a chosen stakeholder item
   const willExist = new Set(chosen.filter((i) => i.kind === 'stakeholder').map((i) => norm(i.op.name)));
   for (const i of chosen) {
-    const names = i.kind === 'draft' ? i.op.rows.map((r) => r.holder) : i.kind === 'ledger' && i.op.entry.holderName ? [i.op.entry.holderName] : [];
+    const names = i.kind === 'draft' ? i.op.rows.map((r) => r.holder) : i.kind === 'ledger' && i.op.entry.holderName ? [i.op.entry.holderName] : i.kind === 'director' ? [i.op.name] : [];
     for (const n of names) if (!findHolder(data, n) && !willExist.has(norm(n))) throw new Error(`"${i.label}" needs the stakeholder ${n}: select "Add stakeholder ${n}" too.`);
   }
+  // a plan reserve needs a plan: an existing one or a chosen item that creates it
+  for (const i of chosen) if (i.kind === 'ledger' && i.op.entry?.planName && !(data.pools || []).length && !chosen.some((x) => x.kind === 'pool')) throw new Error(`"${i.label}" needs an equity plan: select the item that creates the plan too.`);
+  // a ledger entry for a class that is not in the company must come with the chosen item that creates it
+  const newClasses = new Set(chosen.filter((i) => i.kind === 'class' && i.op.op === 'addClass').map((i) => i.op.cls.id));
+  for (const i of chosen) { const cid = i.kind === 'ledger' && i.op.entry?.classId; if (cid && !(data.classes || []).some((c) => c.id === cid) && !newClasses.has(cid)) throw new Error(`"${i.label}" needs its share class: select the item that creates the class too.`); }
   const applied = [], ledgerEntryIds = [], draftIds = [];
   normalizeData(data);
   const holderIds = new Map(); // normalized name -> id
@@ -261,7 +266,7 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
   const byKind = (k) => chosen.filter((i) => i.kind === k);
   for (const i of byKind('stakeholder')) {
     const o = i.op;
-    const s = { id: uid('sh'), name: o.name, relationship: o.relationship || '', type: o.holderType || 'individual', email: '', title: '' };
+    const s = { id: uid('sh'), name: o.name, relationship: o.relationship || '', type: o.holderType || 'individual', email: o.email || '', title: '' };
     data.stakeholders.push(s); holderIds.set(norm(o.name), s.id); done(i);
   }
   for (const i of byKind('class')) {
@@ -271,6 +276,11 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
   }
   for (const i of byKind('pool')) { data.pools.push({ id: uid('pool'), name: i.op.name, classId: i.op.classId }); done(i); }
   for (const i of byKind('profile')) { setPath(data, i.op.path, i.op.value); done(i); }
+  for (const i of byKind('director')) {
+    const id = holderId(i.op.name); const board = data.board || (data.board = { seats: [] });
+    if (!(board.seats || (board.seats = [])).some((s) => s.directorId === id)) board.seats.push({ id: uid('seat'), label: 'Director', electedBy: 'common', directorId: id, since: i.op.since || '' });
+    done(i);
+  }
   for (const i of byKind('draft')) {
     const o = i.op; const stamp = now;
     const rows = o.rows.map((r) => o.kind === 'shares'
@@ -297,7 +307,7 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
   for (const i of byKind('signatory')) {
     const list = data.company.signatories || (data.company.signatories = []);
     const cur = list.find((s) => norm(s.name) === norm(i.op.name));
-    if (cur) cur.title = i.op.title; else list.push({ name: i.op.name, title: i.op.title, email: '', signs: [] });
+    if (cur) cur.title = i.op.title; else list.push({ name: i.op.name, title: i.op.title, email: i.op.email || '', signs: [] });
     done(i);
   }
   if (applied.length) (data.imports || (data.imports = [])).push({ id: uid('imp'), at: now, by, format: 'document', files: [filename], mapped: applied.length, skipped: proposal.items.length - applied.length, mismatches: chosen.filter((i) => i.conflict).length });

@@ -163,6 +163,8 @@ export async function sgiPullFile(id, body) {
   if (!res.ok) { let out = {}; try { out = await res.json(); } catch { /* empty */ } throw new ApiError(res.status, out?.error?.code || 'error', out?.error?.message || `Download failed (${res.status})`); }
   return new Uint8Array(await res.arrayBuffer());
 }
+// Formation provider import: stage the minimised record plus documents already stored as 'pending' (FORMATION-IMPORT.md)
+export const formationStage = (id, body) => api('POST', `${co(id)}/formation-imports/stage`, body);
 // Share links for document packages (owners and admins; server mode). The zip goes up raw after the link is created.
 export const pkgShareList = (id, packageId = '') => api('GET', `${co(id)}/package-shares${packageId ? '?packageId=' + encodeURIComponent(packageId) : ''}`);
 export const pkgShareCreate = (id, body) => api('POST', `${co(id)}/package-shares`, body);

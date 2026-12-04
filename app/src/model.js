@@ -195,6 +195,8 @@ export function deriveState(data, asOf = todayLocal()) {
   const scaled = (c, n) => c.restricted ? { ...c.restricted, original: c.restricted.original * n / c.shares } : undefined;
   const entries = [...data.ledger].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const cocs = cocList(data).filter(c => c.date <= asOf);
+  // vesting_amend entries (append-only corrections: the vesting terms of an issuance, e.g. from a formation record) replace the terms of the issue they name
+  const vestAmend = new Map(); for (const e of entries) if (e.type === 'vesting_amend' && e.date <= asOf && e.certId) vestAmend.set(e.certId, e);
   const limbo = [];      // grants whose holder left (qualifying, double trigger) before any change of control
   for (const e of entries) {
     if (e.date > asOf) continue;
@@ -202,7 +204,7 @@ export function deriveState(data, asOf = todayLocal()) {
       case 'issue': {
         const cls = clsById[e.classId];
         const cert = { id: e.id, label: nextCert(cls), holderId: e.holderId, classId: e.classId, shares: e.shares, price: e.price || 0, date: e.date, status: 'outstanding', source: e.source || 'purchase' };
-        const rv = e.restricted || (e.vesting && +e.vesting.months > 0 ? { vestStart: e.date, months: +e.vesting.months, cliffMonths: +e.vesting.cliff || 0, every: 1 } : null);
+        const rv = vestAmend.get(e.id)?.restricted || e.restricted || (e.vesting && +e.vesting.months > 0 ? { vestStart: e.date, months: +e.vesting.months, cliffMonths: +e.vesting.cliff || 0, every: 1 } : null);
         if (rv) { cert.restricted = { vestStart: rv.vestStart || e.date, months: +rv.months || 0, cliffMonths: +rv.cliffMonths || 0, every: +rv.every || 1, original: e.shares, ...accelTerms(e.restricted || {}, e.vesting || {}) }; cert.awardType = 'RSA'; cert.awardLabel = e.label || ''; }
         if (e.poolId) { cert.poolId = e.poolId; const p = pools.find(x => x.id === e.poolId); if (p) p.granted += e.shares; }
         certs.push(cert);

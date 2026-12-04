@@ -101,12 +101,17 @@ export async function getPendingImport(store, keys, auth, companyId, id) {
 // action 'accept' is called by the app after it has applied the import; 'discard' removes it without applying.
 // A 'signed' import (signedImport.js) is a batch of imported signed envelopes: accepting files the ones listed in body.keep and deletes the
 // others, discarding deletes all of them. The files are settled before the pending row is removed, so a failure leaves it to try again.
-export async function resolvePendingImport(store, auth, companyId, id, action, now = Date.now(), body = {}) {
+export async function resolvePendingImport(store, auth, companyId, id, action, now = Date.now(), body = {}, keys = null) {
   await requireRole(store, auth.user.id, companyId, WRITE);
   const p = await store.getPending(companyId, String(id));
   if (p && p.meta.kind === 'signed') {
     const { settleSignedBatch } = await import('./signedImport.js');
     await settleSignedBatch(store, auth, companyId, p.id, p.meta.signedImportIds || [], action === 'accept' && Array.isArray(body.keep) ? body.keep.map(String) : []);
+  }
+  if (p && p.meta.kind === 'formation') {
+    // a staged formation import's documents were stored with status 'pending': accept files them, discard deletes them
+    const { settleFormationBatch } = await import('./formationImport.js');
+    await settleFormationBatch(store, keys, auth, companyId, p.id, p.meta.formationDocIds || [], action === 'accept' ? 'accept' : 'discard', now);
   }
   if (!p || !(await store.deletePending(companyId, p.id))) throw new AccountError(404, 'not_found', 'Pending import not found. It may have been accepted or discarded already.');
   await audit(store, { companyId, userId: auth.user.id, action: action === 'accept' ? 'mcp.import_accepted' : 'mcp.import_discarded', detail: { importId: p.id, kind: p.meta.kind, target: p.meta.target, via: p.meta.tokenName || '', counts: p.meta.counts || {} } }, now);

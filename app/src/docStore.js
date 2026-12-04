@@ -18,7 +18,7 @@ export function newDocId() {
   const a = new Uint8Array(9); crypto.getRandomValues(a);
   return 'doc_' + btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-const summary = (r, size, mime) => ({ signedImport: r.signedImport, id: r.id, filename: r.filename, type: r.type, typeLabel: r.typeLabel, size: r.size ?? size, mime: r.mime ?? mime, uploadedAt: r.uploadedAt, uploadedBy: r.uploadedBy, sha256: r.sha256, applied: r.applied || [], status: r.status || 'filed' });
+const summary = (r, size, mime) => ({ signedImport: r.signedImport, id: r.id, filename: r.filename, type: r.type, typeLabel: r.typeLabel, size: r.size ?? size, mime: r.mime ?? mime, uploadedAt: r.uploadedAt, uploadedBy: r.uploadedBy, sha256: r.sha256, applied: r.applied || [], status: r.status || 'filed', formation: r.formation ? { importId: r.formation.importId, path: r.formation.path || '' } : null });
 
 // ---------------------------------------------------------------------------------------------- IndexedDB
 const DB = 'equity-ledger-documents', STORE = 'docs';

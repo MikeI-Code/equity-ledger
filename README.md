@@ -75,6 +75,13 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   an API key. Each signed PDF's SHA-256 is checked against the hash in its certificate and flagged plainly when it does
   not match; the originals are stored unchanged and encrypted with their provenance, re-imports are skipped, and ledger
   changes go through the usual review. Owners and admins only; see [SIGNED-IMPORT.md](SIGNED-IMPORT.md).
+- **Formation record import:** bring in the export from a company formation service: the record (JSON, pasted,
+  uploaded or staged by an assistant) and its document set (PDFs, a zip, zips inside a zip, or the extracted folder).
+  The record becomes proposals for the company profile, officers and directors, founder shares with vesting, and an
+  option pool you must confirm; vesting for a founder issuance already on the ledger is proposed as an update, not a
+  duplicate. Documents are matched to the record, classified, read, cross-checked and filed encrypted and unchanged,
+  with a plain checklist (never a legal opinion) and a "Formation documents" package preset. Date of birth and phone
+  numbers are never read. Owners and admins only; see [FORMATION-IMPORT.md](FORMATION-IMPORT.md).
 - **AI assistant access (MCP):** a Model Context Protocol server lets an assistant on your own machine read a
   company's cap table and stage imports as drafts. It uses personal access tokens scoped to one company, and
   nothing changes until an owner or admin accepts the draft in the app (see [MCP.md](MCP.md)).

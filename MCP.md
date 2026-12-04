@@ -70,6 +70,8 @@ assistant can act on.
 | `preview_import_ocf` `{files \| ocf, target?}` | read | Parses OCF and shows counts, the reconciliation, skipped items and warnings. Changes nothing, saves nothing. |
 | `stage_import_ocf` `{files \| ocf, target}` | draft | Saves an OCF import as a **pending import**. `target` is `new_company` or `this_company`. |
 | `stage_entries` `{target?, company?, stakeholders?, classes?, plans?, entries, expected?}` | draft | Saves structured records as a **pending import**, for data held in some other shape. |
+| `preview_formation_record` `{record}` | read | Parses a company formation service export (JSON) and shows what it would propose: company profile, officers and directors, founder issuances with vesting, the option pool, and a comparison with this company's ledger (for example `ledger: no vesting / record: 48 months, 12-month cliff`). Changes nothing, saves nothing. |
+| `stage_formation_record` `{record}` | draft | Saves the record as a **pending import** (kind `formation`). The record's date of birth, phone numbers, founder addresses and download links are dropped before anything is stored or returned. The cap table is never changed; the documents are added in the app. See [FORMATION-IMPORT.md](FORMATION-IMPORT.md). |
 
 `stage_entries` is validated strictly. Unknown fields, wrong types, impossible dates, duplicate ids and references to
 things that do not exist are all rejected with a list of problems, and nothing is saved. The accepted shapes are in the

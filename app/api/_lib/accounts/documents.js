@@ -60,7 +60,7 @@ export async function putDocumentRecord(store, keys, auth, companyId, docId, rec
 
 const readRecord = (keys, companyId, row) => JSON.parse(decryptBytes(keys, companyId, row.rec, recScope(row.id)).toString('utf8'));
 // the list view: every record minus the long text and snippets
-const summary = (rec, row) => ({ id: row.id, filename: rec.filename, type: rec.type, typeLabel: rec.typeLabel, size: row.size, mime: row.mime, uploadedAt: rec.uploadedAt, uploadedBy: rec.uploadedBy, sha256: rec.sha256, applied: rec.applied || [], status: rec.status || 'filed' });
+const summary = (rec, row) => ({ id: row.id, filename: rec.filename, type: rec.type, typeLabel: rec.typeLabel, size: row.size, mime: row.mime, uploadedAt: rec.uploadedAt, uploadedBy: rec.uploadedBy, sha256: rec.sha256, applied: rec.applied || [], status: rec.status || 'filed', formation: rec.formation ? { importId: rec.formation.importId, path: rec.formation.path || '' } : null });
 
 export async function listDocuments(store, keys, auth, companyId) {
   await requireRole(store, auth.user.id, companyId, ROLES);
@@ -86,4 +86,20 @@ export async function deleteDocument(store, auth, companyId, docId, now = Date.n
   if (!row || !(await store.deleteDocument(companyId, row.id))) throw new AccountError(404, 'not_found', 'Document not found.');
   await audit(store, { companyId, userId: auth.user.id, action: 'document.deleted', detail: { documentId: row.id } }, now);
   return { ok: true };
+}
+
+// Used by a staged formation import (formationImport.js): the record's status, read and changed without touching the file.
+export async function documentStatus(store, keys, companyId, docId) {
+  const row = await store.getDocument(companyId, docId);
+  if (!row || !row.rec || !row.file) return null;
+  const rec = readRecord(keys, companyId, row);
+  return { status: rec.status || 'filed', formation: rec.formation || null, sha256: rec.sha256 || '' };
+}
+export async function setDocumentStatus(store, keys, companyId, docId, status, now = Date.now()) {
+  const row = await store.getDocument(companyId, docId);
+  if (!row || !row.rec) return false;
+  const rec = readRecord(keys, companyId, row);
+  if ((rec.status || 'filed') === status) return true;
+  await store.putDocument({ ...row, rec: encryptBytes(keys, companyId, Buffer.from(JSON.stringify({ ...rec, status }), 'utf8'), recScope(row.id)), updatedAt: now });
+  return true;
 }

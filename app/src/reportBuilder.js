@@ -15,7 +15,7 @@ const nameOf = (data, id) => data.stakeholders.find(s => s.id === id)?.name || '
 const clsOf = (data, id) => data.classes.find(c => c.id === id)?.name || '';
 const f = (key, label, type = 'text') => ({ key, label, type });
 
-const TX_LABEL = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended' };
+const TX_LABEL = { vesting_amend: 'Vesting terms recorded', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended' };
 
 // Each source: { id, label, fields:[{key,label,type:'text'|'number'|'date'}], rows(data, asOf) -> [object] }
 export const SOURCES = [
