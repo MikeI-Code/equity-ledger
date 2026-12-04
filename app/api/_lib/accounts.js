@@ -8,6 +8,7 @@ import { createAccountStore } from './accounts/store.js';
 import { loadKeys, isProduction } from './accounts/datakey.js';
 import * as svc from './accounts/service.js';
 import { AccountError } from './accounts/service.js';
+import * as mcp from './accounts/mcp.js';
 import { limited } from './portal.js';
 
 export const COOKIE = 'account_session';
@@ -122,6 +123,16 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       }
       const im = sub.match(/^\/invites\/([^/]+)$/);
       if (im && m === 'DELETE') return json(200, await svc.revokeInvite(store, auth, id, decodeURIComponent(im[1]), now));
+      // AI assistant access (MCP): personal access tokens, and imports assistants staged for review
+      if (sub === '/mcp-tokens' && m === 'GET') return json(200, await mcp.listTokens(store, auth, id, now));
+      if (sub === '/mcp-tokens' && m === 'POST') return json(200, await mcp.createToken(store, auth, id, body, now));
+      const tm = sub.match(/^\/mcp-tokens\/([^/]+)$/);
+      if (tm && m === 'DELETE') return json(200, await mcp.revokeToken(store, auth, id, decodeURIComponent(tm[1]), now));
+      if (sub === '/imports' && m === 'GET') return json(200, await mcp.listPendingImports(store, auth, id));
+      const pm = sub.match(/^\/imports\/([^/]+)(\/accept)?$/);
+      if (pm && m === 'GET' && !pm[2]) return json(200, await mcp.getPendingImport(store, keys, auth, id, decodeURIComponent(pm[1])));
+      if (pm && m === 'POST' && pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'accept', now));
+      if (pm && m === 'DELETE' && !pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'discard', now));
       const mm = sub.match(/^\/members\/([^/]+)$/);
       if (mm && m === 'PATCH') return json(200, await svc.changeRole(store, auth, id, decodeURIComponent(mm[1]), String(body.role || ''), now));
       if (mm && m === 'DELETE') return json(200, await svc.removeMember(store, auth, id, decodeURIComponent(mm[1]), now));

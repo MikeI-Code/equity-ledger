@@ -12,6 +12,7 @@ static files (no API), it falls back to the old browser-only mode (localStorage)
 | `app/api/_lib/accounts.js` | HTTP routes `handleAccount(Request, env)`, cookie, CSRF check. |
 | `app/api/_lib/accounts/service.js` | Sign-up/in, lockout, TOTP, sessions, companies, roles, invites, versions, audit. |
 | `app/api/_lib/accounts/store.js` | `MemoryAccountStore`, `JsonFileAccountStore` (dev), `PgAccountStore`. |
+| `app/api/_lib/accounts/mcp.js`, `app/api/_lib/mcp.js` | AI assistant access: tokens, pending imports, `POST /api/mcp`. See [MCP.md](MCP.md). |
 | `app/api/_lib/accounts/datakey.js` | AES-256-GCM encryption of company data, key loading and rotation. |
 | `app/api/account/[...path].js` | Vercel function. |
 | `app/server/migrations/002_accounts.sql`, `003_portal_company.sql` | Postgres schema. |

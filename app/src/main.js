@@ -11,9 +11,10 @@ import { REPORTS, REPORT_CATEGORIES, runReport } from './reports.js';
 import { renderBuilder, applyChange, runCustom, toCSV, newDef, saveDef, isBuilderDef } from './reportBuilder.js';
 import { downloadOCF } from './ocf.js';
 import { openOcfImport } from './ocfImportUi.js';
+import { applyDraftToData } from './pendingImport.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm } from './portalAdmin.js';
-import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany } from './store.js';
-import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi } from './companiesUi.js';
+import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport } from './store.js';
+import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
@@ -2562,20 +2563,29 @@ function openDoc(kind, id) {
   else if (kind === 'saved') { const d = (data.documents || []).find(x => x.id === id); const t = d && TEMPLATES.find(x => x.id === d.templateId); if (t) showHtml(renderTemplate(data, t, d.values), d.title); }
 }
 // Import from Open Cap Table Format. A new company is the default; adding to this one needs an explicit choice.
-function startOcfImport() {
+function startOcfImport(pending = null) {
   if (!user || !data) return;
   openOcfImport({
     data, user, canWrite: storeCanWrite(), serverMode: serverMode(),
     newCompany: async (name, co) => { await storeCreateCompany(name, co); resetAccountUi(); portalLoaded = null; ui.expanded.clear(); go('dashboard'); render(); },
-    merge: (draft, meta) => {
-      data.stakeholders.push(...draft.stakeholders); data.classes.push(...draft.classes); data.pools.push(...draft.plans); (data.fmvs || (data.fmvs = [])).push(...draft.fmvs);
-      const now = new Date().toISOString();
-      for (const e of draft.entries) data.ledger.push({ recorded: now, by: user.email, ...e });
-      (data.imports || (data.imports = [])).push({ id: uid('imp'), at: now, by: user.email, format: 'ocf', files: meta.files, mapped: meta.report.mapped, skipped: meta.report.skipped.length, mismatches: meta.report.reconciliation.mismatches });
+    merge: async (draft, meta) => {
+      applyDraftToData(data, draft, meta, { by: user.email, format: meta.format });
       save(); render();
+      if (!serverMode()) return true;
+      await storeFlush(); // an assistant's pending import is only marked accepted once the change is really saved
+      return syncStatus().state === 'saved';
     },
     download: (name, text) => download(name, text, 'application/json'),
-  });
+  }, pending);
+}
+// Pending imports (staged by an AI assistant): open one in the same drawer; accepting applies it like a file import.
+async function reviewPendingImport(importId) {
+  if (!user || !data) return;
+  const cur = currentCompany(); if (!cur) return;
+  try {
+    const imp = await pendingImport(cur.id, importId);
+    startOcfImport({ ...imp, companyId: cur.id, accept: async () => { await acceptPendingImport(cur.id, importId); refreshPendingImports(); }, discard: async () => { await discardPendingImport(cur.id, importId); refreshPendingImports(); } });
+  } catch (e) { toast(e.message || 'Could not open the pending import.', 'error'); }
 }
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -2641,5 +2651,5 @@ setHotkeys({
   chords: { g: Object.fromEntries(Object.entries(GO_KEYS).map(([p, k]) => [k, () => { if (user && data) go(p); }])) },
 });
 
-installCompanyHandlers(app, { render: () => render(), go, user: () => user, onSwitch: () => { portalLoaded = null; ui.expanded.clear(); } });
+installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { portalLoaded = null; ui.expanded.clear(); } });
 initStore().then((mode) => { if (mode === 'server') installSyncBar(render); }).finally(render);

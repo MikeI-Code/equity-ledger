@@ -51,6 +51,9 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
 - **Data:** reports, a report builder, CSV export, and Open Cap Table Format (OCF) export and import
   (a `.ocf.zip` or loose JSON, previewed and reconciled before anything is saved; see [IMPORT.md](IMPORT.md)). The OCF
   export is a draft, so validate it against the OCF schema before you rely on it.
+- **AI assistant access (MCP):** a Model Context Protocol server lets an assistant on your own machine read a
+  company's cap table and stage imports as drafts. It uses personal access tokens scoped to one company, and
+  nothing changes until an owner or admin accepts the draft in the app (see [MCP.md](MCP.md)).
 
 ## Screenshots
 
@@ -146,6 +149,7 @@ npm run build
 ## Deploying
 
 - [ACCOUNTS.md](ACCOUNTS.md): server mode, accounts, companies, roles and encryption keys.
+- [MCP.md](MCP.md): connecting an AI assistant (access tokens, tools, security model).
 - [PORTAL.md](PORTAL.md): the holder portal, its environment variables and security decisions.
 - [SIGNING.md](SIGNING.md): deploying SignuDoc and connecting it for e-signatures.
 - [`deploy/ibm/`](deploy/ibm/): an example single-server setup (Ubuntu, Postgres, Tailscale-only

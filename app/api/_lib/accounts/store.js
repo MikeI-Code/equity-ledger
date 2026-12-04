@@ -22,7 +22,7 @@ const mkey = (userId, companyId) => userId + '|' + companyId;
 export class ConflictError extends Error { constructor(m) { super(m); this.conflict = true; } }
 
 export class MemoryAccountStore {
-  constructor() { this.d = { users: {}, sessions: {}, tickets: {}, companies: {}, memberships: {}, data: {}, versions: {}, invites: {}, audit: [] }; }
+  constructor() { this.d = { users: {}, sessions: {}, tickets: {}, companies: {}, memberships: {}, data: {}, versions: {}, invites: {}, audit: [], mcpTokens: {}, pending: {} }; }
   _changed() {}
   // users
   async getUser(id) { return clone(this.d.users[id] || null); }
@@ -50,6 +50,8 @@ export class MemoryAccountStore {
     delete this.d.companies[id]; delete this.d.data[id]; delete this.d.versions[id];
     for (const [k, m] of Object.entries(this.d.memberships)) if (m.companyId === id) delete this.d.memberships[k];
     for (const [k, i] of Object.entries(this.d.invites)) if (i.companyId === id) delete this.d.invites[k];
+    for (const [k, t] of Object.entries(this.d.mcpTokens)) if (t.companyId === id) delete this.d.mcpTokens[k];
+    for (const [k, p] of Object.entries(this.d.pending)) if (p.companyId === id) delete this.d.pending[k];
     this._changed();
   }
   async firstCompanyId() { return Object.values(this.d.companies).sort((a, b) => a.createdAt - b.createdAt)[0]?.id || null; }
@@ -83,6 +85,14 @@ export class MemoryAccountStore {
   async getInvite(key) { return clone(this.d.invites[key] || null); }
   async listInvites(companyId) { return Object.values(this.d.invites).filter(i => i.companyId === companyId).map(clone); }
   async deleteInviteById(companyId, id) { for (const [k, i] of Object.entries(this.d.invites)) if (i.companyId === companyId && i.id === id) delete this.d.invites[k]; this._changed(); }
+  // MCP tokens (key = sha256 of the token) and pending imports (metadata + encrypted payload)
+  async putMcpToken(t) { this.d.mcpTokens[t.key] = clone(t); this._changed(); }
+  async getMcpToken(key) { return clone(this.d.mcpTokens[key] || null); }
+  async listMcpTokens(companyId) { return Object.values(this.d.mcpTokens).filter(t => t.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
+  async putPending(p) { this.d.pending[p.id] = clone(p); this._changed(); }
+  async getPending(companyId, id) { const p = this.d.pending[id]; return p && p.companyId === companyId ? clone(p) : null; }
+  async listPending(companyId) { return Object.values(this.d.pending).filter(p => p.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
+  async deletePending(companyId, id) { const p = this.d.pending[id]; if (p && p.companyId === companyId) { delete this.d.pending[id]; this._changed(); return true; } return false; }
   // audit
   async addAudit(a) { this.d.audit.push(clone(a)); if (this.d.audit.length > 50000) this.d.audit.splice(0, 10000); this._changed(); }
   async listAudit(companyId, limit = 100) { return this.d.audit.filter(a => a.companyId === companyId).slice(-limit).reverse().map(clone); }
@@ -187,6 +197,21 @@ export class PgAccountStore {
   async getInvite(key) { const r = await this.q('SELECT data FROM company_invites WHERE key=$1', [key]); return r.rows[0]?.data ?? null; }
   async listInvites(companyId) { const r = await this.q('SELECT data FROM company_invites WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => x.data); }
   async deleteInviteById(companyId, id) { await this.q('DELETE FROM company_invites WHERE company_id=$1 AND id=$2', [companyId, id]); }
+  // MCP tokens and pending imports (schema in server/migrations/005_mcp_tokens.sql)
+  async putMcpToken(t) {
+    await this.q(`INSERT INTO mcp_tokens (key, id, company_id, user_id, data, expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data`, [t.key, t.id, t.companyId, t.userId, JSON.stringify(t), ts(t.expiresAt), ts(t.createdAt)]);
+  }
+  async getMcpToken(key) { const r = await this.q('SELECT data FROM mcp_tokens WHERE key=$1', [key]); return r.rows[0]?.data ?? null; }
+  async listMcpTokens(companyId) { const r = await this.q('SELECT data FROM mcp_tokens WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => x.data); }
+  _pending(x) { return x && { id: x.id, companyId: x.company_id, meta: x.data, ciphertext: b64(x.ciphertext), iv: b64(x.iv), tag: b64(x.tag), keyId: x.key_id, createdAt: ms(x.created_at) }; }
+  async putPending(p) {
+    await this.q('INSERT INTO mcp_pending_imports (id, company_id, data, ciphertext, iv, tag, key_id, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [p.id, p.companyId, JSON.stringify(p.meta), buf(p.ciphertext), buf(p.iv), buf(p.tag), p.keyId, ts(p.createdAt)]);
+  }
+  async getPending(companyId, id) { const r = await this.q('SELECT * FROM mcp_pending_imports WHERE company_id=$1 AND id=$2', [companyId, id]); return this._pending(r.rows[0]) || null; }
+  async listPending(companyId) { const r = await this.q('SELECT * FROM mcp_pending_imports WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => this._pending(x)); }
+  async deletePending(companyId, id) { const r = await this.q('DELETE FROM mcp_pending_imports WHERE company_id=$1 AND id=$2', [companyId, id]); return r.rowCount === 1; }
   // audit
   async addAudit(a) { await this.q('INSERT INTO audit_log (company_id, user_id, action, detail, at) VALUES ($1,$2,$3,$4,$5)', [a.companyId || null, a.userId || null, a.action, JSON.stringify(a.detail || {}), ts(a.at)]); }
   async listAudit(companyId, limit = 100) { const r = await this.q('SELECT company_id, user_id, action, detail, at FROM audit_log WHERE company_id=$1 ORDER BY id DESC LIMIT $2', [companyId, limit]); return r.rows.map(x => ({ companyId: x.company_id, userId: x.user_id, action: x.action, detail: x.detail, at: ms(x.at) })); }

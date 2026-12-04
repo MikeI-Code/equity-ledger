@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { handleSign, toRequest, sendResponse } from '../api/_lib/bridge.js';
 import { handlePortal } from '../api/_lib/portal.js';
 import { handleAccount } from '../api/_lib/accounts.js';
+import { handleMcp } from '../api/_lib/mcp.js';
 
 for (const f of ['.env', '.env.local']) {
   try {
@@ -21,8 +22,8 @@ process.env.APP_ORIGIN ||= 'http://localhost:5173';
 
 const port = Number(process.env.BRIDGE_PORT || 8787);
 http.createServer(async (req, res) => {
-  const portal = req.url.startsWith('/api/portal'), account = req.url.startsWith('/api/account');
-  if (!portal && !account && !req.url.startsWith('/api/sign')) { res.statusCode = 404; return res.end('Not found'); }
-  try { await sendResponse(res, await (account ? handleAccount : portal ? handlePortal : handleSign)(toRequest(req), process.env)); }
+  const portal = req.url.startsWith('/api/portal'), account = req.url.startsWith('/api/account'), mcp = /^\/api\/mcp(\/|\?|$)/.test(req.url);
+  if (!portal && !account && !mcp && !req.url.startsWith('/api/sign')) { res.statusCode = 404; return res.end('Not found'); }
+  try { await sendResponse(res, await (mcp ? handleMcp : account ? handleAccount : portal ? handlePortal : handleSign)(toRequest(req), process.env)); }
   catch (e) { res.statusCode = 500; res.end(String(e.message || e)); }
 }).listen(port, '127.0.0.1', () => console.log(`signing bridge on http://127.0.0.1:${port}  (SignuDoc: ${process.env.SIGNUDOC_URL || 'NOT SET'}, key: ${process.env.SIGNUDOC_API_KEY ? 'set' : 'NOT SET'}, app origin: ${process.env.APP_ORIGIN})`));

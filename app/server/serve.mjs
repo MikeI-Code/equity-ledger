@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { handleSign, toRequest, sendResponse } from '../api/_lib/bridge.js';
 import { handlePortal } from '../api/_lib/portal.js';
 import { handleAccount, assertAccountConfig } from '../api/_lib/accounts.js';
+import { handleMcp } from '../api/_lib/mcp.js';
 
 try { assertAccountConfig(process.env); } catch (e) { console.error('Equity Ledger: ' + e.message); process.exit(1); }
 
@@ -36,11 +37,11 @@ function serveStatic(req, res) {
 }
 
 http.createServer(async (req, res) => {
-  const portal = req.url.startsWith('/api/portal'), sign = req.url.startsWith('/api/sign'), account = req.url.startsWith('/api/account');
-  if (!portal && !sign && !account) {
+  const portal = req.url.startsWith('/api/portal'), sign = req.url.startsWith('/api/sign'), account = req.url.startsWith('/api/account'), mcp = /^\/api\/mcp(\/|\?|$)/.test(req.url);
+  if (!portal && !sign && !account && !mcp) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end(); }
     return serveStatic(req, res);
   }
-  try { await sendResponse(res, await (account ? handleAccount : portal ? handlePortal : handleSign)(toRequest(req), process.env)); }
+  try { await sendResponse(res, await (mcp ? handleMcp : account ? handleAccount : portal ? handlePortal : handleSign)(toRequest(req), process.env)); }
   catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); }
 }).listen(port, '127.0.0.1', () => console.log(`Equity Ledger on http://127.0.0.1:${port}`));

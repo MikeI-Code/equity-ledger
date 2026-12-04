@@ -105,6 +105,15 @@ export async function removeMember(id, userId) {
 }
 export const versionsOf = (id) => api('GET', `/companies/${encodeURIComponent(id)}/versions`);
 export async function restoreVersion(id, version) { if (S.dirty) await flush(); await api('POST', `/companies/${encodeURIComponent(id)}/versions/${version}/restore`, {}); if (id === S.companyId) await reloadCompany(); }
+// AI assistant access (MCP): personal access tokens, and imports an assistant staged for review (see MCP.md)
+const co = (id) => `/companies/${encodeURIComponent(id)}`;
+export const mcpTokens = (id) => api('GET', `${co(id)}/mcp-tokens`);
+export const createMcpToken = (id, body) => api('POST', `${co(id)}/mcp-tokens`, body);
+export const revokeMcpToken = (id, tokenId) => api('DELETE', `${co(id)}/mcp-tokens/${encodeURIComponent(tokenId)}`);
+export const pendingImports = (id) => api('GET', `${co(id)}/imports`);
+export const pendingImport = (id, importId) => api('GET', `${co(id)}/imports/${encodeURIComponent(importId)}`);
+export const acceptPendingImport = (id, importId) => api('POST', `${co(id)}/imports/${encodeURIComponent(importId)}/accept`, {});
+export const discardPendingImport = (id, importId) => api('DELETE', `${co(id)}/imports/${encodeURIComponent(importId)}`);
 export const inspectInvite = (token) => api('POST', '/invites/inspect', { token });
 export async function acceptInvite(token) { const r = await api('POST', '/invites/accept', { token }); await refreshCompanies(); await selectCompany(r.company.id); return r.company; }
 export const listSessions = () => api('GET', '/sessions');

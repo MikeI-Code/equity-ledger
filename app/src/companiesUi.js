@@ -9,7 +9,7 @@ const alert = (m) => toast(m, 'error');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const when = (ms) => ms ? new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', viewer: 'Viewer (read only)' };
-const ui = { loadedFor: null, members: null, versions: null, msg: '', link: '', sessions: null, invite: null, inviteFor: null };
+const ui = { loadedFor: null, members: null, versions: null, msg: '', link: '', sessions: null, invite: null, inviteFor: null, assistFor: null, tokens: null, pending: null, newToken: null };
 let ctx = { render() {}, go() {}, user() { return null; }, onSwitch() {} };
 const rerender = () => ctx.render();
 const say = (m, link = '') => { ui.msg = m; ui.link = link; rerender(); };
@@ -52,7 +52,49 @@ export function companiesPage() {
       <p class="muted">You get a one-time link valid for 7 days. Send it to the person; they sign in (or create an account) with that email to join. Viewers can read everything but change nothing.</p>` : ''}
     ${manage && ui.versions?.length ? `<details><summary>Earlier versions (last ${ui.versions.length})</summary><table><tbody>${ui.versions.map((v, n) => `<tr><td>Version ${v.version}</td><td>${esc(when(v.updatedAt))}</td><td>${esc((m?.members || []).find(x => x.userId === v.updatedBy)?.email || '')}</td><td>${n === 0 ? '<span class="muted">current</span>' : `<button class="btn small" data-co-act="restore" data-v="${v.version}">Restore</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}
     ${owner ? `<p><button class="btn danger" data-co-act="delete">Delete this company</button> <span class="muted">Removes its data, versions, members and invitations for everyone.</span></p>` : ''}
-  </section>` : ''}`;
+  </section>` : ''}${pendingImportsHtml(cur)}`;
+}
+
+// ---------- AI assistant access (MCP): pending imports panel, and tokens on the Security page ----------
+function ensureAssistant(c) {
+  if (!c || ui.assistFor === c.id) return;
+  ui.assistFor = c.id; ui.tokens = null; ui.pending = null;
+  store.mcpTokens(c.id).then(r => { ui.tokens = r; rerender(); }).catch(e => { ui.tokens = { error: e.message }; rerender(); });
+  if (c.role !== 'viewer') store.pendingImports(c.id).then(r => { ui.pending = r; rerender(); }).catch(e => { ui.pending = { error: e.message }; rerender(); });
+}
+const countsLine = (c) => `${c.entries ?? 0} ledger entries, ${c.stakeholders ?? 0} stakeholders, ${c.classes ?? 0} classes${c.skipped ? `, ${c.skipped} skipped` : ''}${c.mismatches ? `, <b>${c.mismatches} to review</b>` : ', reconciles'}`;
+function pendingImportsHtml(cur) {
+  if (!cur || cur.role === 'viewer') return '';
+  ensureAssistant(cur);
+  const p = ui.pending;
+  const rows = p?.imports || [];
+  return `<section class="card" id="pending-imports"><h2>Pending imports ${rows.length ? `<span class="tag warn">${rows.length}</span>` : ''}</h2>
+    <p class="muted">Drafts an AI assistant staged through the Equity Ledger connection. Nothing here has changed the cap table: review each one, then accept or discard it.</p>
+    ${!p ? '<p class="muted">Loading…</p>' : p.error ? `<p class="error">${esc(p.error)}</p>` : !rows.length ? '<p class="muted">Nothing is waiting for review.</p>'
+      : `<table><thead><tr><th>Staged</th><th>By</th><th>What</th><th></th></tr></thead><tbody>${rows.map(i => `<tr><td>${esc(when(i.createdAt))}</td><td>${esc(i.by)}<div class="muted">via ${esc(i.via)}</div></td><td>${countsLine(i.counts)}<div class="muted">${i.target === 'this_company' ? 'Adds to this company' : 'Builds a new company'}</div></td><td class="r"><button class="btn small primary" data-co-act="review-import" data-id="${esc(i.id)}">Review</button> <button class="btn small ghost" data-co-act="discard-import" data-id="${esc(i.id)}">Discard</button></td></tr>`).join('')}</tbody></table>`}
+  </section>`;
+}
+const EXPIRY = [['30', '30 days'], ['90', '90 days'], ['365', '1 year'], ['', 'No expiry']];
+function assistantAccessHtml() {
+  const cur = store.currentCompany(); if (!cur) return '';
+  ensureAssistant(cur);
+  const t = ui.tokens; const draftOk = cur.role !== 'viewer';
+  const url = (globalThis.location ? globalThis.location.origin : '') + '/api/mcp';
+  const nt = ui.newToken;
+  return `<section class="card" id="assistant-access"><h2>AI assistant access</h2>
+    <p class="muted">Lets an AI assistant on your own computer read <b>${esc(cur.name)}</b> and stage imports for you to approve here. Each token is for this company only, never gives more access than you have, and can be revoked at any time. Setup steps are in MCP.md.</p>
+    ${nt ? `<div class="notice" role="status"><b>Copy your token now. It is shown once and cannot be recovered.</b>
+      <input class="copy" readonly value="${esc(nt.token)}" onclick="this.select()" aria-label="New token">
+      <p class="muted">Server address (send the token as <code>Authorization: Bearer &lt;token&gt;</code>; MCP.md has the steps for common clients):</p><input class="copy" readonly value="${esc(url)}" onclick="this.select()" aria-label="Server address">
+      <button class="btn small" data-co-act="token-done">I have copied it</button></div>` : ''}
+    <form class="row" data-co-form="mcp-token"><label class="asof">Name <input name="name" required maxlength="80" placeholder="Laptop, work computer"></label>
+      <label class="asof">Access <select name="scope"><option value="read">Read only</option>${draftOk ? '<option value="draft">Read and stage drafts</option>' : ''}</select></label>
+      <label class="asof">Expires <select name="days">${EXPIRY.map(([v, l]) => `<option value="${v}" ${v === '90' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <button class="btn primary">Create token</button></form>
+    ${!t ? '<p class="muted">Loading…</p>' : t.error ? `<p class="error">${esc(t.error)}</p>` : !t.tokens.length ? '<p class="muted">No tokens yet.</p>'
+      : `<table><thead><tr><th>Name</th><th>Access</th><th>Last used</th><th>Expires</th><th></th></tr></thead><tbody>${t.tokens.map(k => `<tr class="${k.status === 'active' ? '' : 'muted'}"><td>${esc(k.name)}<div class="muted">${esc(k.hint)}${t.role !== 'viewer' && k.email ? ' · ' + esc(k.email) : ''}</div></td><td>${k.scope === 'draft' ? 'Read and draft' : 'Read only'}</td><td>${k.lastUsedAt ? esc(when(k.lastUsedAt)) : 'Never'}</td><td>${k.status === 'revoked' ? 'Revoked' : k.status === 'expired' ? 'Expired' : k.expiresAt ? esc(when(k.expiresAt)) : 'Never'}</td><td class="r">${k.status === 'active' ? `<button class="btn small ghost" data-co-act="revoke-token" data-id="${esc(k.id)}">Revoke</button>` : ''}</td></tr>`).join('')}</tbody></table>`}
+    <p class="muted">Every call an assistant makes is recorded in the company's audit log. Assistants can only stage drafts; you accept them under Companies, Pending imports.</p>
+  </section>`;
 }
 
 // ---------- invitation link: #/invite/<token> ----------
@@ -82,7 +124,8 @@ export function accountSecurityHtml() {
     <button class="btn">Change password</button><p class="muted">Changing it signs out your other devices.</p></form></section>
   <section class="card narrow"><h2>Where you're signed in</h2>
     ${s === 'loading' ? '<p class="muted">Loading…</p>' : s?.error ? `<p class="error">${esc(s.error)}</p>` : `<table><tbody>${(s || []).map(x => `<tr><td>${esc(shortUa(x.ua))}${x.current ? ' <span class="tag issued">this device</span>' : ''}<div class="muted">${esc(x.ip || '')} · since ${esc(when(x.createdAt))} · last active ${esc(when(x.lastSeenAt))}</div></td><td>${x.current ? '' : `<button class="btn small danger" data-co-act="revoke-session" data-id="${esc(x.id)}">Sign out</button>`}</td></tr>`).join('')}</tbody></table>`}
-    <p class="muted">Sessions end after 12 hours without activity and after 7 days at most.</p></section>`;
+    <p class="muted">Sessions end after 12 hours without activity and after 7 days at most.</p></section>
+  ${assistantAccessHtml()}`;
 }
 function shortUa(ua) { const m = String(ua || '').match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/); const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : ''; return [m ? m[1].replace('Edg', 'Edge') : 'Browser', os].filter(Boolean).join(' on '); }
 
@@ -148,6 +191,7 @@ export function installCompanyHandlers(app, c) {
     if (k === 'create') store.createCompany(d.name.trim(), null).then(() => { switched(); ctx.go('dashboard'); ctx.render(); }).catch(fail);
     else if (k === 'rename') store.renameCompany(cur.id, d.name.trim()).then(() => say('Renamed.')).catch(fail);
     else if (k === 'invite') store.inviteMember(cur.id, d.email.trim(), d.role).then(r => { ui.loadedFor = null; say(`Send ${r.email} this one-time link (valid 7 days):`, r.link); }).catch(fail);
+    else if (k === 'mcp-token') store.createMcpToken(cur.id, { name: d.name.trim(), scope: d.scope, expiresInDays: d.days ? Number(d.days) : null }).then(r => { ui.newToken = { token: r.token }; ui.assistFor = null; rerender(); }).catch(e => alert(e.message));
     else if (k === 'password') store.changePassword(d.current, d.password).then(() => { ui.sessions = null; f.reset(); toast('Password changed. Other devices were signed out.'); rerender(); }).catch(e => alert(e.message));
   });
   app.addEventListener('click', (ev) => {
@@ -175,7 +219,12 @@ export function installCompanyHandlers(app, c) {
       });
     }
     else if (act === 'accept') store.acceptInvite(b.dataset.token).then(() => { try { sessionStorage.removeItem('el_invite'); } catch { /* */ } ui.inviteFor = null; switched(); ctx.go('dashboard'); ctx.render(); }).catch(e => { ui.msg = e.message; rerender(); });
+    else if (act === 'token-done') { ui.newToken = null; rerender(); }
+    else if (act === 'revoke-token') confirmDialog('Revoke this token?', { text: 'Any assistant using it stops working at once.', confirmLabel: 'Revoke', danger: true }).then(ok => { if (ok) store.revokeMcpToken(cur.id, b.dataset.id).then(() => { ui.assistFor = null; rerender(); }).catch(e => alert(e.message)); });
+    else if (act === 'review-import') ctx.reviewImport?.(b.dataset.id);
+    else if (act === 'discard-import') confirmDialog('Discard this pending import?', { text: 'It is deleted and nothing is added to any company.', confirmLabel: 'Discard', danger: true }).then(ok => { if (ok) store.discardPendingImport(cur.id, b.dataset.id).then(() => { ui.assistFor = null; toast('Pending import discarded.'); rerender(); }).catch(e => alert(e.message)); });
     else if (act === 'revoke-session') store.revokeSession(b.dataset.id).then(() => { ui.sessions = null; rerender(); }).catch(e => alert(e.message));
   });
 }
-export const resetAccountUi = () => { Object.assign(ui, { loadedFor: null, members: null, versions: null, msg: '', link: '', sessions: null }); };
+export const resetAccountUi = () => { Object.assign(ui, { loadedFor: null, members: null, versions: null, msg: '', link: '', sessions: null, assistFor: null, tokens: null, pending: null, newToken: null }); };
+export const refreshPendingImports = () => { ui.assistFor = null; rerender(); };
