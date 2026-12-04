@@ -111,10 +111,15 @@ export const voidEnvelope = (envelopeId, reason = '') => jsonPost(`/envelopes/${
 
 // Download the signed PDF (kind 'signed') or the certificate of completion (kind 'certificate').
 // Server mode reads the company's stored encrypted copy; browser mode and the portal use the SignuDoc route.
+const signedPath = (envelopeId, k) => companyId() ? `/companies/${encodeURIComponent(companyId())}/envelopes/${encodeURIComponent(envelopeId)}/files/${k}` : `/envelopes/${encodeURIComponent(envelopeId)}/files/${k}`;
+// The same file as bytes, for putting in a document package.
+export async function fetchSignedBytes(envelopeId, kind = 'signed') {
+  const res = await call(signedPath(envelopeId, kind === 'certificate' ? 'certificate' : 'signed'));
+  return new Uint8Array(await res.arrayBuffer());
+}
 export async function downloadSigned(envelopeId, kind = 'signed') {
   const k = kind === 'certificate' ? 'certificate' : 'signed';
-  const path = companyId() ? `/companies/${encodeURIComponent(companyId())}/envelopes/${encodeURIComponent(envelopeId)}/files/${k}` : `/envelopes/${encodeURIComponent(envelopeId)}/files/${k}`;
-  const res = await call(path);
+  const res = await call(signedPath(envelopeId, k));
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement('a'); a.href = url; a.download = `${k}-${envelopeId}.pdf`; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);

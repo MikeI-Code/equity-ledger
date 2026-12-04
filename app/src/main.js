@@ -1,27 +1,30 @@
 import './style.css';
-import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b } from './model.js';
+import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b, DATA_ROOM_PRESET } from './model.js';
 import { uid, deriveState, capTable, modelRound, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, sbcExpense, isoSplit, form3921, qsbsStatus, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, rule701, deadlines, delawareFranchiseTax, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, equityStatement, TEAM_RELATIONSHIPS, runScenario, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, votingPower, proRataRights, fmvHistory, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS } from './model.js';
 import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, statementBody, equityStatementsDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
 import { envelopeRequest, applySignuDoc, idempotencyKey } from './esign.js';
-import { sendForSignature, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText } from './signing.js';
+import { sendForSignature, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText, fetchSignedBytes } from './signing.js';
 import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, consentEffective, signerLabel } from './signhelp.js';
 import { envelopes as serverEnvelopes, syncInfo, onSignChange, ensureSync, stopSync, requestRefresh, patchEnvelope, signConfig, cachedConfig } from './signsync.js';
 import { REPORTS, REPORT_CATEGORIES, runReport } from './reports.js';
 import { renderBuilder, applyChange, runCustom, toCSV, newDef, saveDef, isBuilderDef } from './reportBuilder.js';
-import { downloadOCF } from './ocf.js';
+import { downloadOCF, toOCF } from './ocf.js';
 import { openOcfImport } from './ocfImportUi.js';
 import { openDocImport, openDocDetails } from './docImportUi.js';
 import { createDocStore } from './docStore.js';
 import { exportableData, maskEin } from './docSensitive.js';
 import { applyDraftToData } from './pendingImport.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm } from './portalAdmin.js';
-import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport } from './store.js';
+import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
 import { valuationPage, handleValuationAct, handleValuationForm, onFormChange as valuationFormChange, resetValuationUi } from './valuationUi.js';
+import { packagesPage, handlePackagesAct, handlePackagesForm, onPackagesChange, resetPackagesUi } from './packagesUi.js';
+import { buildCatalog, resolveItems } from './packageSources.js';
+import { valuationReportHtml } from './valuationReport.js';
 import { checkGrantStrike, valuationAlerts, fmvTypeLabel, fmvDetail, recordFmv, FMV_TYPES } from './valuation.js';
 
 const app = document.getElementById('app');
@@ -77,7 +80,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { dashboard, captable, employees, issue: issueEquity, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, consents: consentsView, consent: consentView, slips: slipsView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView };
+  const views = { dashboard, captable, employees, issue: issueEquity, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, slips: slipsView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -187,7 +190,7 @@ const NAV_GROUPS = [
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Data room']]],
   ['Modeling', [['safemodel', 'Model SAFEs'], ['round', 'Model a round'], ['waterfall', 'Exit payout'], ['sale', 'Sale & acceleration'], ['scenarios', 'Scenarios'], ['valuation', 'Valuation']]],
   ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['consents', 'Consents'], ['board', 'Board of directors']]],
-  ['Documents', [['documents', 'Documents'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
+  ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
   ['Company', [['entity', 'Company profile'], ['settings', 'Share classes & plans'], ['setup', 'Company setup'], ['companies', 'Companies'], ['security', 'Security'], ['how', 'How it works']]],
 ];
 const NAV = NAV_GROUPS.flatMap(g => g[1]);
@@ -952,38 +955,16 @@ function updatesView() {
   <p class="muted">"Email draft" opens your own email program with the recipients in Bcc and the text filled in; nothing is sent from here.</p></section>`;
 }
 
-// Data room: pick documents generated from the records plus saved agreements and get one file.
-function roomItems() {
-  const st = deriveState(data, today());
-  return [
-    { key: 'ownership', title: 'Ownership summary' }, { key: 'rounds', title: 'Funding history' }, { key: 'incumbency', title: 'Certificate of incumbency' },
-    ...st.safes.map(s => ({ key: 'safe:' + s.id, title: `${s.label} terms (${data.stakeholders.find(h => h.id === s.holderId)?.name || ''})` })),
-    ...(data.documents || []).map(d => ({ key: 'doc:' + d.id, title: d.title })),
-  ];
-}
-function dataroomView() {
-  const rooms = data.dataRooms || [];
-  const items = roomItems();
-  return `<div class="head"><h1>Data room</h1></div>
-  <p class="muted">Gather what investors ask for during due diligence into one file with a contents page. Everything is generated from your records when you open the room, so it's always current.</p>
-  <section class="card"><h2>New data room</h2><form class="stack" data-form="room"><label>Name<input name="name" required value="Seed due diligence"></label>
-    <fieldset><legend>Include</legend>${items.map(i => `<label class="check"><input type="checkbox" name="items" value="${esc(i.key)}" ${['ownership', 'rounds'].includes(i.key) ? 'checked' : ''}> ${esc(i.title)}</label>`).join('')}</fieldset>
-    <button class="btn primary">Create data room</button></form></section>
-  <section class="card scroll"><h2>Your data rooms</h2>${rooms.length ? `<table><thead><tr><th>Name</th><th class="r">Documents</th><th>Created</th><th></th></tr></thead><tbody>${rooms.map(r => `<tr><td>${esc(r.name)}</td><td class="r">${r.items.length}</td><td>${(r.created || '').slice(0, 10)}</td><td class="row"><button class="btn small" data-act="room-open" data-id="${r.id}">Open</button><button class="btn small danger" data-act="room-del" data-id="${r.id}">Delete</button></td></tr>`).join('')}</tbody></table>` : emptyState('No data rooms', 'A data room is a fixed set of documents for one audience. Build one before diligence asks for it.')}</section>`;
-}
-function openRoom(id) {
-  const room = (data.dataRooms || []).find(r => r.id === id); if (!room) return;
+// Data rooms are now packages (packages.js). The ownership summary, funding history and incumbency are still drawn here,
+// as one function used by genHtml().
+function roomSection(key) {
   const st = deriveState(data, today()); const ct = capTable(data, st);
-  const sections = room.items.map(key => {
     if (key === 'ownership') return { title: 'Ownership summary', html: `<p>As of ${today()}.</p><table><tr><th>Class</th><th>Shares</th><th>% fully diluted</th></tr>${classOwnership(data, st).map(r => `<tr><td>${esc(r.name)}</td><td>${num(r.shares)}</td><td>${pct(r.pctFD)}</td></tr>`).join('')}</table><table><tr><th>Stakeholder</th><th>Shares</th><th>Options</th><th>% fully diluted</th></tr>${ct.rows.map(r => `<tr><td>${holderName(r.holderId)}</td><td>${num(r.shares)}</td><td>${num(r.options)}</td><td>${pct(r.pctFD)}</td></tr>`).join('')}<tr><td>Pool available</td><td></td><td>${num(ct.poolAvailable)}</td><td>${pct(ct.poolAvailable / (ct.fullyDiluted || 1))}</td></tr></table>` };
     if (key === 'rounds') return { title: 'Funding history', html: roundsTable(fundingRounds(data)) };
     if (key === 'incumbency') { const total = st.certs.reduce((a, c) => a + c.shares, 0); const by = {}; for (const c of st.certs) by[c.holderId] = (by[c.holderId] || 0) + c.shares; return { title: 'Certificate of incumbency', html: incumbencyDoc(data, Object.entries(by).map(([holderId, shares]) => ({ holderId, shares, pct: total ? shares / total : 0 })).sort((a, b) => b.shares - a.shares), today()) }; }
-    if (key.startsWith('safe:')) { const s = st.safes.find(x => x.id === key.slice(5)); return s && { title: s.label + ' terms', html: convertibleDoc(data, s) }; }
-    if (key.startsWith('doc:')) { const d = (data.documents || []).find(x => x.id === key.slice(4)); const t = d && TEMPLATES.find(x => x.id === d.templateId); return t && { title: d.title, html: renderTemplate(data, t, d.values) }; }
-    return null;
-  }).filter(Boolean);
-  showHtml(dataRoomDoc(data, room, sections), room.name);
+  return null;
 }
+function dataroomView() { return packagesPage(pkgCtx(), DATA_ROOM_PRESET); }
 const kpi = (l, v) => `<div class="kpi"><span>${l}</span><b>${v}</b></div>`;
 
 // Sorting, search and paging live in the address (?ordering=-fd&page=1&page_size=50&search=),
@@ -2019,6 +2000,7 @@ if (!signPoll) signPoll = setInterval(pollSignatures, 60000);
 app.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act;
+  if (act.startsWith('pkg-') && await handlePackagesAct(act, b, pkgCtx())) return;
   if (act.startsWith('val-') && await handleValuationAct(act, b, valCtx())) return;
   if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { resetAccountUi(); portalLoaded = null; data = null; go('login'); render(); }); }
   else if (act === 'menu') { const side = document.getElementById('side'); const open = side?.classList.toggle('open'); app.querySelector('.menu')?.setAttribute('aria-expanded', String(!!open)); if (open) side.querySelector('a.on, a')?.focus(); }
@@ -2061,8 +2043,8 @@ app.addEventListener('click', async (ev) => {
     else if (act === 'dr-reopen' && s.status === 'approved') { s.status = 'draft'; touch(); }
     else if (act === 'dr-delete' && s.status === 'draft' && await sure('Delete this draft set?')) { data.drafts = drafts().filter(x => x !== s); save(); go('issue'); }
   }
-  else if (act === 'sh-csv') downloadRows('stakeholders.csv', ['Name', 'Email', 'Type', 'Relationship', 'Job title', 'Employee ID', 'Cost center', 'Access'], (() => { const st = deriveState(data, ui.asOf); return data.stakeholders.map(s => [s.name, s.email, s.type, s.relationship, s.title, s.employeeId, s.costCenter, accessStatus(data, st, s).label]); })());
-  else if (act === 'ledger-csv') downloadRows('ledger.csv', ['Date', 'Event', 'Detail', 'Note', 'Recorded'], [...data.ledger].sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, TX[t.type] || t.type, plain(txDetail(t)), t.note || '', t.recorded || '']));
+  else if (act === 'sh-csv') downloadRows(...STAKEHOLDER_CSV());
+  else if (act === 'ledger-csv') downloadRows(...LEDGER_CSV());
   else if (act === 'f3921-csv') downloadRows(`form3921-${comp.year}.csv`, ['Employee', 'Employee address', 'Grant', 'Grant date', 'Exercise date', 'Exercise price', 'FMV on exercise', 'Shares'], form3921(data, comp.year).map(r => { const h = data.stakeholders.find(s => s.id === r.holderId); return [h?.name, h?.address, r.grantLabel, r.grantDate, r.exerciseDate, r.exercisePrice, r.fmvOnExercise ?? '', r.shares]; }));
   else if (act === 'sh-merge') mergeInto(b.dataset.keep, b.dataset.drop);
   else if (act === 'sh-invite') { const s = data.stakeholders.find(x => x.id === b.dataset.id); if (s) { s.invitedOn = today(); save(); render(); } }
@@ -2163,11 +2145,9 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'rp-del') { data.customReports = (data.customReports || []).filter(x => x.id !== b.dataset.id); save(); render(); }
   else if (act === 'slip-open') openSlips([b.dataset.id]);
   else if (act === 'slip-all') { const st = deriveState(data, ui.asOf); openSlips(slipPeople(st).filter(s => TEAM_RELATIONSHIPS.includes((s.relationship || '').toLowerCase())).map(s => s.id)); }
-  else if (act === 'room-open') openRoom(b.dataset.id);
-  else if (act === 'room-del') { if (await sure('Delete this data room? The documents themselves stay.')) { data.dataRooms = (data.dataRooms || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
 });
-
 app.addEventListener('change', (ev) => {
+  if (ev.target.matches('[data-pkgsel]') || ev.target.closest('form[data-form="pkg-filter"]') || ev.target.matches('form[data-form="pkg"] [name="includeEin"]')) { const pc = onPackagesChange(pkgCtx(), ev.target); if (pc === 'render') keepFocus(render); return; }
   if (ev.target.matches('[data-ocr-file]')) { const f = ev.target.files[0]; ev.target.value = ''; if (f) startDocImport(f, 'charter'); return; }
   if (ev.target.matches('[data-asof]')) { ui.asOf = ev.target.value || today(); keepFocus(render); }
   if (ev.target.matches('[data-dissolve]')) { const dz = data.company.dissolution || (data.company.dissolution = {}); if (ev.target.checked) dz[ev.target.dataset.dissolve] = today(); else delete dz[ev.target.dataset.dissolve]; save(); render(); }
@@ -2252,6 +2232,7 @@ app.addEventListener('submit', async (ev) => {
   const d = Object.fromEntries(new FormData(f));
   const err = (m) => { const e = f.closest('.overlay')?.querySelector('[data-formerr]') || app.querySelector('#formerr'); if (e) { e.textContent = m; e.scrollIntoView({ block: 'nearest' }); } else alert(m); };
   if (kind === 'val-inputs') return; // the valuation inputs recalculate as they change
+  if (handlePackagesForm(kind, d, f, pkgCtx(), err)) return;
   if (handleValuationForm(kind, d, f, valCtx(), err)) return;
   switch (kind) {
     case '2fa-on':
@@ -2330,10 +2311,6 @@ app.addEventListener('submit', async (ev) => {
       const list = data.updates || (data.updates = []); const u = list.find(x => x.id === f.dataset.id);
       if (u) Object.assign(u, rec); else list.push({ id: uid('upd'), created: new Date().toISOString(), ...rec });
       save(); go('updates'); return;
-    }
-    case 'room': {
-      const items = new FormData(f).getAll('items'); if (!items.length) return alert('Choose at least one document.');
-      (data.dataRooms || (data.dataRooms = [])).push({ id: uid('room'), name: d.name.trim(), items, created: new Date().toISOString() }); save(); break;
     }
     case 'pkt-new': {
       let id = d.holderId;
@@ -2521,13 +2498,60 @@ async function applyRound() {
   go('captable');
 }
 
-function downloadCSV() {
+// The three spreadsheets under Documents, as text: also what a package puts in its zip.
+const csvOf = (head, rows) => [head, ...rows].map(l => l.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+function captableCsv() {
   const st = deriveState(data, ui.asOf); const ct = capTable(data, st);
   const head = ['Stakeholder', ...data.classes.map(c => c.name), 'Options', 'Fully diluted', '% fully diluted'];
   const name = (id) => data.stakeholders.find(s => s.id === id)?.name || '';
-  const lines = [head, ...ct.rows.map(r => [name(r.holderId), ...data.classes.map(c => r.byClass[c.id] || 0), r.options, r.fd, (r.pctFD * 100).toFixed(4)]), ['Available pool', ...data.classes.map(() => ''), ct.poolAvailable, ct.poolAvailable, (ct.poolAvailable / ct.fullyDiluted * 100).toFixed(4)]];
-  download(`ownership-${ui.asOf}.csv`, lines.map(l => l.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
+  return csvOf(head, [...ct.rows.map(r => [name(r.holderId), ...data.classes.map(c => r.byClass[c.id] || 0), r.options, r.fd, (r.pctFD * 100).toFixed(4)]), ['Available pool', ...data.classes.map(() => ''), ct.poolAvailable, ct.poolAvailable, (ct.poolAvailable / ct.fullyDiluted * 100).toFixed(4)]]);
 }
+const STAKEHOLDER_CSV = () => { const st = deriveState(data, ui.asOf); return ['stakeholders.csv', ['Name', 'Email', 'Type', 'Relationship', 'Job title', 'Employee ID', 'Cost center', 'Access'], data.stakeholders.map(s => [s.name, s.email, s.type, s.relationship, s.title, s.employeeId, s.costCenter, accessStatus(data, st, s).label])]; };
+const LEDGER_CSV = () => ['ledger.csv', ['Date', 'Event', 'Detail', 'Note', 'Recorded'], [...data.ledger].sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, TX[t.type] || t.type, plain(txDetail(t)), t.note || '', t.recorded || ''])];
+const reportCsv = (name) => name === 'captable' ? captableCsv() : csvOf(...(name === 'ledger' ? LEDGER_CSV() : STAKEHOLDER_CSV()).slice(1));
+function downloadCSV() { download(`ownership-${ui.asOf}.csv`, captableCsv(), 'text/csv'); }
+
+// ---------------- Packages ----------------
+// The page is packagesUi.js; this gives it the open company, the as-of date, the document generators and the sources.
+function ensureUploads() {
+  const key = user.email + '|' + (serverMode() ? currentCompany()?.id || '' : 'local');
+  if (uploads.key !== key) { uploads.key = key; uploads.list = null; uploads.error = ''; loadUploads(key); }
+}
+// What the catalog needs. Unless the EIN is included, documents are generated from a copy of the data with the EIN removed
+// (and packages.js scrubs what is left); the originals are never touched.
+function pkgCatalogCtx(includeEin) {
+  const real = data; let safe = null;
+  const view = () => includeEin ? real : (safe ||= exportableData(real));
+  const withView = (fn) => { if (includeEin) return fn(); const keep = data; data = view(); try { return fn(); } finally { data = keep; } };
+  return {
+    data: real, asOf: ui.asOf, today: today(),
+    html: (kind, id) => withView(() => genHtml(kind, id)?.html ?? null),
+    csv: (name) => withView(() => reportCsv(name)),
+    ocf: () => JSON.stringify(toOCF(view(), { asOf: ui.asOf }), null, 2),
+    uploads: uploads.list, loadUpload: async (id) => new Uint8Array(await (await docCtx().store.file(id)).blob.arrayBuffer()),
+    envelopes: sigEnvs(), loadSigned: (id, kind) => fetchSignedBytes(id, kind),
+  };
+}
+async function openPackagePage(p) {
+  try {
+    const cc = pkgCatalogCtx(!!p.includeEin); const { found } = resolveItems(p, buildCatalog(cc).entries);
+    const gen = found.filter(e => e.source === 'generated');
+    if (!gen.length) return toast('This package has no generated documents to put on one page.', 'info');
+    const sections = []; for (const e of gen) sections.push({ title: e.title, html: await e.load() });
+    showHtml(dataRoomDoc(p.includeEin ? data : exportableData(data), { name: p.name, updated: p.updatedAt }, sections), p.name);
+    if (gen.length < found.length) toast(`${found.length - gen.length} uploaded, signed or report file${found.length - gen.length === 1 ? '' : 's'} are only in the zip.`, 'info');
+  } catch (e) { toast(e?.message || 'Could not open the package.', 'error'); }
+}
+function pkgCtx() {
+  const cur = serverMode() ? currentCompany() : null;
+  return {
+    data, user, role: serverMode() ? currentRole() : 'owner', serverMode: serverMode(), companyId: cur?.id, root: app, asOfBar,
+    save, render: () => render(), toast, sure, openModal: (o) => openModal({ root: app, ...o }), openDrawer: (o) => openDrawer({ root: app, ...o }), closeOverlays, downloadBytes,
+    catalogCtx: pkgCatalogCtx, ensureUploads, uploadsLoading: () => uploads.list === null && !uploads.error, printPage: openPackagePage,
+    api: cur ? { list: (pid) => pkgShareList(cur.id, pid), create: (b) => pkgShareCreate(cur.id, b), file: (sid, bytes) => pkgShareFile(cur.id, sid, bytes), revoke: (sid) => pkgShareRevoke(cur.id, sid) } : null,
+  };
+}
+function packagesView() { return packagesPage(pkgCtx()); }
 function downloadRows(name, head, rows) {
   download(name, [head, ...rows].map(l => l.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
 }
@@ -2547,30 +2571,39 @@ function showHtml(html, title) {
   if (!w) { const a = document.createElement('a'); a.href = url; a.download = (title || 'document').replace(/[^\w.-]+/g, '-') + '.html'; a.click(); }
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-function openDoc(kind, id) {
+// The HTML of one generated document: { html, title }, or null. The Documents page opens it in a tab; packages put it in a zip.
+function genHtml(kind, id) {
+  const pack = (html, title) => ({ html, title });
   const st = deriveState(data, ui.asOf);
-  if (kind === 'cert') { const c = st.certs.find(x => x.id === id); if (c) showHtml(certificateDoc(data, c, data.classes.find(k => k.id === c.classId)), c.label); }
-  else if (kind === 'grant') { const g = st.grants.find(x => x.id === id); if (g) showHtml(grantNoticeDoc(data, g, vestingSchedule(g, st.changesOfControl), data.pools.find(p => p.id === g.poolId)?.name), g.label); }
-  else if (kind === 'safe') { const s = st.safes.find(x => x.id === id); if (s) showHtml(convertibleDoc(data, s), s.label); }
+  if (kind === 'cert') { const c = st.certs.find(x => x.id === id); if (c) return pack(certificateDoc(data, c, data.classes.find(k => k.id === c.classId)), c.label); }
+  else if (kind === 'grant') { const g = st.grants.find(x => x.id === id); if (g) return pack(grantNoticeDoc(data, g, vestingSchedule(g, st.changesOfControl), data.pools.find(p => p.id === g.poolId)?.name), g.label); }
+  else if (kind === 'safe') { const s = st.safes.find(x => x.id === id); if (s) return pack(convertibleDoc(data, s), s.label); }
   else if (kind === 'consent') {
     const s = drafts().find(x => x.id === id); if (!s) return;
     const describe = (r) => s.kind === 'options' ? `${r.optionType}, ${r.months} months vesting${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}, from ${r.vestStart}; ${data.pools.find(p => p.id === r.poolId)?.name || ''}` : `${data.classes.find(c => c.id === r.classId)?.name || ''}, ${money(r.shares * r.price, 2)} paid`;
-    showHtml(boardConsentDoc(data, s, describe), s.name);
+    return pack(boardConsentDoc(data, s, describe), s.name);
   }
-  else if (kind === '3921') { const r = form3921(data, comp.year)[+id]; if (r) showHtml(form3921Doc(data, r, data.stakeholders.find(s => s.id === r.holderId)), 'form-3921'); }
+  else if (kind === '3921') { const r = form3921(data, comp.year)[+id]; if (r) return pack(form3921Doc(data, r, data.stakeholders.find(s => s.id === r.holderId)), 'form-3921'); }
   else if (kind === 'incumbency') {
     const total = st.certs.reduce((a, c) => a + c.shares, 0); const by = {};
     for (const c of st.certs) by[c.holderId] = (by[c.holderId] || 0) + c.shares;
     const rows = Object.entries(by).map(([holderId, shares]) => ({ holderId, shares, pct: total ? shares / total : 0 })).sort((a, b) => b.shares - a.shares);
-    showHtml(incumbencyDoc(data, rows, ui.asOf), 'incumbency');
+    return pack(incumbencyDoc(data, rows, ui.asOf), 'incumbency');
   }
   else if (kind === 'minutes') {
     const y = String(id);
     const activity = data.ledger.filter(t => t.date.startsWith(y)).sort((a, b) => a.date.localeCompare(b.date)).map(t => ({ date: t.date, text: `${TX[t.type] || t.type}: ${plain(txDetail(t))}` }));
-    showHtml(minutesDoc(data, y, activity), 'minutes-' + y);
+    return pack(minutesDoc(data, y, activity), 'minutes-' + y);
   }
-  else if (kind === 'saved') { const d = (data.documents || []).find(x => x.id === id); const t = d && TEMPLATES.find(x => x.id === d.templateId); if (t) showHtml(renderTemplate(data, t, d.values), d.title); }
+  else if (kind === 'saved') { const d = (data.documents || []).find(x => x.id === id); const t = d && TEMPLATES.find(x => x.id === d.templateId); if (t) return pack(renderTemplate(data, t, d.values), d.title); }
+  else if (kind === 'room') { const sec = roomSection(id); if (sec) return pack(page(sec.title, `<h1>${esc(sec.title)}</h1><p class="sub">${esc(data.company.name)}</p>${sec.html}`), sec.title); }
+  else if (kind === 'pkt') { const [pid, key] = String(id).split(':'); const p = (data.packets || []).find(x => x.id === pid); if (p) return pack(packetDoc(p, key), key); }
+  else if (kind === 'wconsent') { const c = (data.consents || []).find(x => x.id === id); if (c) return pack(writtenConsentDoc(data, c, consentTally(data, st, c), hid => data.stakeholders.find(x => x.id === hid)?.name || 'Unknown'), c.title); }
+  else if (kind === 'update') { const u = (data.updates || []).find(x => x.id === id); if (u) return pack(investorUpdateDoc(data, u, u.metrics ? updateMetrics() : []), u.subject); }
+  else if (kind === 'val') { const r = (data.valuationRuns || []).find(x => x.id === id); if (r) return pack(valuationReportHtml(data, r, { preparedOn: today() }), 'valuation-draft-report'); }
+  return null;
 }
+function openDoc(kind, id) { const g = genHtml(kind, id); if (g) showHtml(g.html, g.title); }
 // Import from Open Cap Table Format. A new company is the default; adding to this one needs an explicit choice.
 function startOcfImport(pending = null) {
   if (!user || !data) return;
@@ -2623,11 +2656,10 @@ function startDocImport(file, fallbackType = null) { if (!user || !data) return;
 async function loadUploads(key) {
   try { const list = await docCtx().store.list(); if (uploads.key === key) { uploads.list = list; uploads.error = ''; } }
   catch (e) { if (uploads.key === key) { uploads.list = []; uploads.error = e?.message || 'Could not load the uploaded documents.'; } }
-  if (uploads.key === key && route()[0] === 'documents') render();
+  if (uploads.key === key && ['documents', 'packages', 'dataroom'].includes(route()[0])) render();
 }
 function uploadsSection() {
-  const key = user.email + '|' + (serverMode() ? currentCompany()?.id || '' : 'local');
-  if (uploads.key !== key) { uploads.key = key; uploads.list = null; uploads.error = ''; loadUploads(key); }
+  ensureUploads();
   const list = uploads.list;
   const body = uploads.error ? `<p class="error" role="alert">${esc(uploads.error)}</p>`
     : list === null ? '<p class="muted">Loading…</p>'
@@ -2669,6 +2701,7 @@ function paletteItems() {
     act('Model a priced round', () => go('round'), { idle: true, keywords: 'series dilution pre-money' }),
     act('Model SAFE dilution', () => go('safemodel'), { keywords: 'cap discount' }),
     act('Prepare a common stock value estimate (valuation workbench)', () => go('valuation'), { idle: true, keywords: 'valuation 409a fmv fair market value opm backsolve pwerm appraiser dlom draft report package' }),
+    act('Prepare a document package (zip for an attorney or investor)', () => go('packages'), { idle: true, keywords: 'packages data room diligence attorney lawyer share send zip manifest disclosure export documents' }),
     act('Send an investor update', () => go('updates')),
     act('Export the ownership table (CSV)', () => downloadCSV(), { keywords: 'download cap table' }),
     act('Export company data (JSON)', () => download('company.json', JSON.stringify(exportableData(data), null, 2), 'application/json'), { keywords: 'download backup' }),
@@ -2707,5 +2740,5 @@ setHotkeys({
   chords: { g: Object.fromEntries(Object.entries(GO_KEYS).map(([p, k]) => [k, () => { if (user && data) go(p); }])) },
 });
 
-installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { resetValuationUi(); portalLoaded = null; ui.expanded.clear(); uploads.key = null; } });
+installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { resetValuationUi(); resetPackagesUi(); portalLoaded = null; ui.expanded.clear(); uploads.key = null; } });
 initStore().then((mode) => { if (mode === 'server') installSyncBar(render); }).finally(render);
