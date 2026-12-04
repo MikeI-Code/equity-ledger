@@ -57,8 +57,11 @@ export function companiesPage() {
 
 // ---------- AI assistant access (MCP): pending imports panel, and tokens on the Security page ----------
 function ensureAssistant(c) {
-  if (!c || ui.assistFor === c.id) return;
-  ui.assistFor = c.id; ui.tokens = null; ui.pending = null;
+  // Reload when the company changes, or when the cached list is over 10 seconds old (each visit to the page).
+  if (!c || (ui.assistFor === c.id && Date.now() - (ui.assistAt || 0) < 10000)) return;
+  const same = ui.assistFor === c.id;
+  ui.assistFor = c.id; ui.assistAt = Date.now();
+  if (!same) { ui.tokens = null; ui.pending = null; }
   store.mcpTokens(c.id).then(r => { ui.tokens = r; rerender(); }).catch(e => { ui.tokens = { error: e.message }; rerender(); });
   if (c.role !== 'viewer') store.pendingImports(c.id).then(r => { ui.pending = r; rerender(); }).catch(e => { ui.pending = { error: e.message }; rerender(); });
 }
@@ -68,7 +71,7 @@ function pendingImportsHtml(cur) {
   ensureAssistant(cur);
   const p = ui.pending;
   const rows = p?.imports || [];
-  return `<section class="card" id="pending-imports"><h2>Pending imports ${rows.length ? `<span class="tag warn">${rows.length}</span>` : ''}</h2>
+  return `<section class="card" id="pending-imports"><div class="row"><h2>Pending imports ${rows.length ? `<span class="tag warn">${rows.length}</span>` : ''}</h2><button class="btn small ghost" data-co-act="refresh-imports">Refresh</button></div>
     <p class="muted">Drafts an AI assistant staged through the Equity Ledger connection. Nothing here has changed the cap table: review each one, then accept or discard it.</p>
     ${!p ? '<p class="muted">Loading…</p>' : p.error ? `<p class="error">${esc(p.error)}</p>` : !rows.length ? '<p class="muted">Nothing is waiting for review.</p>'
       : `<table><thead><tr><th>Staged</th><th>By</th><th>What</th><th></th></tr></thead><tbody>${rows.map(i => `<tr><td>${esc(when(i.createdAt))}</td><td>${esc(i.by)}<div class="muted">via ${esc(i.via)}</div></td><td>${countsLine(i.counts)}<div class="muted">${i.target === 'this_company' ? 'Adds to this company' : 'Builds a new company'}</div></td><td class="r"><button class="btn small primary" data-co-act="review-import" data-id="${esc(i.id)}">Review</button> <button class="btn small ghost" data-co-act="discard-import" data-id="${esc(i.id)}">Discard</button></td></tr>`).join('')}</tbody></table>`}
@@ -222,6 +225,7 @@ export function installCompanyHandlers(app, c) {
     else if (act === 'token-done') { ui.newToken = null; rerender(); }
     else if (act === 'revoke-token') confirmDialog('Revoke this token?', { text: 'Any assistant using it stops working at once.', confirmLabel: 'Revoke', danger: true }).then(ok => { if (ok) store.revokeMcpToken(cur.id, b.dataset.id).then(() => { ui.assistFor = null; rerender(); }).catch(e => alert(e.message)); });
     else if (act === 'review-import') ctx.reviewImport?.(b.dataset.id);
+    else if (act === 'refresh-imports') { ui.assistFor = null; rerender(); }
     else if (act === 'discard-import') confirmDialog('Discard this pending import?', { text: 'It is deleted and nothing is added to any company.', confirmLabel: 'Discard', danger: true }).then(ok => { if (ok) store.discardPendingImport(cur.id, b.dataset.id).then(() => { ui.assistFor = null; toast('Pending import discarded.'); rerender(); }).catch(e => alert(e.message)); });
     else if (act === 'revoke-session') store.revokeSession(b.dataset.id).then(() => { ui.sessions = null; rerender(); }).catch(e => alert(e.message));
   });
