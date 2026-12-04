@@ -64,6 +64,12 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   from, and you review and edit them. Proposed changes and conflicts are shown, and nothing is applied until you confirm.
   The original is filed under Documents (encrypted per company on the server, or in IndexedDB in a browser-only
   account). The EIN is masked by default and left out of exports and holder portal data; see [IMPORT.md](IMPORT.md).
+- **Document packages:** pick documents from every source (generated documents, uploaded originals, signed
+  documents with their certificates, reports, the OCF export, valuation reports), filter by stakeholder, round,
+  formation or signed, and download one zip with a printable index, `index.csv` and a manifest of SHA-256 hashes.
+  Originals go in unchanged and the EIN is left out unless you tick a box. Each package is kept in a disclosure history
+  with its downloads; in server mode you can make expiring, revocable per-recipient share links. The old data room is now
+  the "Investor data room" preset. Owners and admins only; see [PACKAGES.md](PACKAGES.md).
 - **AI assistant access (MCP):** a Model Context Protocol server lets an assistant on your own machine read a
   company's cap table and stage imports as drafts. It uses personal access tokens scoped to one company, and
   nothing changes until an owner or admin accepts the draft in the app (see [MCP.md](MCP.md)).
