@@ -28,7 +28,9 @@ function previewHtml(res, ctx, files) {
   const existing = ctx.data, hasEntries = !!(existing && (existing.ledger || []).length);
   const issuer = draft.company.name;
   const merge0 = ctx.pending?.target === "this_company" && !!ctx.data; // an assistant that staged records for this company suggests adding them here
-  const blocked = !draft.entries.length && !draft.stakeholders.length ? 'There is nothing in these files that can be imported.' : !hasCommon ? 'These files have no common stock class, which the ledger needs. Nothing can be imported.' : '';
+  // Records added to this company's ledger can rely on its existing common class.
+  const commonAvailable = hasCommon || (merge0 && (existing.classes || []).some(c => c.kind === 'common'));
+  const blocked = !draft.entries.length && !draft.stakeholders.length ? 'There is nothing in these files that can be imported.' : !commonAvailable ?'These files have no common stock class, which the ledger needs. Nothing can be imported.' : '';
   return `<section class="card"><h2>Preview <span class="tag">${esc(issuer)}</span></h2>
     <p class="muted">${files.map(esc).join(', ')} · OCF as of ${esc(report.asOf || 'no date')}</p>
     <div class="kpis tight"><div class="kpi"><span>Stakeholders</span><b>${draft.stakeholders.length}</b></div><div class="kpi"><span>Share classes</span><b>${draft.classes.length}</b></div><div class="kpi"><span>Plans</span><b>${draft.plans.length}</b></div><div class="kpi"><span>Ledger entries</span><b>${draft.entries.length}</b></div><div class="kpi"><span>Skipped</span><b>${report.skipped.length}</b></div><div class="kpi"><span>Mismatches</span><b>${rec.mismatches}</b></div></div></section>
