@@ -363,7 +363,32 @@ function onboardingView() {
 const COUNTRIES = ['United States', 'Canada', 'United Kingdom', 'Singapore', 'India', 'Cayman Islands', 'British Virgin Islands', 'Other'];
 const CURRENCIES = ['USD', 'CAD', 'GBP', 'EUR', 'SGD', 'INR'];
 const ENTITY_TYPES = ['C Corp', 'S Corp', 'LLC', 'Public benefit corporation', 'Private limited company', 'Other'];
-const setupUi = { parsed: null };
+const setupUi = { parsed: null, text: '', ocr: null };
+// Scanned certificate: read the chosen PDF or image in the browser (pdf.js text layer, OCR for image pages) and put
+// the text in the box for review. Nothing is uploaded; the OCR engine and its language data are served from this app.
+function paintOcr() {
+  const el = app.querySelector('[data-ocr-status]'); if (!el) return;
+  const o = setupUi.ocr;
+  el.hidden = !o;
+  if (!o) return;
+  el.innerHTML = `<span>${esc(o.msg)}${o.pct != null ? ` ${o.pct}%` : ''}</span> ${o.pct != null ? `<progress max="100" value="${o.pct}"></progress> ` : ''}${o.busy ? '<button type="button" class="btn small" data-act="setup-ocr-cancel">Cancel</button>' : ''}`;
+}
+async function readCertificateFile(file) {
+  if (!file || setupUi.ocr?.busy) return;
+  const ctl = new AbortController();
+  setupUi.ocr = { busy: true, msg: 'Starting…', pct: null, ctl }; paintOcr();
+  try {
+    const { extractText } = await import('./ocr.js');
+    const { text, pages } = await extractText(file, { signal: ctl.signal, onProgress: (p) => { setupUi.ocr = { ...setupUi.ocr, msg: p.message, pct: p.pct }; paintOcr(); } });
+    const ocrPages = pages.filter(p => p.source === 'ocr').length;
+    setupUi.text = text.trim();
+    setupUi.ocr = { busy: false, msg: text.trim() ? `Done: ${pages.length} page${pages.length === 1 ? '' : 's'} read${ocrPages ? ` (${ocrPages} by text recognition)` : ''}. Check the text below for mistakes, then press Read the certificate.` : 'No text could be read from that file.', pct: null };
+    const ta = app.querySelector('[data-form="setup-parse"] textarea'); if (ta) ta.value = setupUi.text;
+  } catch (e) {
+    setupUi.ocr = { busy: false, msg: e?.name === 'AbortError' ? 'Cancelled.' : 'Could not read that file: ' + (e?.message || e), pct: null };
+  }
+  paintOcr();
+}
 function companySetup(step) {
   const steps = SETUP_STEPS.map(([k]) => k);
   const cur = steps.includes(step) ? step : 'company';
@@ -388,8 +413,8 @@ function companySetup(step) {
       <label>Registered address<input name="address" value="${esc(c.address)}"></label>
       <button class="btn primary">Save details</button></form>
     <details class="card inset" ${p ? 'open' : ''}><summary>Fill in from your certificate of incorporation</summary>
-      <p class="muted">Paste the text of the certificate (copy it from the PDF). The name, state, share classes, authorized shares and par value are read from it; you confirm before anything is saved.</p>
-      <form class="stack" data-form="setup-parse"><textarea name="text" rows="6" required placeholder="The name of this corporation is …"></textarea><button class="btn">Read the certificate</button></form>
+      <p class="muted">Paste the text of the certificate, or choose a scanned copy below. The name, state, share classes, authorized shares and par value are read from it; you confirm before anything is saved.</p>
+      <form class="stack" data-form="setup-parse"><label>A scanned copy? Choose a PDF, PNG or JPG and its text is read in your browser. The file is not uploaded anywhere.<input type="file" data-ocr-file accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"></label><div class="muted" data-ocr-status role="status" ${setupUi.ocr ? '' : 'hidden'}></div><textarea name="text" rows="10" required placeholder="The name of this corporation is …">${esc(setupUi.text)}</textarea><button class="btn">Read the certificate</button></form>
       ${p ? `<div class="scroll"><table><tbody><tr><th>Name</th><td>${esc(p.name) || '<span class="muted">not found</span>'}</td></tr><tr><th>State</th><td>${esc(p.state) || '<span class="muted">not found</span>'}</td></tr><tr><th>Total authorized</th><td>${p.totalAuthorized ? num(p.totalAuthorized) : '<span class="muted">not found</span>'}</td></tr>${p.classes.map(k => `<tr><th>${esc(k.name)}</th><td>${num(k.authorized)} authorized${k.par != null ? `, par ${price(k.par)}` : ''}</td></tr>`).join('')}</tbody></table></div>
         <div class="row"><button class="btn primary" data-act="setup-apply">Use these details</button><button class="btn ghost" data-act="setup-discard">Discard</button></div>` : ''}</details>`;
   } else if (cur === 'admin') {
@@ -2111,6 +2136,7 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'task-del') { data.tasks = (data.tasks || []).filter(x => x.id !== b.dataset.id); save(); render(); }
   else if (act === 'delview') { data.savedViews = (data.savedViews || []).filter(v => v.id !== b.dataset.id); save(); render(); }
   else if (act === 'setup-discard') { setupUi.parsed = null; render(); }
+  else if (act === 'setup-ocr-cancel') { setupUi.ocr?.ctl?.abort(); }
   else if (act === 'setup-apply') {
     const p = setupUi.parsed; if (!p) return;
     if (p.name) data.company.name = p.name;
@@ -2162,6 +2188,7 @@ app.addEventListener('click', async (ev) => {
 });
 
 app.addEventListener('change', (ev) => {
+  if (ev.target.matches('[data-ocr-file]')) { const f = ev.target.files[0]; ev.target.value = ''; readCertificateFile(f); return; }
   if (ev.target.matches('[data-asof]')) { ui.asOf = ev.target.value || today(); keepFocus(render); }
   if (ev.target.matches('[data-dissolve]')) { const dz = data.company.dissolution || (data.company.dissolution = {}); if (ev.target.checked) dz[ev.target.dataset.dissolve] = today(); else delete dz[ev.target.dataset.dissolve]; save(); render(); }
   if (ev.target.matches('[data-sm-holder]')) { ui.safeModel.holderId = ev.target.value; render(); }
@@ -2258,7 +2285,7 @@ app.addEventListener('submit', async (ev) => {
     case 'ctsearch': location.hash = withQuery(route()[0], { search: d.search.trim(), page: 1 }); return;
     case 'newco': data = emptyCompany(d.name.trim()); data.setupStarted = today(); save(); go('setup/company'); return;
     case 'setup-company': Object.assign(data.company, { name: d.name.trim(), country: d.country, state: d.state.trim(), incorporated: d.incorporated, currency: d.currency, entityType: d.entityType, ein: d.ein.trim(), address: d.address.trim() }); save(); go('setup/admin'); return;
-    case 'setup-parse': setupUi.parsed = parseCharter(d.text); if (!setupUi.parsed.name && !setupUi.parsed.classes.length) { setupUi.parsed = null; return alert('No company name or share classes were found in that text. Check that it is the certificate of incorporation.'); } break;
+    case 'setup-parse': setupUi.text = d.text; setupUi.ocr = null; setupUi.parsed =parseCharter(d.text); if (!setupUi.parsed.name && !setupUi.parsed.classes.length) { setupUi.parsed = null; return alert('No company name or share classes were found in that text. Check that it is the certificate of incorporation.'); } break;
     case 'setup-admin': data.company.admin = { name: d.name.trim(), email: d.email.trim(), title: d.title.trim(), phone: d.phone.trim() }; save(); go('setup/signatories'); return;
     case 'setup-sig': (data.company.signatories || (data.company.signatories = [])).push({ name: d.name.trim(), title: d.title.trim(), email: (d.email || '').trim(), signs: [d.certs && 'certificates', d.grants && 'grants', d.consents && 'consents'].filter(Boolean) }); save(); break;
     case 'setup-classedit': { const k = data.classes.find(x => x.id === f.dataset.id); if (!k) return; const st = deriveState(data, '9999-12-31'); const iss = st.certs.filter(x => x.classId === k.id).reduce((a, x) => a + x.shares, 0); if (+d.authorized < iss) return alert(`${num(iss)} shares of ${k.name} are already issued.`); k.authorized = +d.authorized; k.par = d.par === '' ? undefined : +d.par; save(); break; }

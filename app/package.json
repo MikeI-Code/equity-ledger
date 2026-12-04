@@ -9,13 +9,18 @@
     "test": "node src/run-tests.js",
     "bridge": "node server/dev-bridge.mjs",
     "migrate": "node server/migrate.mjs",
-    "dev": "vite"
+    "dev": "vite",
+    "ocr-assets": "node scripts/copy-ocr-assets.mjs"
   },
   "devDependencies": {
     "vite": "^5.4.0"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "pdf-lib": "^1.17.1",
-    "pg": "^8.13.0"
+    "pdfjs-dist": "^6.5.438",
+    "pg": "^8.13.0",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0"
   }
 }

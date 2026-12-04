@@ -34,3 +34,21 @@ The following bundled material is NOT covered by the Apache License and remains 
    Files: app/src/fonts/martian-mono-latin.woff2, app/src/fonts/martian-mono-latin-ext.woff2
    Copyright 2020 The Martian Mono Project Authors (https://github.com/evilmartians/mono).
    SIL Open Font License, Version 1.1. Full text: app/src/fonts/OFL-MartianMono.txt
+
+6. Text recognition (OCR) for scanned certificates of incorporation, all served from this app's own
+   origin (app/public/ocr/, copied from npm by app/scripts/copy-ocr-assets.mjs), never from a CDN:
+   a. Tesseract.js 7.0.0. Apache License 2.0. https://github.com/naptha/tesseract.js
+      File: app/public/ocr/worker.min.js. The built worker also bundles the buffer module (MIT,
+      Feross Aboukhadijeh), ieee754 (BSD-3-Clause, Feross Aboukhadijeh), regenerator-runtime
+      (MIT, Facebook, Inc.) and zlib.js (MIT, imaya).
+   b. Tesseract.js Core 7.0.0 (the Tesseract OCR engine compiled to WebAssembly). Apache License 2.0.
+      https://github.com/naptha/tesseract.js-core. Tesseract is Copyright The Tesseract Authors.
+      Files: app/public/ocr/tesseract-core-lstm.wasm.js, tesseract-core-simd-lstm.wasm.js,
+      tesseract-core-relaxedsimd-lstm.wasm.js
+   c. English language data (eng.traineddata, the "best" integer model from the tessdata_best
+      project). Apache License 2.0. https://github.com/tesseract-ocr/tessdata_best, distributed
+      through the npm package @tesseract.js-data/eng 1.0.0 (whose packaging is MIT).
+      File: app/public/ocr/eng.traineddata.gz
+   d. PDF.js (pdfjs-dist 6.5.438). Apache License 2.0. Copyright Mozilla Foundation and contributors.
+      https://github.com/mozilla/pdf.js. File: app/public/ocr/pdf.worker.min.mjs, and the pdf.js
+      library bundled into a lazily loaded chunk of the built app.

@@ -1,6 +1,7 @@
 // Core equity methods: everything is derived from an append-only ledger of transactions.
 // Pure functions only (no DOM), so they can be tested on their own.
 
+import { normalizeOcrText } from './ocrText.js';
 export const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 10);
 
 export function monthsBetween(a, b) {
@@ -1329,7 +1330,7 @@ export function employeeEquity(data, state) {
 // Reads the key facts out of pasted certificate-of-incorporation text: the company name, the
 // state, and each class of stock with its authorized count and par value.
 export function parseCharter(text) {
-  const t = String(text || '').replace(/\s+/g, ' ');
+  const t = normalizeOcrText(text).replace(/\s+/g, ' ');
   const out = { name: '', state: '', classes: [], par: null };
   const nm = t.match(/name of (?:this|the) corporation is:?\s*["“]?([A-Z0-9][^".”]*?(?:,? Inc|,? Corp(?:oration)?|,? Co|,? Ltd|,? LLC|,? PBC)\.?)["”]?(?=[\s.,;]|$)/i) || t.match(/name of (?:this|the) corporation is:?\s*["“]?([^".”]{2,80})["”]?\./i);
   if (nm) out.name = nm[1].trim();
