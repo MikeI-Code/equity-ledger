@@ -794,3 +794,39 @@ tr.mismatch td { background: color-mix(in srgb, var(--danger) 9%, transparent); 
 .docimp-items li.docimp-conflict { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
 .docimp-why { color: var(--danger); font-size: var(--fs-sm); margin-top: var(--s1); }
 .docimp-text { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); min-height: 12em; }
+
+/* Valuation workbench: method cards, charts, sensitivity grid. Uses the same palette and line conventions as the ownership graphics. */
+.val-banner { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.val-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--s3); }
+.val-method { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s3) var(--s4); cursor: pointer; position: relative; background: var(--surface); }
+.val-method input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.val-method b { font-weight: 640; }
+.val-method span { font-size: var(--fs-sm); color: var(--muted); }
+.val-method.on { border-color: var(--accent); background: var(--accent-soft); }
+.val-method:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.val-method.off { opacity: .55; cursor: not-allowed; }
+.val-method.off input { cursor: not-allowed; }
+.val-cc { margin-top: var(--s4); border-top: 1px solid var(--line); padding-top: var(--s3); }
+.val-scn input, .val-scn select { width: 100%; min-width: 7em; }
+.val-actions { align-items: end; flex-wrap: wrap; margin: var(--s4) 0 var(--s3); }
+.val-actions .grow { flex: 1 1 240px; }
+.val-fig { margin: var(--s4) 0; }
+.val-fig figcaption { font: 500 10.5px/1.4 var(--font-mono); font-stretch: 85%; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: var(--s2); }
+.val-fig svg { display: block; overflow: visible; }
+.val-grid { stroke: var(--line); stroke-width: 1; }
+.val-axis { fill: var(--muted); font: 400 10px var(--font-mono); }
+.val-bp { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 2 3; }
+.val-at { stroke: var(--accent); stroke-width: 1.5; }
+.val-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.val-line.dash { stroke-dasharray: 5 3; }
+.val-swatch { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; }
+.val-swatch.dash { background-image: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px) !important; background-color: transparent !important; height: 2px; }
+.val-bar { display: grid; grid-template-columns: minmax(180px, 34%) 1fr 76px; align-items: center; gap: var(--s3); font-size: var(--fs-sm); margin: 5px 0; }
+.val-bar i { display: block; height: 10px; background: var(--vz-pref-1); border-radius: 1px; min-width: 2px; }
+.val-bar.sel i { background: var(--accent); }
+.val-bar b { font: 500 var(--fs-sm) var(--font-mono); text-align: right; }
+.val-heat td, .val-heat th { white-space: nowrap; }
+.val-heat td { background: color-mix(in srgb, var(--accent) var(--h, 0%), transparent); font-family: var(--font-mono); }
+.val-heat td.base { outline: 2px solid var(--accent); outline-offset: -2px; font-weight: 640; }
+.val-types { flex-direction: column; }
+@media (max-width: 640px) { .val-bar { grid-template-columns: 1fr 60px; } .val-bar span { grid-column: 1 / -1; } }

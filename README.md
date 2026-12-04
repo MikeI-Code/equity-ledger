@@ -32,6 +32,13 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   record SAFEs and convertible notes. See ownership by holder and by class, outstanding and fully
   diluted, as of any date. Prepare issuances as draft sets and issue them in one step. Numbered share
   certificates, with surrender and reissue.
+- **Valuation workbench:** draft estimates of common stock value (option-pricing backsolve from the
+  latest priced round, probability-weighted scenarios, a hybrid, Finnerty and Chaffe marketability
+  discounts, revenue/EBITDA and DCF cross-checks, and an early-stage path for companies with no
+  priced round), a printable draft report and a zip data package for an independent appraiser. It
+  never presents anything as a 409A valuation; only a value recorded as an independent appraisal is
+  labelled that way. Option grants below the fair market value in effect need a typed reason. See
+  [VALUATION.md](VALUATION.md).
 - **Equity awards:** stock options (ISO/NSO), RSUs, RSAs, SARs and warrants, with plans and pools,
   vesting with cliffs, and single- or double-trigger acceleration.
 - **Modelling:**

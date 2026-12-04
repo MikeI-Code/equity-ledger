@@ -555,26 +555,34 @@ export function fmvDetail(f) {
   if (f.type === 'independent') return `Report dated ${f.reportDate || f.date}${f.appraiser ? ' by ' + f.appraiser : ''}; current for 12 months, until ${fmvExpiry(f)}`;
   return `Valuation date ${f.date}; current for 12 months, until ${fmvExpiry(f)}`;
 }
-// Turn a run into a recorded FMV. The type must be chosen explicitly; there is no default.
-export function recordRunAsFmv(data, run, { type, value, date, appraiser, reportDate, note = '', id, by = '', recordedAt = '' } = {}) {
-  need(run && run.results && isNum(run.results.finalPerShare) && run.results.finalPerShare > 0, 'This run has no value per share to record.', 'no_value');
+// Record a fair market value. The type must be chosen explicitly; there is no default. An independent appraisal also needs
+// the appraiser and the report date, and is current for 12 months from that report date.
+export function recordFmv(data, { type, value, date, appraiser, reportDate, note = '', id, by = '', recordedAt = '', run = null } = {}) {
   need(FMV_TYPES[type], 'Choose what kind of value this is: an independent appraisal, a board determination or an internal estimate.', 'type_required');
-  need(!run.fmvId || !(data.fmvs || []).some(f => f.id === run.fmvId), 'This run has already been recorded as a value. Remove that record first to record it again.', 'already_recorded');
   need(id, 'A record id is required.', 'id');
-  const v = value == null || value === '' ? run.results.finalPerShare : +value;
-  need(isNum(v) && v > 0, 'Enter a value per share above zero.', 'value');
-  const eff = date || run.asOf; parseYmd(eff);
-  const rec = { id, date: eff, value: roundPs(v), type, runId: run.id, runValue: run.results.finalPerShare };
+  const v = +value;
+  need(value !== '' && value != null && isNum(v) && v > 0, 'Enter a value per share above zero.', 'value');
+  const eff = date; parseYmd(eff);
+  const rec = { id, date: eff, value: roundPs(v), type };
+  if (run) { rec.runId = run.id; rec.runValue = run.results.finalPerShare; }
   if (type === 'independent') {
     need(String(appraiser || '').trim(), 'Enter the name of the appraiser.', 'appraiser_required');
-    need(isYmd(reportDate), 'Enter the date of the appraiser\'s report (YYYY-MM-DD).', 'report_date_invalid');
+    need(isYmd(reportDate), "Enter the date of the appraiser's report (YYYY-MM-DD).", 'report_date_invalid');
     rec.appraiser = String(appraiser).trim(); rec.reportDate = reportDate; rec.expiresOn = addMonthsYmd(reportDate, 12);
     rec.source = `Independent appraisal by ${rec.appraiser}, report dated ${reportDate}`;
   } else rec.source = type === 'board' ? 'Board determination' : 'Internal estimate';
   if (String(note).trim()) rec.note = String(note).trim();
   if (by) rec.recordedBy = by; if (recordedAt) rec.recordedAt = recordedAt;
   (data.fmvs || (data.fmvs = [])).push(rec);
-  run.fmvId = id;
+  return rec;
+}
+// Turn a run into a recorded FMV (the value defaults to the run's draft estimate; the appraiser's or board's own value can replace it).
+export function recordRunAsFmv(data, run, opts = {}) {
+  need(run && run.results && isNum(run.results.finalPerShare) && run.results.finalPerShare > 0, 'This run has no value per share to record.', 'no_value');
+  need(FMV_TYPES[opts.type], 'Choose what kind of value this is: an independent appraisal, a board determination or an internal estimate.', 'type_required');
+  need(!run.fmvId || !(data.fmvs || []).some(f => f.id === run.fmvId), 'This run has already been recorded as a value. Remove that record first to record it again.', 'already_recorded');
+  const rec = recordFmv(data, { ...opts, value: opts.value == null || opts.value === '' ? run.results.finalPerShare : opts.value, date: opts.date || run.asOf, run });
+  run.fmvId = rec.id;
   return rec;
 }
 
