@@ -101,7 +101,13 @@ export function installEsignStatus(app, c) {
         st.result = { ok: out.outcome !== 'error', at: Date.now(), message: out.outcome === 'signed' ? 'Signed. The envelope is complete once SignuDoc reports it (see Documents, Signatures).' : out.outcome === 'error' ? `The signing page did not open: ${out.message}` : 'Closed without signing. The test envelope stays open for 7 days; void it under Documents, Signatures.' };
       }
       st.loaded = false; st.status = null;
-    } catch (e) { st.result = { ok: false, at: Date.now(), message: `Test not sent: ${e.message}` }; st.busy = ''; }
+    } catch (e) {
+      const noEmail = delivery === 'email' && /email is not set up|can't be emailed|cannot be emailed/i.test(e.message || '');
+      st.result = { ok: false, at: Date.now(), message: noEmail
+        ? 'Email is not set up on the signing server yet, so nothing can be emailed. Use "Try it on this screen" to test signing without email, or add an email provider (see SIGNING.md, Email).'
+        : `Test not sent: ${e.message}` };
+      st.busy = '';
+    }
     ctx.render();
   });
 }
