@@ -22,6 +22,19 @@ from that ledger. The documents (founder stock purchases, 83(b) elections, optio
 consents, SAFEs and financing forms) are drafted from the same records and signed in the app. A
 signed document lands back next to the transaction it belongs to.
 
+The day I moved my own company in, the point made itself. I pulled the cap table from one tool
+and the incorporation record from the service that formed the company. The cap table said my
+founder shares were fully vested. The incorporation record said they vested over four years with a
+one-year cliff. Neither tool knew the other existed, so neither could tell me they disagreed, and
+the difference matters for the 83(b) election and for any future diligence. Equity Ledger flagged it
+on import, and the stock purchase agreement settled it.
+
+So Equity Ledger is built to take data in from the tools you already use: an Open Cap Table Format
+export, an incorporation record and its documents, signed envelopes, or scanned PDFs. It checks
+them against each other and against the signed documents, shows you where they disagree, and changes
+nothing until you accept it. When you need to send records to your lawyers or investors, it packages
+them with a fingerprint for every file.
+
 It is open source because the people who need this most, early founders, are the ones who can
 least afford three subscriptions and least want their ownership records locked inside someone
 else's product. Read [Before you rely on this](#before-you-rely-on-this): this is a tool, not a lawyer.
