@@ -42,6 +42,8 @@ STORAGE_LOCAL_DIR=/var/lib/signudoc/storage
 # tailscale serve is the only proxy and connects from localhost
 CLIENT_IP_HEADER=x-forwarded-for
 TRUSTED_PROXIES=127.0.0.1
+# Webhooks go to the app at its tailnet address, which SignuDoc would otherwise refuse as private
+WEBHOOK_ALLOW_PRIVATE_URLS=1
 # Email: add your Resend key to send invitations and finished copies
 RESEND_API_KEY=
 EOV
@@ -111,3 +113,17 @@ systemctl enable --now signudoc signudoc-cron.timer tailscaled-signudoc
 systemctl restart signudoc
 echo "signudoc service: $(systemctl is-active signudoc)"
 echo "SignuDoc will be at $URL once $TSNAME joins the tailnet."
+
+# Connect Equity Ledger to it, with no clicks in SignuDoc's own screens: creates the administrator (login kept in
+# /etc/signudoc-admin.cred, root only), the API key, the embed origin and the webhook, and writes them into the app env.
+#   ADMIN_EMAIL=you@example.com SIGNUDOC_REF=<commit> bash setup-signudoc.sh
+# Needs the app installed (setup-app.sh); if it is not yet, setup-app.sh does this step later. Safe to run again.
+CONNECT=/opt/equity-ledger/src/app/server/connect-signudoc.mjs
+if [ -n "${ADMIN_EMAIL:-}" ]; then
+  if [ -f "$CONNECT" ] && [ -f /etc/equity-ledger.env ]; then
+    node "$CONNECT" --signudoc-env "$ENV" --app-env /etc/equity-ledger.env --admin-email "$ADMIN_EMAIL" \
+      || echo "connect-signudoc did not finish (see above). Fix it and run: node $CONNECT --admin-email $ADMIN_EMAIL"
+  else
+    echo "ADMIN_EMAIL is set, but the app is not installed yet. Run setup-app.sh (ADMIN_EMAIL=$ADMIN_EMAIL) and it will connect SignuDoc."
+  fi
+fi

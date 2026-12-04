@@ -43,3 +43,10 @@ export function seenBefore(id, now = Date.now(), ttlMs = 24 * 3600 * 1000) {
 // Let a delivery be handled again (used when storing it failed and we answer 5xx so SignuDoc retries).
 export const forgetSeen = (id) => seen.delete(id);
 export const _resetSeen = () => seen.clear();
+
+// The last verified delivery this process has seen (in memory: it resets when the server restarts, and on serverless it
+// is per instance). Shown on the e-signature status card so an operator can tell the webhook is reaching the app.
+let lastWebhook = null;
+export const noteWebhook = (type, now = Date.now()) => { lastWebhook = { at: now, type: String(type || '').slice(0, 60) }; };
+export const lastWebhookSeen = () => lastWebhook;
+export const _resetLastWebhook = () => { lastWebhook = null; };

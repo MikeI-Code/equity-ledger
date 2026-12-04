@@ -22,6 +22,78 @@ The SignuDoc API key never reaches the browser. There are two modes:
   tagged with their company and stored (migration `004_signing.sql`), the webhook keeps them current, and the signed
   PDF and certificate are kept as encrypted copies. Details in "Server mode" below.
 
+## Automatic setup on the server (deploy/ibm)
+
+On the IBM server, SignuDoc and the app are installed by `deploy/ibm/setup-signudoc.sh` and `setup-app.sh`, and one
+script connects them so nobody has to open SignuDoc's own setup screens. Run it as root:
+
+```sh
+cd /opt/equity-ledger/src/app
+npm run connect-signudoc -- --admin-email you@example.com
+```
+
+Or let the installers do it: `ADMIN_EMAIL=you@example.com SIGNUDOC_REF=<commit> bash setup-signudoc.sh` calls it at the
+end, and `setup-app.sh` calls it when SignuDoc is installed and the app env has no `SIGNUDOC_API_KEY` yet.
+`--admin-email` is needed on the first run only (it becomes the SignuDoc login; nothing is hard-coded in the repo).
+
+What `server/connect-signudoc.mjs` does, in order (no dependencies; reads `/etc/signudoc.env` and `/etc/equity-ledger.env`):
+
+1. Waits for SignuDoc on `127.0.0.1:3000`.
+2. If SignuDoc has no administrator yet, runs its first-run setup with `SETUP_TOKEN`, your email and a generated 32
+   character password. The email and password go to `/etc/signudoc-admin.cred` (root only, mode 0600) and are never printed.
+3. Signs in as that administrator (the stored login on later runs).
+4. Makes the API key "Equity Ledger" with Read and write access, or reuses the working one already in the app env. If a key
+   with that name exists but its secret is lost (SignuDoc shows it once), it is revoked and a new one made.
+5. Allows `APP_ORIGIN` for embedded signing.
+6. Makes the webhook `<APP_ORIGIN>/api/sign/webhook` for all envelope events and keeps its signing secret.
+7. Writes `SIGNUDOC_URL` (the public tailnet address from SignuDoc's `APP_URL`), `SIGNUDOC_API_KEY` and
+   `SIGNUDOC_WEBHOOK_SECRET` into `/etc/equity-ledger.env`, editing those lines in place and keeping every other line (file stays 0600).
+8. Restarts `equity-ledger` when that changed anything.
+9. Checks that the app's `/api/sign/config` says configured, and has SignuDoc send a signed `webhook.test` event to the app.
+
+It is safe to run again: every step looks first and changes only what is missing, and a second run on a finished install
+reports "Nothing needed changing". Output never contains a secret. Exit codes: 0 done, 1 a step failed (the message says which
+and why), 2 bad usage, 3 everything is set up but the final check failed (usually a service that still needs a restart).
+Options: `--signudoc-env`, `--app-env`, `--cred-file`, `--signudoc-url` (default `http://127.0.0.1:3000`), `--app-url`,
+`--org-name`, `--admin-name`, `--support-email`, `--wait <seconds>`, `--no-restart`.
+
+Things it handles because SignuDoc requires them:
+
+- **Private webhook addresses.** SignuDoc refuses to call a private or tailnet address (a `.ts.net` name resolves into
+  `100.64.0.0/10`) unless `WEBHOOK_ALLOW_PRIVATE_URLS=1` is in its env. The script adds that line to `/etc/signudoc.env` when
+  needed (new installs from `setup-signudoc.sh` already have it) and restarts `signudoc`. Plain-http origins likewise need
+  `EMBED_ALLOW_HTTP_ORIGINS=1`.
+- **Origin, Host and client address.** Requests come from 127.0.0.1, so it sends SignuDoc's own `APP_URL` as `Origin` and `Host`
+  (better-auth checks `Origin` on sign-in) and puts `127.0.0.1` in the header named by `CLIENT_IP_HEADER`, so
+  `TRUSTED_PROXIES` and the rate limits see a normal loopback caller. A 429 is waited out using `Retry-After`. A wrong stored
+  password is tried once only, so the account is never locked (SignuDoc locks an address after ten wrong passwords).
+- **Two-step sign-in.** A script cannot sign in as an administrator with two-step sign-in turned on, and SignuDoc's admin
+  routes refuse accounts that must set it up when "require two-step for everyone" is on. The message says so; use a dedicated
+  administrator without it.
+
+The Security page of the app (server mode) has an **E-signature** card: whether SignuDoc is connected, its address, when a
+webhook last arrived (kept in memory by the running server, so it resets on restart), and **Send a test envelope to myself**
+(a one-page generated PDF through the normal send flow; "Try it on this screen" uses embedded delivery and opens the signing
+page in a drawer).
+
+### Connecting by hand
+
+If the script cannot be used (or you prefer to click), do the same by hand, then add three lines to `/etc/equity-ledger.env`
+and run `systemctl restart equity-ledger`:
+
+1. Open SignuDoc at its address (`APP_URL` in `/etc/signudoc.env`) and create the administrator. First-run setup asks for the
+   `SETUP_TOKEN` from `/etc/signudoc.env`, an organization name, a support address and a password of 15 to 128 characters.
+2. Settings, Organization, **API keys**: a key named "Equity Ledger" with **Read and write** (step 2 below). Copy `sdk_...`.
+3. Settings, Organization, **Embedded signing**: add the app's origin (step 3 below).
+4. Settings, Organization, **Webhooks**: add `<APP_ORIGIN>/api/sign/webhook` for the envelope events and copy `whsec_...`
+   (step 5 below). A tailnet address needs `WEBHOOK_ALLOW_PRIVATE_URLS=1` in `/etc/signudoc.env` and `systemctl restart signudoc` first.
+5. In `/etc/equity-ledger.env` set `SIGNUDOC_URL=<APP_URL of SignuDoc>`, `SIGNUDOC_API_KEY=sdk_...`, `SIGNUDOC_WEBHOOK_SECRET=whsec_...`.
+6. To let the script take over later, save the administrator's login in `/etc/signudoc-admin.cred` (mode 0600):
+   `ADMIN_EMAIL=you@example.com` and `ADMIN_PASSWORD=...` on two lines. This is also the way out when SignuDoc was already
+   set up by hand and the script says "already has an administrator, but no login is stored here".
+
+The numbered sections below describe the same steps for other hosts (Vercel and local development).
+
 ## 0. Get the SignuDoc code
 
 `signudoc/` is a git submodule of https://github.com/NYLLON-SOFTWARE/signudoc and tracks upstream
@@ -66,7 +138,8 @@ its own Vercel project with **Root Directory = `app`**; Vercel builds the Vite a
 | `SIGNUDOC_WEBHOOK_SECRET` | The `whsec_...` secret from step 5 |
 | `APP_ORIGIN` | The app's exact origin, e.g. `https://equity.example.com` (comma separated list allowed). Browser calls from any other `Origin` are refused, and embedded signing links are minted for it. |
 
-Routes (all under `/api/sign`): `GET /config`, `POST /uploads`, `POST /envelopes` (multipart
+Routes (all under `/api/sign`): `GET /config`, `GET /status` (connected or not, SignuDoc address, last webhook seen; needs a session in
+server mode; used by the Security page card), `POST /uploads`, `POST /envelopes` (multipart
 `file` + `data`, `Idempotency-Key` header; JSON with `uploadId` after an upload), `GET /envelopes/:id`,
 `POST /envelopes/:id/embed-link` (`{signerId}`), `POST /envelopes/:id/remind`, `POST /envelopes/:id/void`,
 `GET /envelopes/:id/files/signed`, `GET /envelopes/:id/files/certificate`, `POST /webhook`.

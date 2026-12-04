@@ -9,6 +9,7 @@
     "test": "node src/run-tests.js",
     "bridge": "node server/dev-bridge.mjs",
     "migrate": "node server/migrate.mjs",
+    "connect-signudoc": "node server/connect-signudoc.mjs",
     "dev": "vite",
     "ocr-assets": "node scripts/copy-ocr-assets.mjs"
   },

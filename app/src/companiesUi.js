@@ -4,6 +4,7 @@
 // and calls installCompanyHandlers() once.
 import * as store from './store.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
+import { esignStatusHtml, installEsignStatus } from './esignStatus.js';
 const alert = (m) => toast(m, 'error');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -128,6 +129,7 @@ export function accountSecurityHtml() {
   <section class="card narrow"><h2>Where you're signed in</h2>
     ${s === 'loading' ? '<p class="muted">Loading…</p>' : s?.error ? `<p class="error">${esc(s.error)}</p>` : `<table><tbody>${(s || []).map(x => `<tr><td>${esc(shortUa(x.ua))}${x.current ? ' <span class="tag issued">this device</span>' : ''}<div class="muted">${esc(x.ip || '')} · since ${esc(when(x.createdAt))} · last active ${esc(when(x.lastSeenAt))}</div></td><td>${x.current ? '' : `<button class="btn small danger" data-co-act="revoke-session" data-id="${esc(x.id)}">Sign out</button>`}</td></tr>`).join('')}</tbody></table>`}
     <p class="muted">Sessions end after 12 hours without activity and after 7 days at most.</p></section>
+  ${esignStatusHtml()}
   ${assistantAccessHtml()}`;
 }
 function shortUa(ua) { const m = String(ua || '').match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/); const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : ''; return [m ? m[1].replace('Edg', 'Edge') : 'Browser', os].filter(Boolean).join(' on '); }
@@ -174,7 +176,7 @@ export function installSyncBar(render) {
 
 // ---------- events ----------
 export function installCompanyHandlers(app, c) {
-  ctx = c;
+  ctx = c; installEsignStatus(app, c);
   const switched = () => { ui.loadedFor = null; ui.msg = ''; ui.link = ''; ctx.onSwitch(); };
   app.addEventListener('change', (ev) => {
     const sw = ev.target.closest('[data-co-switch]');

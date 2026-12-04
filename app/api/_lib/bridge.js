@@ -6,7 +6,7 @@
 // Server mode (DATABASE_URL, ACCOUNT_DATA_FILE or SIGNING_AUTH=on; see signing/store.js): every route except the
 // webhook and /config needs an account session (cookie account_session) and membership of the company concerned.
 // Otherwise the bridge behaves as before: Origin check only, nothing stored.
-import { verifyWebhook, seenBefore, forgetSeen } from './webhook.js';
+import { verifyWebhook, seenBefore, forgetSeen, noteWebhook, lastWebhookSeen } from './webhook.js';
 import { originCsrfOk, readCookie } from './accounts.js';
 import { createAccountStore } from './accounts/store.js';
 import { getAuth, validId } from './accounts/service.js';
@@ -184,6 +184,7 @@ async function webhook(req, env, getContext, now) {
   if (!v.ok) { console.warn('[signudoc-webhook] rejected:', v.reason); return err(v.reason === 'no_secret' ? 500 : 401, 'invalid_signature', 'Webhook rejected: ' + v.reason); }
   if (seenBefore(v.id, now)) return json(200, { received: true, duplicate: true });
   let ev = {}; try { ev = JSON.parse(raw); } catch { /* verified but not JSON: still acknowledge */ }
+  noteWebhook(ev?.type, now);
   const e = ev?.data?.envelope;
   console.log('[signudoc-webhook]', JSON.stringify({ id: v.id, type: ev.type, envelope: e?.id, status: e?.status, metadata: e?.metadata }));
   if (getContext && e?.id && ID.test(String(e.id))) {
@@ -228,6 +229,13 @@ export async function handleSign(req, env = process.env, opts = {}) {
       if (!auth) return err(401, 'not_signed_in', 'Sign in to continue.');
     }
     const companyParam = () => req.headers.get('x-company-id') || url.searchParams.get('companyId') || '';
+
+    // For the e-signature status card (Security page): is it connected, where, and when did the webhook last arrive.
+    if (path === '/status' && m === 'GET') {
+      let so = null; try { so = new URL(base(env)).origin; } catch { /* unset */ }
+      const w = lastWebhookSeen();
+      return json(200, { configured: !!(so && env.SIGNUDOC_API_KEY), signudocUrl: so, appOrigin: origins(env)[0] || null, webhookSecretSet: !!env.SIGNUDOC_WEBHOOK_SECRET, lastWebhookAt: w?.at ?? null, lastWebhookType: w?.type ?? null, server });
+    }
 
     // Live status: long-poll. Needs no upstream.
     if (path === '/events' && m === 'GET') {

@@ -67,3 +67,15 @@ systemctl restart equity-ledger
 # Tailnet-only HTTPS (Tailscale certificate); never `tailscale funnel`
 tailscale serve --bg --https=443 http://127.0.0.1:8080
 tailscale serve status
+
+# E-signature: when SignuDoc is installed on this server and the app has no API key yet, connect them (creates the
+# SignuDoc administrator, API key, embed origin and webhook, and fills in SIGNUDOC_* above). Needs ADMIN_EMAIL on the
+# first run (ADMIN_EMAIL=you@example.com bash setup-app.sh); later runs use the login in /etc/signudoc-admin.cred.
+if [ -f /etc/signudoc.env ] && ! grep -q '^SIGNUDOC_API_KEY=.\+' "$ENV"; then
+  if [ -n "${ADMIN_EMAIL:-}" ] || [ -f /etc/signudoc-admin.cred ]; then
+    node "$APP/src/app/server/connect-signudoc.mjs" ${ADMIN_EMAIL:+--admin-email "$ADMIN_EMAIL"} \
+      || echo "connect-signudoc did not finish (see above). Fix it and run: node $APP/src/app/server/connect-signudoc.mjs --admin-email <email>"
+  else
+    echo "SignuDoc is installed but not connected. Run: cd $APP/src/app && npm run connect-signudoc -- --admin-email you@example.com"
+  fi
+fi
