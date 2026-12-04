@@ -37,6 +37,7 @@ export function toOCF(data, { asOf } = {}) {
     votes_per_share: num(c.voting === false ? 0 : 1),
     seniority: num(c.seniority || 0),
     ...(c.issuePrice ? { price_per_share: money(c.issuePrice) } : {}),
+    ...(c.kind === 'preferred' ? { liquidation_preference_multiple: num(c.liqPref || 0) } : {}),
     ...(c.kind === 'preferred' ? { conversion_rights: [{ type: 'STOCK_CLASS_CONVERSION_RIGHT', conversion_mechanism: { type: 'RATIO_CONVERSION', ratio: { numerator: num(c.conversionRatio || 1), denominator: '1' }, conversion_price: money(c.issuePrice || 0), rounding_type: 'NORMAL' }, converts_to_future_round: false }] } : {}),
     // UNCERTAIN: OCF puts liquidation preference on the class as free-form text in 1.0; kept as comments.
     comments: c.kind === 'preferred' ? [`Liquidation preference ${c.liqPref || 0}x, ${c.participating ? 'participating' : 'non-participating'}`] : [],
@@ -57,13 +58,17 @@ export function toOCF(data, { asOf } = {}) {
     switch (e.type) {
       case 'issue': {
         const c = certById[e.id]; // exercise-created certs are emitted from the exercise case instead
-        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: c?.label || e.id, stakeholder_id: e.holderId, stock_class_id: e.classId, share_price: money(e.price || 0), quantity: num(e.shares), security_law_exemptions: [], ...(e.note ? { comments: [e.note] } : {}) });
+        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: c?.label || e.id, stakeholder_id: e.holderId, stock_class_id: e.classId, share_price: money(e.price || 0), quantity: num(e.shares), security_law_exemptions: [], stock_legend_ids: [], ...(e.note ? { comments: [e.note] } : {}) });
         break;
       }
       case 'transfer': {
-        const bal = certById[e.id + '_r'];
+        const res = certById[e.id], bal = certById[e.id + '_r'];
+        if (!res) break; // the transfer did not take effect
         tx.push({ object_type: 'TX_STOCK_TRANSFER', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.certId), quantity: num(e.shares), resulting_security_ids: [SEC_ID(e.id)], ...(bal ? { balance_security_id: SEC_ID(bal.id) } : {}) });
-        // UNCERTAIN: the resulting/balance certs are implied; OCF consumers rebuild them from the transfer.
+        // The securities a transfer produces are issued in their own transactions: that is how OCF says who the
+        // transferee is (and that the balance stays with the transferor).
+        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_iss', date: e.date, security_id: SEC_ID(e.id), custom_id: res.label, stakeholder_id: res.holderId, stock_class_id: res.classId, share_price: money(res.price || 0), quantity: num(res.shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Issued on transfer'] });
+        if (bal) tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_bal', date: e.date, security_id: SEC_ID(bal.id), custom_id: bal.label, stakeholder_id: bal.holderId, stock_class_id: bal.classId, share_price: money(bal.price || 0), quantity: num(bal.shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Balance after transfer'] });
         break;
       }
       case 'cancel_cert': {
@@ -78,7 +83,9 @@ export function toOCF(data, { asOf } = {}) {
       }
       case 'grant': {
         // UNCERTAIN: compensation_type OPTION_ISO / OPTION_NSO / OPTION; expiration_date and termination windows are not tracked here, so omitted.
-        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: e.label || e.id, stakeholder_id: e.holderId, compensation_type: e.optionType === 'ISO' ? 'OPTION_ISO' : e.optionType === 'NSO' ? 'OPTION_NSO' : 'OPTION', exercise_price: money(e.strike || 0), quantity: num(e.shares), stock_plan_id: e.poolId, stock_class_id: planClass(e.poolId), vesting_terms_id: vtId(e), security_law_exemptions: [], expiration_date: null, termination_exercise_windows: [] });
+        const vt = vtId(e);
+        if (e.vestStart && e.vestStart !== e.date) tx.push({ object_type: 'TX_VESTING_START', id: 'tx_' + e.id + '_vs', date: e.vestStart, security_id: SEC_ID(e.id), vesting_condition_id: vt + '_start' });
+        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: e.label || e.id, stakeholder_id: e.holderId, compensation_type: e.optionType === 'ISO' ? 'OPTION_ISO' : e.optionType === 'NSO' ? 'OPTION_NSO' : 'OPTION', exercise_price: money(e.strike || 0), quantity: num(e.shares), stock_plan_id: e.poolId, stock_class_id: planClass(e.poolId), vesting_terms_id: vt, security_law_exemptions: [], expiration_date: null, termination_exercise_windows: [] });
         break;
       }
       case 'exercise': {
@@ -86,7 +93,7 @@ export function toOCF(data, { asOf } = {}) {
         if (!c) break; // the exercise did not take effect (nothing vested), so there is nothing to export
         tx.push({ object_type: 'TX_EQUITY_COMPENSATION_EXERCISE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(c.shares), resulting_security_ids: [SEC_ID(e.id)] });
         // The shares received are a stock issuance in OCF; emit it so the resulting security id resolves.
-        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_iss', date: e.date, security_id: SEC_ID(e.id), custom_id: c.label, stakeholder_id: c.holderId, stock_class_id: c.classId, share_price: money(c.price || 0), quantity: num(c.shares), security_law_exemptions: [], comments: ['Issued on option exercise'] });
+        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_iss', date: e.date, security_id: SEC_ID(e.id), custom_id: c.label, stakeholder_id: c.holderId, stock_class_id: c.classId, share_price: money(c.price || 0), quantity: num(c.shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Issued on option exercise'] });
         break;
       }
       case 'terminate': {

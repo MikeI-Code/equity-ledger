@@ -10,8 +10,9 @@ import { envelopes as serverEnvelopes, syncInfo, onSignChange, ensureSync, stopS
 import { REPORTS, REPORT_CATEGORIES, runReport } from './reports.js';
 import { renderBuilder, applyChange, runCustom, toCSV, newDef, saveDef, isBuilderDef } from './reportBuilder.js';
 import { downloadOCF } from './ocf.js';
+import { openOcfImport } from './ocfImportUi.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm } from './portalAdmin.js';
-import { signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany } from './store.js';
+import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany } from './store.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
@@ -776,7 +777,7 @@ function reportsView() {
   return `<div class="head"><h1>Reports</h1>${asOfBar()}</div>
   <p class="muted">Ready-made reports worked out from your ledger as of the date above. Generate downloads a spreadsheet; Customise lets you pick the date, period and columns, preview, print, or save the setup as your own report.</p>
   <nav class="tabs" aria-label="Report lists"><a href="#/reports" class="${custom ? '' : 'on'}">Ready-made (${REPORTS.length})</a><a href="#/reports?tab=custom" class="${custom ? 'on' : ''}">Your reports (${allMine.length})</a></nav>
-  <div class="row"><a class="btn primary" href="#/report-builder">New custom report</a><button class="btn" data-act="ocf-export">Export Open Cap Table (OCF)</button></div>
+  <div class="row"><a class="btn primary" href="#/report-builder">New custom report</a><button class="btn" data-act="ocf-export">Export Open Cap Table (OCF)</button><button class="btn" data-act="ocf-import">Import Open Cap Table (OCF)</button></div>
   <form class="row" data-form="rp-search"><input name="search" value="${esc(q)}" placeholder="Search reports" aria-label="Search reports"><button class="btn small">Search</button></form>
   ${custom ? `<section class="card"><ul class="steps">${built.filter(c => match(c.name)).map(c => `<li><b>${esc(c.name)}</b><span class="muted">Custom report</span><span class="row"><a class="btn small" href="#/report-builder?custom=${c.id}">Edit</a><button class="btn small primary" data-act="bld-csv-saved" data-id="${c.id}">Download (CSV)</button><button class="btn ghost small" data-act="rp-del" data-id="${c.id}">Remove</button></span></li>`).join('')}${mine.filter(c => match(c.name)).map(c => card(REPORTS.find(r => r.id === c.base), c)).join('') || (built.length ? '' : '<li class="muted">No saved reports yet. Open a report with Customise and save the setup.</li>')}</ul></section>`
     : REPORT_CATEGORIES.map(cat => { const list = REPORTS.filter(r => r.category === cat && (match(r.name) || match(r.blurb))); return list.length ? `<section class="card"><h2>${cat}</h2><ul class="steps">${list.map(r => card(r)).join('')}</ul></section>` : ''; }).join('')}`;
@@ -2149,6 +2150,7 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'rp-print') printReport(b.dataset.id);
   else if (act === 'sale-clear') { salePrev.terminations = []; render(); }
   else if (act === 'ocf-export') downloadOCF(data, { asOf: ui.asOf });
+  else if (act === 'ocf-import') startOcfImport();
   else if (act === 'bld-csv-saved') { const c = (data.customReports || []).find(x => x.id === b.dataset.id); if (c) { const r = runCustom(data, c); download((c.name || 'report') + '.csv', toCSV(r.columns, r.rows), 'text/csv'); } }
   else if (act === 'rp-del') { data.customReports = (data.customReports || []).filter(x => x.id !== b.dataset.id); save(); render(); }
   else if (act === 'slip-open') openSlips([b.dataset.id]);
@@ -2559,6 +2561,22 @@ function openDoc(kind, id) {
   }
   else if (kind === 'saved') { const d = (data.documents || []).find(x => x.id === id); const t = d && TEMPLATES.find(x => x.id === d.templateId); if (t) showHtml(renderTemplate(data, t, d.values), d.title); }
 }
+// Import from Open Cap Table Format. A new company is the default; adding to this one needs an explicit choice.
+function startOcfImport() {
+  if (!user || !data) return;
+  openOcfImport({
+    data, user, canWrite: storeCanWrite(), serverMode: serverMode(),
+    newCompany: async (name, co) => { await storeCreateCompany(name, co); resetAccountUi(); portalLoaded = null; ui.expanded.clear(); go('dashboard'); render(); },
+    merge: (draft, meta) => {
+      data.stakeholders.push(...draft.stakeholders); data.classes.push(...draft.classes); data.pools.push(...draft.plans); (data.fmvs || (data.fmvs = [])).push(...draft.fmvs);
+      const now = new Date().toISOString();
+      for (const e of draft.entries) data.ledger.push({ recorded: now, by: user.email, ...e });
+      (data.imports || (data.imports = [])).push({ id: uid('imp'), at: now, by: user.email, format: 'ocf', files: meta.files, mapped: meta.report.mapped, skipped: meta.report.skipped.length, mismatches: meta.report.reconciliation.mismatches });
+      save(); render();
+    },
+    download: (name, text) => download(name, text, 'application/json'),
+  });
+}
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast(`Downloaded ${name}`, 'info');
@@ -2591,6 +2609,7 @@ function paletteItems() {
     act('Export the ownership table (CSV)', () => downloadCSV(), { keywords: 'download cap table' }),
     act('Export company data (JSON)', () => download('company.json', JSON.stringify(data, null, 2), 'application/json'), { keywords: 'download backup' }),
     act('Export in Open Cap Format (OCF)', () => downloadOCF(data, { asOf: ui.asOf }), { keywords: 'ocf download' }),
+    act('Import Open Cap Table (OCF)', () => startOcfImport(), { keywords: 'ocf upload open cap table format zip json' }),
     ...(ui.asOf !== today() ? [act('Read the table as of today', () => setAsOf(today()), { idle: true, keywords: 'as of date reset now' })] : []),
     act(`Switch to the ${currentTheme() === 'dark' ? 'light' : 'dark'} theme`, toggleTheme, { idle: true, keys: 'T', keywords: 'dark light mode appearance' }),
     act(railState() === 'open' ? 'Collapse the navigation rail' : 'Pin the navigation rail open', toggleRail, { keys: '[', keywords: 'sidebar menu' }),

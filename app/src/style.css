@@ -777,3 +777,6 @@ td:has(> details.row-menu) { white-space: nowrap; }
   .card, .kpi { break-inside: avoid; }
   .table-wrap { max-height: none; overflow: visible; }
 }
+
+/* OCF import preview: reconciliation rows that do not match */
+tr.mismatch td { background: color-mix(in srgb, var(--danger) 9%, transparent); font-weight: 520; }

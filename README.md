@@ -48,7 +48,8 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   E-signature works through a self-hosted [SignuDoc](https://github.com/NYLLON-SOFTWARE/signudoc).
 - **People and access:** stakeholder records, duplicate detection and merging, and a holder portal
   where stakeholders can sign in and see their own holdings.
-- **Data:** reports, a report builder, CSV export and Open Cap Table Format (OCF) export. The OCF
+- **Data:** reports, a report builder, CSV export, and Open Cap Table Format (OCF) export and import
+  (a `.ocf.zip` or loose JSON, previewed and reconciled before anything is saved; see [IMPORT.md](IMPORT.md)). The OCF
   export is a draft, so validate it against the OCF schema before you rely on it.
 
 ## Screenshots
