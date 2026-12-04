@@ -20,6 +20,7 @@ export const KEEP_VERSIONS = 20;
 const clone = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
 const mkey = (userId, companyId) => userId + '|' + companyId;
 export class ConflictError extends Error { constructor(m) { super(m); this.conflict = true; } }
+export class SignedDuplicateError extends Error { constructor(existingId) { super('This signed envelope is already imported.'); this.duplicate = true; this.existingId = existingId; } }
 
 export class MemoryAccountStore {
   constructor() { this.d = { users: {}, sessions: {}, tickets: {}, companies: {}, memberships: {}, data: {}, versions: {}, invites: {}, audit: [], mcpTokens: {}, pending: {}, documents: {} }; }
@@ -54,6 +55,7 @@ export class MemoryAccountStore {
     for (const [k, p] of Object.entries(this.d.pending)) if (p.companyId === id) delete this.d.pending[k];
     for (const [k, d] of Object.entries(this.d.documents || {})) if (d.companyId === id) delete this.d.documents[k];
     for (const [k, s] of Object.entries(this.d.packageShares || {})) if (s.companyId === id) delete this.d.packageShares[k];
+    for (const [k, s] of Object.entries(this.d.signedImports || {})) if (s.companyId === id) delete this.d.signedImports[k];
     this.d.packageAccess = (this.d.packageAccess || []).filter(a => a.companyId !== id);
     this._changed();
   }
@@ -101,6 +103,19 @@ export class MemoryAccountStore {
   async getDocument(companyId, id) { const d = (this.d.documents || {})[id]; return d && d.companyId === companyId ? clone(d) : null; }
   async listDocuments(companyId) { return Object.values(this.d.documents || {}).filter(d => d.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
   async deleteDocument(companyId, id) { const d = (this.d.documents || {})[id]; if (d && d.companyId === companyId) { delete this.d.documents[id]; this._changed(); return true; } return false; }
+  // signed envelopes imported from another SignuDoc instance (schema in server/migrations/008_signed_imports.sql). The two unique
+  // keys (company + source key, company + signed file hash) are what make a re-import a skip; they are checked here, in the same
+  // synchronous step as the write, so two imports at once cannot both win.
+  async putSignedImport(r) {
+    const all = (this.d.signedImports || (this.d.signedImports = {}));
+    for (const o of Object.values(all)) if (o.companyId === r.companyId && o.id !== r.id && ((r.sourceKey && o.sourceKey === r.sourceKey) || (r.sha256 && o.sha256 === r.sha256))) throw new SignedDuplicateError(o.id);
+    all[r.id] = clone(r); this._changed();
+  }
+  async getSignedImport(companyId, id) { const d = (this.d.signedImports || {})[id]; return d && d.companyId === companyId ? clone(d) : null; }
+  async listSignedImports(companyId) { return Object.values(this.d.signedImports || {}).filter(d => d.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
+  async findSignedImport(companyId, { sourceKey, sha256 }) { const o = Object.values(this.d.signedImports || {}).find(d => d.companyId === companyId && ((sourceKey && d.sourceKey === sourceKey) || (sha256 && d.sha256 === sha256))); return clone(o || null); }
+  async deleteSignedImport(companyId, id, { status } = {}) { const d = (this.d.signedImports || {})[id]; if (d && d.companyId === companyId && (!status || d.status === status)) { delete this.d.signedImports[id]; this._changed(); return true; } return false; }
+  async purgeSignedUploads(companyId, before) { for (const [k, d] of Object.entries(this.d.signedImports || {})) if (d.companyId === companyId && d.status === 'uploading' && d.createdAt < before) delete this.d.signedImports[k]; }
   // package share links (schema in server/migrations/007_package_shares.sql): only the token's hash is kept
   async putShare(s) { (this.d.packageShares || (this.d.packageShares = {}))[s.id] = clone(s); this._changed(); }
   async getShare(companyId, id) { const s = (this.d.packageShares || {})[id]; return s && s.companyId === companyId ? clone(s) : null; }
@@ -246,6 +261,34 @@ export class PgAccountStore {
   async getDocument(companyId, id) { const r = await this.q('SELECT * FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return this._doc(r.rows[0]); }
   async listDocuments(companyId) { const r = await this.q('SELECT * FROM company_documents WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => this._doc(x)); }
   async deleteDocument(companyId, id) { const r = await this.q('DELETE FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return r.rowCount === 1; }
+  // signed envelopes imported from another SignuDoc instance (schema in server/migrations/008_signed_imports.sql)
+  _signed(x) {
+    if (!x) return null;
+    const blob = (p) => x[p + '_ciphertext'] == null ? null : { ciphertext: b64(x[p + '_ciphertext']), iv: b64(x[p + '_iv']), tag: b64(x[p + '_tag']), keyId: x[p + '_key_id'] };
+    return { id: x.id, companyId: x.company_id, status: x.status, sourceKey: x.source_key, sha256: x.sha256, size: x.size, createdAt: ms(x.created_at), updatedAt: ms(x.updated_at), filedAt: ms(x.filed_at), signed: blob('signed'), cert: blob('cert'), rec: blob('rec') };
+  }
+  async putSignedImport(r) {
+    const s = r.signed || {}, c = r.cert || {}, e = r.rec || {};
+    try {
+      await this.q(`INSERT INTO signed_imports (id, company_id, status, source_key, sha256, size, created_at, updated_at, filed_at, signed_ciphertext, signed_iv, signed_tag, signed_key_id,
+          cert_ciphertext, cert_iv, cert_tag, cert_key_id, rec_ciphertext, rec_iv, rec_tag, rec_key_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+        ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status, source_key=EXCLUDED.source_key, sha256=EXCLUDED.sha256, size=EXCLUDED.size, updated_at=EXCLUDED.updated_at, filed_at=EXCLUDED.filed_at,
+          signed_ciphertext=EXCLUDED.signed_ciphertext, signed_iv=EXCLUDED.signed_iv, signed_tag=EXCLUDED.signed_tag, signed_key_id=EXCLUDED.signed_key_id,
+          cert_ciphertext=EXCLUDED.cert_ciphertext, cert_iv=EXCLUDED.cert_iv, cert_tag=EXCLUDED.cert_tag, cert_key_id=EXCLUDED.cert_key_id,
+          rec_ciphertext=EXCLUDED.rec_ciphertext, rec_iv=EXCLUDED.rec_iv, rec_tag=EXCLUDED.rec_tag, rec_key_id=EXCLUDED.rec_key_id
+        WHERE signed_imports.company_id = EXCLUDED.company_id`,
+        [r.id, r.companyId, r.status, r.sourceKey ?? null, r.sha256 ?? null, r.size ?? null, ts(r.createdAt), ts(r.updatedAt), ts(r.filedAt), buf(s.ciphertext), buf(s.iv), buf(s.tag), s.keyId ?? null, buf(c.ciphertext), buf(c.iv), buf(c.tag), c.keyId ?? null, buf(e.ciphertext), buf(e.iv), buf(e.tag), e.keyId ?? null]);
+    } catch (err) {
+      if (err && err.code === '23505') { const o = await this.findSignedImport(r.companyId, { sourceKey: r.sourceKey, sha256: r.sha256 }); throw new SignedDuplicateError(o?.id || ''); }
+      throw err;
+    }
+  }
+  async getSignedImport(companyId, id) { const r = await this.q('SELECT * FROM signed_imports WHERE company_id=$1 AND id=$2', [companyId, id]); return this._signed(r.rows[0]); }
+  async listSignedImports(companyId) { const r = await this.q('SELECT * FROM signed_imports WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => this._signed(x)); }
+  async findSignedImport(companyId, { sourceKey, sha256 }) { const r = await this.q('SELECT * FROM signed_imports WHERE company_id=$1 AND (($2::text IS NOT NULL AND source_key=$2) OR ($3::text IS NOT NULL AND sha256=$3)) LIMIT 1', [companyId, sourceKey || null, sha256 || null]); return this._signed(r.rows[0]); }
+  async deleteSignedImport(companyId, id, { status } = {}) { const r = await this.q('DELETE FROM signed_imports WHERE company_id=$1 AND id=$2 AND ($3::text IS NULL OR status=$3)', [companyId, id, status || null]); return r.rowCount === 1; }
+  async purgeSignedUploads(companyId, before) { await this.q("DELETE FROM signed_imports WHERE company_id=$1 AND status='uploading' AND created_at < $2", [companyId, ts(before)]); }
   // package share links (schema in server/migrations/007_package_shares.sql)
   _share(x) {
     if (!x) return null;

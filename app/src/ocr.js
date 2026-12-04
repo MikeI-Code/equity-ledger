@@ -92,3 +92,19 @@ export async function extractText(file, { onProgress = () => {}, signal } = {}) 
 }
 
 const pageLabel = ({ page, pages }) => pages > 1 ? `Reading page ${page} of ${pages}` : 'Reading the page';
+
+// The text layer of a PDF and nothing else (no text recognition). For machine-made PDFs such as a SignuDoc certificate of
+// completion, whose text is drawn as text. The bytes are copied because pdf.js may take ownership of what it is given.
+export async function readPdfTextLayer(bytes, { maxPages = 80 } = {}) {
+  const pdfjs = await import('pdfjs-dist/build/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = assetBase() + 'pdf.worker.min.mjs';
+  const task = pdfjs.getDocument({ data: Uint8Array.from(bytes) });
+  try {
+    const pdf = await task.promise, parts = [];
+    for (let n = 1; n <= Math.min(pdf.numPages, maxPages); n++) {
+      const page = await pdf.getPage(n); const content = await page.getTextContent();
+      parts.push(content.items.map(i => i.str + (i.hasEOL ? '\n' : ' ')).join('')); page.cleanup();
+    }
+    return parts.join('\n\n');
+  } finally { task.destroy(); }
+}

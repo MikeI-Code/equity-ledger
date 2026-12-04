@@ -77,13 +77,13 @@ export async function authenticateToken(store, bearer, now = Date.now()) {
 
 // ---------- pending imports ----------
 const scopeOf = (id) => 'mcp-import:' + id;
-export async function stagePending(store, keys, who, companyId, { kind, target, payload, counts }, now = Date.now()) {
+export async function stagePending(store, keys, who, companyId, { kind, target, payload, counts, extra }, now = Date.now()) {
   const bytes = Buffer.from(JSON.stringify(payload), 'utf8');
   if (bytes.length > MAX_PENDING_BYTES) throw new AccountError(413, 'payload_too_large', 'This import is larger than 5 MB. Stage it in smaller parts.');
   if ((await store.listPending(companyId)).length >= MAX_PENDING) throw bad(`There are already ${MAX_PENDING} pending imports. Ask an owner or admin to accept or discard some.`);
   const id = newId('imp');
   const enc = encryptBytes(keys, companyId, bytes, scopeOf(id));
-  const meta = { kind, target, createdBy: who.user.id, createdByEmail: who.user.email, tokenId: who.token.id, tokenName: who.token.name, counts: counts || {} };
+  const meta = { kind, target, createdBy: who.user.id, createdByEmail: who.user.email, tokenId: who.token.id, tokenName: who.token.name, counts: counts || {}, ...(extra || {}) };
   await store.putPending({ id, companyId, createdAt: now, meta, ...enc });
   return { id, createdAt: now, meta };
 }
@@ -99,9 +99,15 @@ export async function getPendingImport(store, keys, auth, companyId, id) {
   return { ...pubPending(p), payload: JSON.parse(decryptBytes(keys, companyId, p, scopeOf(p.id)).toString('utf8')) };
 }
 // action 'accept' is called by the app after it has applied the import; 'discard' removes it without applying.
-export async function resolvePendingImport(store, auth, companyId, id, action, now = Date.now()) {
+// A 'signed' import (signedImport.js) is a batch of imported signed envelopes: accepting files the ones listed in body.keep and deletes the
+// others, discarding deletes all of them. The files are settled before the pending row is removed, so a failure leaves it to try again.
+export async function resolvePendingImport(store, auth, companyId, id, action, now = Date.now(), body = {}) {
   await requireRole(store, auth.user.id, companyId, WRITE);
   const p = await store.getPending(companyId, String(id));
+  if (p && p.meta.kind === 'signed') {
+    const { settleSignedBatch } = await import('./signedImport.js');
+    await settleSignedBatch(store, auth, companyId, p.id, p.meta.signedImportIds || [], action === 'accept' && Array.isArray(body.keep) ? body.keep.map(String) : []);
+  }
   if (!p || !(await store.deletePending(companyId, p.id))) throw new AccountError(404, 'not_found', 'Pending import not found. It may have been accepted or discarded already.');
   await audit(store, { companyId, userId: auth.user.id, action: action === 'accept' ? 'mcp.import_accepted' : 'mcp.import_discarded', detail: { importId: p.id, kind: p.meta.kind, target: p.meta.target, via: p.meta.tokenName || '', counts: p.meta.counts || {} } }, now);
   return { ok: true };

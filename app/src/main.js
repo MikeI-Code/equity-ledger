@@ -13,6 +13,9 @@ import { downloadOCF, toOCF } from './ocf.js';
 import { openOcfImport } from './ocfImportUi.js';
 import { openDocImport, openDocDetails } from './docImportUi.js';
 import { createDocStore } from './docStore.js';
+import { createSignedStore } from './signedStore.js';
+import { openSignedImport, openSignedReview, signedImportsSection, handleSignedAct } from './signedImportUi.js';
+import { linksFor } from './signedImport.js';
 import { exportableData, maskEin } from './docSensitive.js';
 import { applyDraftToData } from './pendingImport.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm } from './portalAdmin.js';
@@ -2528,6 +2531,8 @@ function pkgCatalogCtx(includeEin) {
     html: (kind, id) => withView(() => genHtml(kind, id)?.html ?? null),
     csv: (name) => withView(() => reportCsv(name)),
     ocf: () => JSON.stringify(toOCF(view(), { asOf: ui.asOf }), null, 2),
+    signedImports: (uploads.signed || []).filter(s => s.status === 'filed').map(s => ({ ...s, holderIds: linksFor(data, s.id).filter(l => l.kind === 'stakeholder').map(l => l.refId) })),
+    loadImported: async (id, kind) => new Uint8Array(await (await signedCtx().store.file(id, kind)).blob.arrayBuffer()),
     uploads: uploads.list, loadUpload: async (id) => new Uint8Array(await (await docCtx().store.file(id)).blob.arrayBuffer()),
     envelopes: sigEnvs(), loadSigned: (id, kind) => fetchSignedBytes(id, kind),
   };
@@ -2626,6 +2631,7 @@ async function reviewPendingImport(importId) {
   const cur = currentCompany(); if (!cur) return;
   try {
     const imp = await pendingImport(cur.id, importId);
+    if (imp.kind === 'signed') { await openSignedReview(signedCtx(), { ...imp, id: importId }); return; }
     startOcfImport({ ...imp, companyId: cur.id, accept: async () => { await acceptPendingImport(cur.id, importId); refreshPendingImports(); }, discard: async () => { await discardPendingImport(cur.id, importId); refreshPendingImports(); } });
   } catch (e) { toast(e.message || 'Could not open the pending import.', 'error'); }
 }
@@ -2637,7 +2643,18 @@ function download(name, text, type) {
 // ---------------- Document import ----------------
 // Upload a PDF or image, read it in the browser, review the fields and the proposed changes, apply on confirmation, and
 // file the original (encrypted per company on the server, or in IndexedDB in a browser-only account).
-const uploads = { key: null, list: null, error: '' };
+const uploads = { key: null, list: null, error: '', signed: null, signedError: '' };
+// Signed envelopes imported from other SignuDoc instances (SIGNED-IMPORT.md).
+function signedCtx() {
+  const cur = serverMode() ? currentCompany() : null;
+  const writable = storeCanWrite(), d = docCtx();
+  return {
+    getData: d.getData, user, canWrite: writable, serverMode: serverMode(), companyId: cur?.id,
+    store: createSignedStore({ serverMode: serverMode(), companyId: cur?.id, canWrite: writable, owner: user.email }),
+    applyToData: d.applyToData, onDone: () => { uploads.key = null; refreshPendingImports(); render(); },
+  };
+}
+const startSignedImport = () => { if (!user || !data) return; try { openSignedImport(signedCtx()); } catch (e) { toast(e?.message || 'Could not start the import.', 'error'); } };
 function docCtx() {
   const cur = serverMode() ? currentCompany() : null;
   const writable = storeCanWrite();
@@ -2654,8 +2671,10 @@ function docCtx() {
 }
 function startDocImport(file, fallbackType = null) { if (!user || !data) return; try { openDocImport(docCtx(), { file, fallbackType }); } catch (e) { toast(e?.message || 'Could not start the import.', 'error'); } }
 async function loadUploads(key) {
-  try { const list = await docCtx().store.list(); if (uploads.key === key) { uploads.list = list; uploads.error = ''; } }
+  try { const list = (await docCtx().store.list()).filter(d => !d.signedImport); if (uploads.key === key) { uploads.list = list; uploads.error = ''; } }
   catch (e) { if (uploads.key === key) { uploads.list = []; uploads.error = e?.message || 'Could not load the uploaded documents.'; } }
+  try { const s = await signedCtx().store.list(); if (uploads.key === key) { uploads.signed = s; uploads.signedError = ''; } }
+  catch (e) { if (uploads.key === key) { uploads.signed = []; uploads.signedError = e?.message || 'Could not load the signed imports.'; } }
   if (uploads.key === key && ['documents', 'packages', 'dataroom'].includes(route()[0])) render();
 }
 function uploadsSection() {
@@ -2666,9 +2685,12 @@ function uploadsSection() {
     : !list.length ? '<p class="muted">Nothing uploaded yet. Choose Import a document to read an EIN letter, a certificate of incorporation, a consent, a purchase agreement, an 83(b) election or a SAFE.</p>'
     : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td><button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button></td></tr>`).join('')}</tbody></table>`;
   return `<section class="card scroll"><div class="row between"><h2>Uploaded documents</h2>${storeCanWrite() ? '<button class="btn small primary" data-docimp="import">Import a document</button>' : ''}</div>
-    <p class="muted">The original is kept with the company, encrypted. Fields are read from it and nothing changes until you review and confirm.</p>${body}</section>`;
+    <p class="muted">The original is kept with the company, encrypted. Fields are read from it and nothing changes until you review and confirm.</p>${body}</section>
+  ${signedImportsSection({ canWrite: storeCanWrite() }, uploads.signed, uploads.signedError)}`;
 }
 app.addEventListener('click', async (ev) => {
+  const sg = ev.target.closest('[data-sgi-act]');
+  if (sg && user && data && !sg.closest('.overlay, [role="dialog"]')) { await handleSignedAct(signedCtx(), sg, uploads.signed); return; }
   const b = ev.target.closest('[data-docimp]'); if (!b || !user || !data) return;
   const what = b.dataset.docimp;
   if (what === 'import') { startDocImport(null); return; }
@@ -2706,6 +2728,7 @@ function paletteItems() {
     act('Export the ownership table (CSV)', () => downloadCSV(), { keywords: 'download cap table' }),
     act('Export company data (JSON)', () => download('company.json', JSON.stringify(exportableData(data), null, 2), 'application/json'), { keywords: 'download backup' }),
     act('Export company data including tax ID (JSON)', () => download('company-with-tax-id.json', JSON.stringify(exportableData(data, { includeSensitive: true }), null, 2), 'application/json'), { keywords: 'download backup ein' }),
+    act('Import signed envelopes from another SignuDoc instance', () => startSignedImport(), { keywords: 'signed pdf certificate of completion envelope signudoc pull upload verify hash' }),
     act('Import a document (PDF or image)', () => startDocImport(null), { keywords: 'upload scan ein certificate consent safe 83(b) agreement' }),
     act('Export in Open Cap Format (OCF)', () => downloadOCF(data, { asOf: ui.asOf }), { keywords: 'ocf download' }),
     act('Import Open Cap Table (OCF)', () => startOcfImport(), { keywords: 'ocf upload open cap table format zip json' }),

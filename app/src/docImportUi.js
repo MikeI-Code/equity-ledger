@@ -53,7 +53,7 @@ function parseTyped(name, raw, checked) {
   return s;
 }
 
-function proposalHtml(proposal, selected, extraWarnings) {
+export function proposalHtml(proposal, selected, extraWarnings) {
   const warns = [...extraWarnings, ...proposal.warnings];
   const groups = {};
   for (const it of proposal.items) (groups[it.kind] ||= []).push(it);

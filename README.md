@@ -70,6 +70,11 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   Originals go in unchanged and the EIN is left out unless you tick a box. Each package is kept in a disclosure history
   with its downloads; in server mode you can make expiring, revocable per-recipient share links. The old data room is now
   the "Investor data room" preset. Owners and admins only; see [PACKAGES.md](PACKAGES.md).
+- **Signed envelope import:** bring completed e-signature envelopes from another SignuDoc instance into the record,
+  by uploading the signed PDF and certificate (or a zip of several) or, in server mode, by pulling them read-only with
+  an API key. Each signed PDF's SHA-256 is checked against the hash in its certificate and flagged plainly when it does
+  not match; the originals are stored unchanged and encrypted with their provenance, re-imports are skipped, and ledger
+  changes go through the usual review. Owners and admins only; see [SIGNED-IMPORT.md](SIGNED-IMPORT.md).
 - **AI assistant access (MCP):** a Model Context Protocol server lets an assistant on your own machine read a
   company's cap table and stage imports as drafts. It uses personal access tokens scoped to one company, and
   nothing changes until an owner or admin accepts the draft in the app (see [MCP.md](MCP.md)).

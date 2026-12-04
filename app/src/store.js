@@ -112,7 +112,7 @@ export const createMcpToken = (id, body) => api('POST', `${co(id)}/mcp-tokens`, 
 export const revokeMcpToken = (id, tokenId) => api('DELETE', `${co(id)}/mcp-tokens/${encodeURIComponent(tokenId)}`);
 export const pendingImports = (id) => api('GET', `${co(id)}/imports`);
 export const pendingImport = (id, importId) => api('GET', `${co(id)}/imports/${encodeURIComponent(importId)}`);
-export const acceptPendingImport = (id, importId) => api('POST', `${co(id)}/imports/${encodeURIComponent(importId)}/accept`, {});
+export const acceptPendingImport = (id, importId, body = {}) => api('POST', `${co(id)}/imports/${encodeURIComponent(importId)}/accept`, body);
 export const discardPendingImport = (id, importId) => api('DELETE', `${co(id)}/imports/${encodeURIComponent(importId)}`);
 // Uploaded documents (Documents > Import a document), encrypted per company on the server. The file goes up raw, the record as JSON.
 export const docList = (id) => api('GET', `${co(id)}/documents`);
@@ -132,6 +132,36 @@ export async function docFile(id, docId) {
   try { res = await fetch(API() + `${co(id)}/documents/${encodeURIComponent(docId)}/file`, { credentials: 'same-origin' }); } catch { throw new ApiError(0, 'offline', 'Cannot reach the server. Check your connection.'); }
   if (!res.ok) throw new ApiError(res.status, 'error', `Download failed (${res.status})`);
   return { blob: await res.blob(), filename: (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'document' };
+}
+// Signed envelopes imported from another SignuDoc instance (SIGNED-IMPORT.md). Files go up raw; the pull calls carry the other
+// instance's API key in the request body for that call only, and the server never keeps it.
+const sgi = (id, p = '') => `${co(id)}/signed-imports${p}`;
+export const sgiList = (id) => api('GET', sgi(id));
+export const sgiGet = (id, sid) => api('GET', sgi(id, '/' + encodeURIComponent(sid)));
+export const sgiBegin = (id) => api('POST', sgi(id, '/begin'), {});
+export const sgiStage = (id, sid, claims) => api('POST', sgi(id, `/${encodeURIComponent(sid)}/stage`), claims);
+export const sgiBatch = (id, ids) => api('POST', sgi(id, '/batch'), { ids });
+export const sgiPull = (id, body) => api('POST', sgi(id, '/pull'), body);
+export async function sgiPutFile(id, sid, kind, bytes) {
+  let res;
+  try { res = await fetch(API() + sgi(id, `/${encodeURIComponent(sid)}/file/${kind}`), { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/octet-stream' }, body: bytes }); }
+  catch { throw new ApiError(0, 'offline', 'Cannot reach the server. Check your connection.'); }
+  let out = {}; try { out = await res.json(); } catch { /* empty */ }
+  if (!res.ok) throw new ApiError(res.status, out?.error?.code || 'error', out?.error?.message || `Upload failed (${res.status})`);
+  return out;
+}
+export async function sgiFile(id, sid, kind) {
+  let res;
+  try { res = await fetch(API() + sgi(id, `/${encodeURIComponent(sid)}/file/${kind}`), { credentials: 'same-origin' }); } catch { throw new ApiError(0, 'offline', 'Cannot reach the server. Check your connection.'); }
+  if (!res.ok) throw new ApiError(res.status, 'error', `Download failed (${res.status})`);
+  return { blob: await res.blob(), filename: (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || (kind === 'signed' ? 'signed.pdf' : 'certificate.pdf') };
+}
+// one PDF from the other instance, through this server
+export async function sgiPullFile(id, body) {
+  let res;
+  try { res = await fetch(API() + sgi(id, '/pull'), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch { throw new ApiError(0, 'offline', 'Cannot reach the server. Check your connection.'); }
+  if (!res.ok) { let out = {}; try { out = await res.json(); } catch { /* empty */ } throw new ApiError(res.status, out?.error?.code || 'error', out?.error?.message || `Download failed (${res.status})`); }
+  return new Uint8Array(await res.arrayBuffer());
 }
 // Share links for document packages (owners and admins; server mode). The zip goes up raw after the link is created.
 export const pkgShareList = (id, packageId = '') => api('GET', `${co(id)}/package-shares${packageId ? '?packageId=' + encodeURIComponent(packageId) : ''}`);

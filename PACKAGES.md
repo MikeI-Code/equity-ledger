@@ -14,6 +14,7 @@ Tests: `app/src/packages.test.js`.
 | Generated documents | certificates, grant notices, SAFE and note terms, board and written consents, your agreements, founder stock packets, investor updates, ownership summary, funding history, incumbency | HTML (print or save as PDF) |
 | Uploaded originals | files from Documents > Import a document | the original bytes, unchanged |
 | Signed documents | the signed PDF and certificate of completion of each completed e-signature | the PDF bytes, unchanged |
+| Signed documents (imported) | envelopes imported from another SignuDoc instance, with their certificates ([SIGNED-IMPORT.md](SIGNED-IMPORT.md)); one that did not verify says so in its title | the PDF bytes, unchanged |
 | Reports | ownership table, transaction ledger, stakeholder list | CSV |
 | OCF export | the Open Cap Table export | JSON |
 | Valuation reports | draft reports of saved valuation runs | HTML |

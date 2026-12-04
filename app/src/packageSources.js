@@ -11,7 +11,10 @@
 //           uploads               -> [{ id, filename, mime, type, typeLabel, uploadedAt }] | null
 //           loadUpload(id)        -> Uint8Array      the original, byte for byte
 //           envelopes             -> [{ id, docRef, title, status, completedAt, files? }]
-//           loadSigned(id, kind)  -> Uint8Array }    kind: 'signed' | 'certificate'
+//           loadSigned(id, kind)  -> Uint8Array,     kind: 'signed' | 'certificate'
+//           signedImports         -> [{ id, title, completedAt, verification: {status, label}, sourceOrigin, hasCertificate, holderIds }] | null
+//                                    signed envelopes imported from another SignuDoc instance (SIGNED-IMPORT.md), filed ones only
+//           loadImported(id, kind)-> Uint8Array }    the original bytes, unchanged
 import { deriveState, fundingRounds, PACKET_DOCS } from './model.js';
 import { TEMPLATES } from './templates.js';
 import { parseDocRef } from './signhelp.js';
@@ -75,6 +78,16 @@ export function buildCatalog(ctx) {
     const rel = holdersOfRef(e.docRef), when = dateOf(e.completedAt || e.updatedAt) || ctx.today, title = e.title || 'Signed document';
     if (has('signed')) add({ ref: `sig:${e.id}:signed`, source: 'signed', group: 'Signed documents', title: `${title} (signed)`, ext: 'pdf', mime: 'application/pdf', date: when, signed: true, ...rel, load: () => ctx.loadSigned(e.id, 'signed') });
     if (has('certificate')) add({ ref: `sig:${e.id}:certificate`, source: 'signed', group: 'Signed documents', title: `${title} (certificate of completion)`, ext: 'pdf', mime: 'application/pdf', date: when, signed: e.status === 'completed', ...rel, load: () => ctx.loadSigned(e.id, 'certificate') });
+  }
+
+  // ---- signed envelopes imported from another SignuDoc instance: the original signed PDF and its certificate, byte for byte.
+  // One that did not verify says so in its title and is not counted as a signed document.
+  for (const s of ctx.signedImports || []) {
+    const ok = s.verification?.status === 'verified', flag = ok ? '' : ` [${s.verification?.label || 'not verified'}]`, when = dateOf(s.completedAt) || ctx.today, title = s.title || 'Signed document';
+    const from = s.sourceOrigin ? ' from ' + s.sourceOrigin.replace(/^https?:\/\//, '') : '';
+    const rel = { holderIds: s.holderIds || [], roundKeys: [], formation: false };
+    add({ ref: `imp:${s.id}:signed`, source: 'signed', group: 'Signed documents (imported)', title: `${title} (signed, imported${from})${flag}`, ext: 'pdf', mime: 'application/pdf', date: when, signed: ok, ...rel, load: () => ctx.loadImported(s.id, 'signed') });
+    if (s.hasCertificate) add({ ref: `imp:${s.id}:certificate`, source: 'signed', group: 'Signed documents (imported)', title: `${title} (certificate of completion, imported${from})${flag}`, ext: 'pdf', mime: 'application/pdf', date: when, signed: ok, ...rel, load: () => ctx.loadImported(s.id, 'certificate') });
   }
 
   // ---- reports and the OCF export
