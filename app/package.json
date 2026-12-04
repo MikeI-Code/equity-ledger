@@ -1,0 +1,21 @@
+{
+  "name": "equity-ledger",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "node src/run-tests.js",
+    "bridge": "node server/dev-bridge.mjs",
+    "migrate": "node server/migrate.mjs",
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "pg": "^8.13.0"
+  }
+}

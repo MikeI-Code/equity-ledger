@@ -1,0 +1,266 @@
+// Holder portal logic over a store (see store.js). No HTTP here: handlers in ../portal.js call these.
+// Rules that matter:
+//  - A holder only ever gets their own snapshot: every read goes through a session whose holderId was
+//    set at sign-in, and the snapshot is looked up by that id, never by anything the client sends.
+//  - Invite tokens and session ids are random; only their SHA-256 is stored. Passwords use scrypt.
+//  - Five wrong passwords or codes lock the account for 15 minutes.
+import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify } from './crypto.js';
+import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
+
+export class PortalError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+const bad = (m, code = 'invalid_request') => new PortalError(400, code, m);
+
+export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
+export const SESSION_TTL_MS = 12 * 3600 * 1000;
+export const MAX_FAILS = 5;
+export const LOCK_MS = 15 * 60 * 1000;
+export const MAX_SNAPSHOT_BYTES = 1024 * 1024;
+export const MIN_PASSWORD = 10;
+
+export const normEmail = (e) => String(e || '').trim().toLowerCase();
+const validEmail = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length <= 254;
+const validId = (s) => typeof s === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(s);
+
+// ---------- company scope ----------
+// Admin calls take scope = {companyId, defaultCompanyId}. A row belongs to value.companyId, or to the default
+// company when it has none (rows from before accounts existed). No scope = unscoped (tests, legacy callers).
+export const rowCompany = (v, scope) => (v && v.companyId) || scope?.defaultCompanyId || '';
+export const inScope = (v, scope) => !scope || rowCompany(v, scope) === (scope.companyId || '');
+const scopeTag = (scope) => scope ? { companyId: scope.companyId || null } : {};
+async function holderInScope(store, holderId, scope) {
+  if (!scope) return true;
+  for (const t of ['snapshots', 'accounts', 'invites']) for (const r of await store.list(t, { holderId })) if (!inScope(r.value, scope)) return false;
+  return true;
+}
+const OTHER = () => new PortalError(409, 'holder_in_other_company', 'That holder id is already used by another company on this server.');
+const checkPassword = (p) => { if (typeof p !== 'string' || p.length < MIN_PASSWORD) throw bad(`Use at least ${MIN_PASSWORD} characters for the password.`); if (p.length > 200) throw bad('That password is too long.'); };
+
+// ---------- admin: publish, revoke ----------
+// entries = [{holderId, snapshot}]. The snapshot is stored under its holder and nothing else.
+export async function publishSnapshots(store, entries, now = Date.now(), scope) {
+  if (!Array.isArray(entries) || !entries.length) throw bad('Nothing to publish.');
+  if (entries.length > 5000) throw bad('Too many holders in one publish.');
+  const seen = new Set();
+  for (const e of entries) {
+    if (!validId(e?.holderId)) throw bad('Each snapshot needs a holderId.');
+    if (seen.has(e.holderId)) throw bad('Duplicate holderId ' + e.holderId);
+    seen.add(e.holderId);
+    if (!e.snapshot || typeof e.snapshot !== 'object' || e.snapshot.holder?.id !== e.holderId) throw bad(`Snapshot for ${e.holderId} does not belong to that holder.`);
+    if (JSON.stringify(e.snapshot).length > MAX_SNAPSHOT_BYTES) throw bad(`Snapshot for ${e.holderId} is too large.`);
+  }
+  for (const e of entries) if (!(await holderInScope(store, e.holderId, scope))) throw OTHER();
+  for (const e of entries) await store.put('snapshots', e.holderId, { holderId: e.holderId, ...scopeTag(scope), publishedAt: now, snapshot: e.snapshot }, { holderId: e.holderId });
+  return { published: entries.length };
+}
+
+export async function revokeHolder(store, holderId, scope) {
+  if (!validId(holderId)) throw bad('holderId is required.');
+  if (!(await holderInScope(store, holderId, scope))) return { revoked: false };
+  let n = 0;
+  for (const t of ['sessions', 'invites', 'accounts', 'snapshots']) for (const r of await store.list(t, { holderId })) { await store.del(t, r.key); n++; }
+  // pending exercise requests are kept for the admin to see, but closed
+  for (const r of await store.list('requests', { holderId })) if (r.value.status === 'pending') await store.put('requests', r.key, { ...r.value, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked' }, { holderId });
+  return { revoked: n > 0 };
+}
+
+// ---------- invites ----------
+export async function createInvite(store, { holderId, email, name }, now = Date.now(), scope) {
+  if (!validId(holderId)) throw bad('holderId is required.');
+  if (!(await holderInScope(store, holderId, scope))) throw OTHER();
+  email = normEmail(email);
+  if (!validEmail(email)) throw bad('A valid email address is required.');
+  for (const r of await store.list('invites', { holderId })) await store.del('invites', r.key); // one live invite per holder
+  const token = randomToken(32);
+  const expiresAt = now + INVITE_TTL_MS;
+  await store.put('invites', sha256(token), { holderId, ...scopeTag(scope), email, name: String(name || '').slice(0, 200), createdAt: now, expiresAt, usedAt: null }, { holderId, expiresAt });
+  return { token, expiresAt, email };
+}
+async function findInvite(store, token, now) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 200) throw new PortalError(400, 'invalid_invite', 'This invitation link is not valid.');
+  const inv = await store.get('invites', sha256(token));
+  if (!inv || inv.usedAt) throw new PortalError(400, 'invalid_invite', 'This invitation link is not valid or was already used.');
+  if (inv.expiresAt < now) throw new PortalError(410, 'invite_expired', 'This invitation has expired. Ask the company to send a new one.');
+  return inv;
+}
+export async function inspectInvite(store, token, now = Date.now()) {
+  const inv = await findInvite(store, token, now);
+  const acct = await store.get('accounts', inv.email);
+  return { email: inv.email, name: inv.name, existing: !!acct };
+}
+// Sets the password (a new invite for an existing holder is also how a forgotten password is reset;
+// two-step sign-in stays on). Returns a new session.
+export async function acceptInvite(store, { token, password }, now = Date.now()) {
+  checkPassword(password);
+  const inv = await findInvite(store, token, now);
+  const other = await store.get('accounts', inv.email);
+  if (other && other.holderId !== inv.holderId) throw new PortalError(409, 'email_in_use', 'This email is already used by another holder.');
+  // an older account for the same holder under a different email is replaced
+  for (const r of await store.list('accounts', { holderId: inv.holderId })) if (r.key !== inv.email) await store.del('accounts', r.key);
+  const prev = other || {};
+  const acct = { holderId: inv.holderId, ...(inv.companyId ? { companyId: inv.companyId } : {}), email: inv.email, name: inv.name, passwordHash: await hashPassword(password), totpSecret: prev.totpSecret || null, recovery: prev.recovery || [], lastCode: null, failed: 0, lockedUntil: 0, createdAt: prev.createdAt || now, acceptedAt: now };
+  await store.put('accounts', inv.email, acct, { holderId: inv.holderId });
+  await store.put('invites', sha256(token), { ...inv, usedAt: now }, { holderId: inv.holderId, expiresAt: inv.expiresAt });
+  for (const r of await store.list('sessions', { holderId: inv.holderId })) await store.del('sessions', r.key); // a reset signs out old sessions
+  return startSession(store, acct, now);
+}
+
+// ---------- sessions ----------
+export async function startSession(store, acct, now = Date.now()) {
+  const id = randomToken(32);
+  const expiresAt = now + SESSION_TTL_MS;
+  await store.put('sessions', sha256(id), { holderId: acct.holderId, email: acct.email, createdAt: now, expiresAt }, { holderId: acct.holderId, expiresAt });
+  return { sessionId: id, expiresAt, holderId: acct.holderId };
+}
+// -> {holderId, email, key} or null. A revoked holder's sessions are gone; expired ones are deleted here.
+export async function getSession(store, sessionId, now = Date.now()) {
+  if (typeof sessionId !== 'string' || sessionId.length < 20 || sessionId.length > 200) return null;
+  const key = sha256(sessionId);
+  const s = await store.get('sessions', key);
+  if (!s) return null;
+  if (s.expiresAt < now) { await store.del('sessions', key); return null; }
+  const acct = await store.get('accounts', s.email);
+  if (!acct || acct.holderId !== s.holderId) { await store.del('sessions', key); return null; }
+  return { holderId: s.holderId, email: s.email, key };
+}
+export const endSession = (store, sessionId) => typeof sessionId === 'string' ? store.del('sessions', sha256(sessionId)) : null;
+
+// ---------- sign-in ----------
+async function fail(store, acct, now = Date.now()) {
+  acct.failed = (acct.failed || 0) + 1;
+  if (acct.failed >= MAX_FAILS) { acct.lockedUntil = now + LOCK_MS; acct.failed = 0; }
+  await store.put('accounts', acct.email, acct, { holderId: acct.holderId });
+}
+const BAD_LOGIN = () => new PortalError(401, 'bad_credentials', 'Email or password is incorrect.');
+const LOCKED = () => new PortalError(429, 'locked', 'Too many attempts. Try again in 15 minutes.');
+
+// -> {session} | {needsCode:true}. A correct password with two-step on needs `code` (an authenticator
+// code or a backup code); wrong codes count toward the same lockout.
+export async function login(store, { email, password, code }, now = Date.now()) {
+  email = normEmail(email);
+  const acct = await store.get('accounts', email);
+  if (!acct) { await dummyVerify(String(password || '')); throw BAD_LOGIN(); }
+  if (acct.lockedUntil > now) throw LOCKED();
+  if (!(await verifyPassword(String(password || ''), acct.passwordHash))) { await fail(store, acct, now); throw BAD_LOGIN(); }
+  if (acct.totpSecret) {
+    if (!code) return { needsCode: true };
+    const c = String(code).trim();
+    let ok = false;
+    if (/^\d{6}$/.test(c.replace(/\s/g, ''))) {
+      const plain = c.replace(/\s/g, '');
+      ok = plain !== acct.lastCode && await verifyTotp(acct.totpSecret, plain, now);
+      if (ok) acct.lastCode = plain; // a code works once
+    } else {
+      const h = sha256(c.toUpperCase());
+      const i = (acct.recovery || []).indexOf(h);
+      if (i >= 0) { acct.recovery.splice(i, 1); ok = true; }
+    }
+    if (!ok) { await fail(store, acct, now); throw new PortalError(401, 'bad_code', 'That code is not right. Check your authenticator app and try again.'); }
+  }
+  acct.failed = 0; acct.lockedUntil = 0; acct.lastLogin = now;
+  await store.put('accounts', acct.email, acct, { holderId: acct.holderId });
+  return { session: await startSession(store, acct, now) };
+}
+
+// ---------- two-step sign-in ----------
+export async function twoStepStatus(store, session) {
+  const a = await store.get('accounts', session.email);
+  return { enabled: !!a?.totpSecret, backupLeft: (a?.recovery || []).length };
+}
+export async function startTwoStep(store, session) {
+  const a = await store.get('accounts', session.email);
+  if (a.totpSecret) throw new PortalError(409, 'already_enabled', 'Two-step sign-in is already on.');
+  const secret = newSecret();
+  a.pendingSecret = secret;
+  await store.put('accounts', a.email, a, { holderId: a.holderId });
+  return { secret, uri: otpauthUri(secret, a.email, 'Equity Ledger') };
+}
+export async function enableTwoStep(store, session, code, now = Date.now()) {
+  const a = await store.get('accounts', session.email);
+  if (!a.pendingSecret) throw bad('Start two-step setup first.');
+  if (!(await verifyTotp(a.pendingSecret, code, now))) throw new PortalError(400, 'bad_code', 'That code does not match. Check the key and try the newest code.');
+  const codes = Array.from({ length: 8 }, () => randomToken(6).replace(/[^A-Za-z0-9]/g, 'x').slice(0, 8).toUpperCase());
+  a.totpSecret = a.pendingSecret; a.pendingSecret = null; a.lastCode = String(code).replace(/\s/g, '');
+  a.recovery = codes.map(c => sha256(c));
+  await store.put('accounts', a.email, a, { holderId: a.holderId });
+  return { backupCodes: codes };
+}
+export async function disableTwoStep(store, session, password) {
+  const a = await store.get('accounts', session.email);
+  if (!(await verifyPassword(String(password || ''), a.passwordHash))) { await fail(store, a); throw BAD_LOGIN(); }
+  a.totpSecret = null; a.pendingSecret = null; a.recovery = [];
+  await store.put('accounts', a.email, a, { holderId: a.holderId });
+}
+
+// ---------- reads for the signed-in holder ----------
+export async function holderView(store, session) {
+  const rec = await store.get('snapshots', session.holderId); // keyed by the session's holder, nothing else
+  const requests = (await store.list('requests', { holderId: session.holderId })).map(r => r.value)
+    .filter(r => r.holderId === session.holderId).sort((a, b) => b.createdAt - a.createdAt).map(publicRequest);
+  return { email: session.email, snapshot: rec ? rec.snapshot : null, publishedAt: rec ? rec.publishedAt : null, requests, twoStep: await twoStepStatus(store, session) };
+}
+const publicRequest = (r) => ({ id: r.id, grantId: r.grantId, grantLabel: r.grantLabel, shares: r.shares, cost: r.cost, status: r.status, createdAt: r.createdAt, decidedAt: r.decidedAt || null, note: r.note || '', decisionNote: r.decisionNote || '' });
+
+// Which signing envelope/signer pairs the holder may open: only those in their own snapshot, marked theirs.
+export async function holderSigner(store, session, envelopeId, signerId) {
+  const rec = await store.get('snapshots', session.holderId);
+  const sig = (rec?.snapshot?.signatures || []).find(s => s.envelopeId === envelopeId);
+  const signer = sig?.signers?.find(x => x.id === signerId && x.mine);
+  return sig && signer ? { signature: sig, signer } : null;
+}
+export async function holderOwnsEnvelope(store, session, envelopeId) {
+  const rec = await store.get('snapshots', session.holderId);
+  return (rec?.snapshot?.signatures || []).some(s => s.envelopeId === envelopeId && s.signers?.some(x => x.mine));
+}
+
+// ---------- exercise requests ----------
+export async function createExerciseRequest(store, session, { grantId, shares, note }, now = Date.now()) {
+  const rec = await store.get('snapshots', session.holderId);
+  const award = (rec?.snapshot?.awards || []).find(a => a.id === grantId);
+  if (!award) throw new PortalError(404, 'not_found', 'That award was not found.');
+  if (!award.canRequestExercise) throw bad('This award cannot be exercised online.');
+  shares = Number(shares);
+  if (!Number.isInteger(shares) || shares < 1) throw bad('Enter a whole number of units to exercise.');
+  const mine = (await store.list('requests', { holderId: session.holderId })).map(r => r.value);
+  // units already asked for and not yet reflected in the published numbers
+  const held = mine.filter(r => r.grantId === grantId && (r.status === 'pending' || (r.status === 'approved' && r.decidedAt > rec.publishedAt))).reduce((a, r) => a + r.shares, 0);
+  const room = Math.max(0, award.exercisable - held);
+  if (shares > room) throw bad(room ? `You can request up to ${room} units now.` : 'There is nothing left to request on this award.');
+  const r = { id: newId('xr'), holderId: session.holderId, ...(rec.companyId ? { companyId: rec.companyId } : {}), holderName: rec.snapshot.holder.name, grantId, grantLabel: award.label, awardType: award.type, shares, strike: award.strike, cost: Math.round(shares * award.strike * 100) / 100, note: String(note || '').slice(0, 500), status: 'pending', createdAt: now, decidedAt: null, decisionNote: '', ledgerEntryId: null };
+  await store.put('requests', r.id, r, { holderId: session.holderId });
+  return publicRequest(r);
+}
+export async function cancelExerciseRequest(store, session, id, now = Date.now()) {
+  const r = await store.get('requests', String(id));
+  if (!r || r.holderId !== session.holderId) throw new PortalError(404, 'not_found', 'Request not found.');
+  if (r.status !== 'pending') throw new PortalError(409, 'not_pending', 'Only a pending request can be cancelled.');
+  r.status = 'cancelled'; r.decidedAt = now;
+  await store.put('requests', r.id, r, { holderId: r.holderId });
+  return publicRequest(r);
+}
+
+// admin side
+export async function listRequests(store, { status } = {}, scope) {
+  return (await store.list('requests')).map(r => r.value).filter(r => inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt);
+}
+export async function decideRequest(store, id, { decision, note, ledgerEntryId }, now = Date.now(), scope) {
+  if (!['approved', 'declined'].includes(decision)) throw bad('decision must be approved or declined.');
+  const r = await store.get('requests', String(id));
+  if (!r || !inScope(r, scope)) throw new PortalError(404, 'not_found', 'Request not found.');
+  if (r.status !== 'pending') throw new PortalError(409, 'not_pending', `This request was already ${r.status}.`);
+  r.status = decision; r.decidedAt = now; r.decisionNote = String(note || '').slice(0, 500);
+  if (decision === 'approved') r.ledgerEntryId = String(ledgerEntryId || '').slice(0, 100) || null;
+  await store.put('requests', r.id, r, { holderId: r.holderId });
+  return r;
+}
+
+// admin overview: one row per holder that has an account, a pending invite or a snapshot
+export async function holderStatuses(store, now = Date.now(), scope) {
+  const rows = new Map();
+  const row = (id) => rows.get(id) || rows.set(id, { holderId: id, email: '', accepted: false, invitedAt: null, inviteExpiresAt: null, inviteLive: false, lastLogin: null, twoStep: false, publishedAt: null }).get(id);
+  for (const r of (await store.list('snapshots')).filter(r => inScope(r.value, scope))) row(r.value.holderId).publishedAt = r.value.publishedAt;
+  for (const r of (await store.list('invites')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email ||= v.email; if (!v.usedAt) { x.invitedAt = v.createdAt; x.inviteExpiresAt = v.expiresAt; x.inviteLive = v.expiresAt > now; } }
+  for (const r of (await store.list('accounts')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email = v.email; x.accepted = true; x.lastLogin = v.lastLogin || null; x.twoStep = !!v.totpSecret; }
+  return [...rows.values()];
+}

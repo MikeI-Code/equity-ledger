@@ -1,0 +1,139 @@
+// HTTP layer for server-side accounts and companies: handleAccount(Request, env) -> Response, shared by the
+// Vercel function (api/account/[...path].js), server/serve.mjs and server/dev-bridge.mjs. Logic: ./accounts/service.js.
+//
+// Env (see ACCOUNTS.md): DATA_ENCRYPTION_KEY (required in production), DATA_ENCRYPTION_KEYS_OLD, SIGNUP=off,
+// SETUP_TOKEN, DATABASE_URL (else a local JSON file, ACCOUNT_DATA_FILE), APP_ORIGIN (allowed origins, comma
+// separated), ACCOUNT_DEV_COOKIES=1 / PORTAL_DEV_COOKIES=1 (drop "Secure" for plain-http dev off localhost).
+import { createAccountStore } from './accounts/store.js';
+import { loadKeys, isProduction } from './accounts/datakey.js';
+import * as svc from './accounts/service.js';
+import { AccountError } from './accounts/service.js';
+import { limited } from './portal.js';
+
+export const COOKIE = 'account_session';
+const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { ...JSON_H, ...headers } });
+const err = (status, code, message, extra = {}) => json(status, { error: { code, message, ...extra } });
+const clientIp = (req) => (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'local';
+
+export function readCookie(req, name = COOKIE) {
+  for (const part of (req.headers.get('cookie') || '').split(';')) { const i = part.indexOf('='); if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim()); }
+  return null;
+}
+export function accountCookie(value, env, maxAgeSec) {
+  const secure = env.ACCOUNT_DEV_COOKIES === '1' || env.PORTAL_DEV_COOKIES === '1' ? '' : '; Secure';
+  return `${COOKIE}=${value}; HttpOnly${secure}; SameSite=Lax; Path=/api; Max-Age=${Math.max(0, maxAgeSec)}`;
+}
+const setSession = (s, env, now) => ({ 'set-cookie': accountCookie(s.sessionId, env, Math.floor((s.expiresAt - now) / 1000)) });
+const clearSession = (env) => ({ 'set-cookie': accountCookie('', env, 0) });
+
+export const allowedOrigins = (env) => String(env.APP_ORIGIN || '').split(',').map(s => s.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean);
+// CSRF: a state-changing call needs a JSON body type (forms cannot send it cross-site without a preflight) AND an
+// Origin header listed in APP_ORIGIN. Outside production with no APP_ORIGIN, the request's own host is accepted.
+export function csrfOk(req, env) {
+  if (!(req.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return { ok: false, status: 415, code: 'unsupported_media_type', message: 'Send JSON.' };
+  return originCsrfOk(req, env);
+}
+// The Origin half of csrfOk, for state-changing calls that are not JSON (the signing bridge's multipart upload).
+export function originCsrfOk(req, env) {
+  const o = (req.headers.get('origin') || '').replace(/\/+$/, '').toLowerCase();
+  let list = allowedOrigins(env);
+  if (!list.length && !isProduction(env)) { const u = new URL(req.url); list = [((req.headers.get('x-forwarded-proto') || u.protocol.replace(':', '')) + '://' + (req.headers.get('host') || u.host)).toLowerCase()]; }
+  if (!o || !list.includes(o)) return { ok: false, status: 403, code: 'forbidden_origin', message: 'This origin may not change account data.' };
+  return { ok: true };
+}
+async function readBody(req) {
+  if (req.method === 'GET' || req.method === 'HEAD') return {};
+  const text = await req.text();
+  if (text.length > 6 * 1024 * 1024) throw new AccountError(413, 'payload_too_large', 'Request too large.');
+  try { const v = text ? JSON.parse(text) : {}; return v && typeof v === 'object' ? v : {}; } catch { throw new AccountError(400, 'invalid_request', 'Invalid JSON.'); }
+}
+
+const AUTH_PATHS = new Set(['/signup', '/login', '/login/verify', '/invites/inspect']);
+
+export async function handleAccount(req, env = process.env, { store: given, now = Date.now() } = {}) {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^\/api\/account/, '').replace(/\/+$/, '') || '/';
+  const m = req.method;
+  try {
+    if (m !== 'GET' && m !== 'HEAD') { const c = csrfOk(req, env); if (!c.ok) return err(c.status, c.code, c.message); }
+    const keys = loadKeys(env); // throws 503 in production without DATA_ENCRYPTION_KEY
+    const store = given || await createAccountStore(env);
+    const ip = clientIp(req);
+    const meta = { ip, ua: req.headers.get('user-agent') || '' };
+    const body = await readBody(req);
+
+    if (path === '/config' && m === 'GET') return json(200, { server: true, signup: await svc.signupStatus(store, env), minPassword: svc.MIN_PASSWORD });
+
+    // ---------- no session needed ----------
+    if (AUTH_PATHS.has(path) && m === 'POST') {
+      if (limited('acct-auth:' + ip, 30, 600000, now)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
+      if (path === '/invites/inspect') return json(200, await svc.inspectInvite(store, body.token, now));
+      if (path === '/signup') { const r = await svc.signUp(store, env, body, now, meta); return json(200, { user: r.user }, setSession(r.session, env, now)); }
+      const r = path === '/login' ? await svc.login(store, body, now, meta) : await svc.verifySecondStep(store, body, now, meta);
+      if (r.needsCode) return json(200, { needsCode: true, ticket: r.ticket });
+      return json(200, { user: r.user }, setSession(r.session, env, now));
+    }
+    if (path === '/logout' && m === 'POST') { await svc.endSession(store, readCookie(req)); return json(200, { ok: true }, clearSession(env)); }
+
+    // ---------- signed in ----------
+    const auth = await svc.getAuth(store, readCookie(req), now);
+    if (!auth) return err(401, 'not_signed_in', 'Sign in to continue.', {});
+    if (limited('acct:' + auth.user.id, 600, 60000, now)) return err(429, 'rate_limited', 'Too many requests.');
+
+    if (path === '/me' && m === 'GET') return json(200, svc.me(auth));
+    if (path === '/password' && m === 'POST') return json(200, await svc.changePassword(store, auth, body, now));
+    if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, auth));
+    if (path === '/2fa/enable' && m === 'POST') {
+      if (limited('acct-2fa:' + auth.user.id, 10, 600000, now)) return err(429, 'rate_limited', 'Too many attempts.');
+      return json(200, await svc.enableTwoStep(store, auth, body.code, now));
+    }
+    if (path === '/2fa/disable' && m === 'POST') return json(200, await svc.disableTwoStep(store, auth, body.password, now));
+    if (path === '/sessions' && m === 'GET') return json(200, { sessions: await svc.listSessions(store, auth, now) });
+    const sm = path.match(/^\/sessions\/([^/]+)(\/revoke)?$/);
+    if (sm && ((m === 'POST' && sm[2]) || (m === 'DELETE' && !sm[2]))) {
+      const r = await svc.revokeSession(store, auth, decodeURIComponent(sm[1]), now);
+      return json(200, r, r.current ? clearSession(env) : {});
+    }
+    if (path === '/invites/accept' && m === 'POST') return json(200, await svc.acceptInvite(store, auth, body.token, now));
+
+    if (path === '/companies' && m === 'GET') return json(200, await svc.listCompanies(store, auth));
+    if (path === '/companies' && m === 'POST') return json(200, await svc.createCompany(store, keys, auth, body, now));
+    const cm = path.match(/^\/companies\/([^/]+)(\/.*)?$/);
+    if (cm) {
+      const id = decodeURIComponent(cm[1]); const sub = cm[2] || '';
+      if (sub === '' && m === 'PATCH') return json(200, await svc.renameCompany(store, auth, id, body.name, now));
+      if (sub === '' && m === 'DELETE') return json(200, await svc.deleteCompany(store, auth, id, now));
+      if (sub === '/data' && m === 'GET') { const r = await svc.getCompanyData(store, keys, auth, id); return json(200, r, { etag: `"${r.version}"` }); }
+      if (sub === '/data' && m === 'PUT') {
+        const ifMatch = (req.headers.get('if-match') || '').replace(/^W\//, '').replace(/"/g, '').trim() || body.version;
+        const r = await svc.putCompanyData(store, keys, auth, id, { data: body.data, ifMatch }, now);
+        return json(200, r, { etag: `"${r.version}"` });
+      }
+      if (sub === '/versions' && m === 'GET') return json(200, await svc.listVersions(store, auth, id));
+      const vm = sub.match(/^\/versions\/(\d+)\/restore$/);
+      if (vm && m === 'POST') return json(200, await svc.restoreVersion(store, keys, auth, id, +vm[1], body.ifMatch, now));
+      if (sub === '/audit' && m === 'GET') return json(200, await svc.listAudit(store, auth, id));
+      if (sub === '/members' && m === 'GET') return json(200, await svc.listMembers(store, auth, id, now));
+      if (sub === '/invites' && m === 'POST') {
+        const inv = await svc.createInvite(store, auth, id, body, now);
+        const base = allowedOrigins(env)[0] || url.origin;
+        return json(200, { ...inv, link: `${base}/#/invite/${inv.token}` });
+      }
+      const im = sub.match(/^\/invites\/([^/]+)$/);
+      if (im && m === 'DELETE') return json(200, await svc.revokeInvite(store, auth, id, decodeURIComponent(im[1]), now));
+      const mm = sub.match(/^\/members\/([^/]+)$/);
+      if (mm && m === 'PATCH') return json(200, await svc.changeRole(store, auth, id, decodeURIComponent(mm[1]), String(body.role || ''), now));
+      if (mm && m === 'DELETE') return json(200, await svc.removeMember(store, auth, id, decodeURIComponent(mm[1]), now));
+    }
+    return err(404, 'not_found', 'No such route.');
+  } catch (e) {
+    if (e instanceof AccountError) return err(e.status, e.code, e.message, e.extra || {});
+    if (e.status && e.code) return err(e.status, e.code, e.message);
+    console.error('[account]', e);
+    return err(500, 'internal_error', 'Something went wrong.');
+  }
+}
+
+// For serve.mjs: refuse to start in production without a valid DATA_ENCRYPTION_KEY.
+export function assertAccountConfig(env = process.env) { loadKeys(env); }

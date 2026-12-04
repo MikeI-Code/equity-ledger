@@ -1,0 +1,61 @@
+// Pluggable storage for the portal. One tiny async interface over five tables:
+//   get(table, key) -> value|null     put(table, key, value, {holderId, expiresAt})
+//   del(table, key)                   list(table, {holderId}) -> [{key, value}]
+// Tables: snapshots, invites, accounts, sessions, requests. Values may carry companyId (migration 003 column). Implementations: MemoryStore (tests),
+// JsonFileStore (dev: one JSON file), PgStore (production: DATABASE_URL, see server/migrations).
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const TABLES = ['snapshots', 'invites', 'accounts', 'sessions', 'requests'];
+const check = (t) => { if (!TABLES.includes(t)) throw new Error('Unknown table ' + t); return t; };
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+export class MemoryStore {
+  constructor() { this.t = Object.fromEntries(TABLES.map(x => [x, {}])); }
+  async get(t, key) { const r = this.t[check(t)][key]; return r ? clone(r.value) : null; }
+  async put(t, key, value, { holderId = '', expiresAt = null } = {}) { this.t[check(t)][key] = { value: clone(value), holderId: String(holderId || value?.holderId || ''), expiresAt }; this._changed(); }
+  async del(t, key) { delete this.t[check(t)][key]; this._changed(); }
+  async list(t, { holderId } = {}) { return Object.entries(this.t[check(t)]).filter(([, r]) => holderId == null || r.holderId === String(holderId)).map(([key, r]) => ({ key, value: clone(r.value) })); }
+  async sweep(now = Date.now()) { for (const t of TABLES) for (const [k, r] of Object.entries(this.t[t])) if (r.expiresAt && r.expiresAt < now) delete this.t[t][k]; this._changed(); }
+  _changed() {}
+}
+
+// One JSON file, mode 0600. Not safe for several server processes at once; use Postgres in production.
+export class JsonFileStore extends MemoryStore {
+  constructor(file) {
+    super(); this.file = file;
+    try { this.t = { ...this.t, ...JSON.parse(readFileSync(file, 'utf8')) }; } catch { /* new file */ }
+  }
+  _changed() { mkdirSync(dirname(this.file), { recursive: true }); const tmp = this.file + '.tmp'; writeFileSync(tmp, JSON.stringify(this.t), { mode: 0o600 }); renameSync(tmp, this.file); }
+}
+
+export class PgStore {
+  constructor(pool) { this.pool = pool; }
+  static async connect(url, env = process.env) {
+    const pg = (await import('pg')).default;
+    return new PgStore(new pg.Pool({ connectionString: url, max: 5, ssl: env.PGSSLMODE === 'disable' ? false : undefined }));
+  }
+  async get(t, key) { const r = await this.pool.query(`SELECT data FROM portal_${check(t)} WHERE key=$1`, [key]); return r.rows[0]?.data ?? null; }
+  async put(t, key, value, { holderId = '', expiresAt = null } = {}) {
+    await this.pool.query(`INSERT INTO portal_${check(t)} (key, holder_id, data, expires_at, company_id) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (key) DO UPDATE SET holder_id=EXCLUDED.holder_id, data=EXCLUDED.data, expires_at=EXCLUDED.expires_at, company_id=EXCLUDED.company_id, updated_at=now()`,
+      [key, String(holderId || value?.holderId || ''), JSON.stringify(value), expiresAt ? new Date(expiresAt) : null, value?.companyId || null]);
+  }
+  async del(t, key) { await this.pool.query(`DELETE FROM portal_${check(t)} WHERE key=$1`, [key]); }
+  async list(t, { holderId } = {}) {
+    const r = holderId == null ? await this.pool.query(`SELECT key, data FROM portal_${check(t)}`) : await this.pool.query(`SELECT key, data FROM portal_${check(t)} WHERE holder_id=$1`, [String(holderId)]);
+    return r.rows.map(x => ({ key: x.key, value: x.data }));
+  }
+  async sweep(now = Date.now()) { for (const t of ['invites', 'sessions']) await this.pool.query(`DELETE FROM portal_${t} WHERE expires_at < $1`, [new Date(now)]); }
+}
+
+let cached;
+export async function createStore(env = process.env) {
+  if (cached) return cached;
+  if (env.DATABASE_URL) return (cached = await PgStore.connect(env.DATABASE_URL, env));
+  if ((env.VERCEL || env.NODE_ENV === 'production') && env.PORTAL_ALLOW_FILE_STORE !== '1')
+    throw Object.assign(new Error('Set DATABASE_URL for the portal (the JSON file store is for local development only).'), { status: 503, code: 'not_configured' });
+  return (cached = new JsonFileStore(env.PORTAL_DATA_FILE || fileURLToPath(new URL('../../../server/.portal-data.json', import.meta.url))));
+}
+export const _resetStoreCache = () => { cached = undefined; };

@@ -1,0 +1,136 @@
+# Holder portal
+
+A stakeholder (employee, investor, founder, advisor) signs in at `portal.html` and sees only their own
+holdings: certificates, awards with vesting and next vest, exercisable amount and cost, SAFEs, ownership %,
+documents, signature requests ("Sign here"), 83(b) status and a task list. They can accept an invite, set
+a password, turn on two-step sign-in, and ask to exercise vested options. Nothing else is writable.
+
+The cap table itself still lives in the admin's browser. The portal works from **snapshots** the admin
+publishes: one small JSON document per holder, computed in the browser by `holderSnapshot()` in
+`app/src/portal.js`.
+
+```
+admin browser                                  server (app/api, app/server)                 holder browser
+src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one snapshot per holder)
+                                                  /api/portal/invites   (one-time link, 7 days)
+                                                  /api/portal/requests  (list, decide)
+                                                         store: JSON file (dev) | Postgres (prod)
+                                                  /api/portal/login, /me, /requests  <--cookie-- portal.html + src/portalMain.js
+```
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `app/src/portal.js` | `holderSnapshot(data, holderId, asOf)` (pure), `snapshotsForPublish`. Admin bundle only. |
+| `app/src/portalAdmin.js` | Admin actions and HTML: invite, publish, revoke, list / approve / decline requests. |
+| `app/src/portalView.js`, `app/src/portalMain.js`, `app/portal.html` | Holder page. Imports no admin code; vite builds it as a separate entry. |
+| `app/api/_lib/portal.js` | HTTP routes: `handlePortal(Request, env)`. |
+| `app/api/_lib/portal/service.js` | Invites, accounts, sessions, lockout, two-step, requests. |
+| `app/api/_lib/portal/store.js` | Store interface with `MemoryStore`, `JsonFileStore`, `PgStore`. |
+| `app/api/_lib/portal/crypto.js` | scrypt, SHA-256, random tokens. |
+| `app/api/portal/[...path].js` | Vercel function. |
+| `app/server/dev-bridge.mjs` | Local server; now serves `/api/sign/*` and `/api/portal/*`. |
+| `app/server/migrations/001_portal.sql`, `app/server/migrate.mjs` | Postgres schema and runner. |
+| `app/src/portal.test.js` | Tests (part of `npm test`). |
+
+## Setup
+
+1. **Pick storage.**
+   - Local dev: nothing to do. Data goes to `app/server/.portal-data.json` (mode 0600, git-ignored).
+   - Production: create a Postgres database (Neon, Supabase, RDS), set `DATABASE_URL`, then run
+     `cd app && DATABASE_URL=... npm run migrate`. Without `DATABASE_URL` the server refuses to start the
+     portal on Vercel (or when `NODE_ENV=production`) unless `PORTAL_ALLOW_FILE_STORE=1`.
+2. **Set `PORTAL_ADMIN_TOKEN`** to a long random string (at least 16 characters; `openssl rand -base64 32`).
+3. **Set `APP_ORIGIN`** to the public origin of the app (as for signing), for example `https://equity.example.com`.
+   Invite links are built from it (or from `PORTAL_URL`).
+4. For "Sign here", set the `SIGNUDOC_*` variables exactly as in `SIGNING.md`. Embedded delivery must be
+   chosen when the document is sent.
+5. Local: `npm run bridge` (reads `app/.env.local`) and `npm run dev`; open `http://localhost:5173/portal.html`.
+   Cookies are `Secure`; browsers accept that on `localhost`. For plain-http on another host set
+   `PORTAL_DEV_COOKIES=1`.
+
+### Environment variables
+
+| Variable | Needed | Meaning |
+| --- | --- | --- |
+| `PORTAL_ADMIN_TOKEN` | yes | Bearer token for the admin routes (publish, invites, revoke, requests). Unset or under 16 characters: those routes return 503. |
+| `DATABASE_URL` | production | Postgres connection string. Also `PGSSLMODE=disable` for a local database without TLS. |
+| `PORTAL_DATA_FILE` | no | Path of the JSON store (dev). |
+| `PORTAL_ALLOW_FILE_STORE` | no | `1` allows the JSON store in production (single instance only, not on Vercel). |
+| `APP_ORIGIN` / `PORTAL_URL` | yes | Allowed origins and the base of invite links. |
+| `PORTAL_DEV_COOKIES` | no | `1` drops the `Secure` cookie flag (plain-http dev only). |
+| `SIGNUDOC_URL`, `SIGNUDOC_API_KEY` | for signing | Same as the signing bridge. |
+
+## Admin workflow
+
+1. Open the admin portal page (see wiring below), paste `PORTAL_ADMIN_TOKEN` (kept in `sessionStorage`).
+2. **Invite** a stakeholder who has an email and something to hold. You get a one-time link; send it to them.
+   The holder's snapshot is published at the same time.
+3. Whenever you record something new, press **Publish latest numbers** so holders see it.
+4. **Exercise requests** appear in a table. Approve writes a normal `exercise` ledger entry (so the shares are
+   issued exactly as if you had entered it yourself) and republishes that holder. Decline asks for a reason.
+   Check payment before approving; the portal does not collect money.
+5. **Revoke access** deletes the holder's sessions, account, pending invite and published snapshot.
+
+A new invite for someone who already has an account doubles as a password reset (their two-step sign-in
+stays on and old sessions end).
+
+## Endpoints (`/api/portal`)
+
+Admin (header `Authorization: Bearer $PORTAL_ADMIN_TOKEN`):
+
+| Method and path | Body / result |
+| --- | --- |
+| `POST /publish` | `{snapshots:[{holderId, snapshot}]}`. Each snapshot's `holder.id` must equal its `holderId`; 1 MB limit each. |
+| `POST /invites` | `{holderId, email, name}` -> `{token, link, expiresAt}`. Replaces any live invite for that holder. |
+| `POST /revoke` | `{holderId}` |
+| `GET /admin/status` | Holder overview: invited, accepted, last sign-in, two-step, last published. |
+| `GET /requests?status=pending` | Exercise requests. |
+| `POST /requests/:id/decide` | `{decision:'approved'|'declined', note, ledgerEntryId}`. A request can be decided once (409 after). |
+
+Holder (cookie `portal_session`):
+
+| Method and path | Meaning |
+| --- | --- |
+| `POST /invite/inspect`, `POST /invite/accept` | Token in the JSON body. Accept sets the password and signs in. |
+| `POST /login` | `{email, password, code?}` -> `{needsCode:true}` when two-step is on. |
+| `POST /logout`, `GET /me` | `/me` returns `{email, snapshot, publishedAt, requests, twoStep}` for the signed-in holder only. |
+| `POST /2fa/start`, `/2fa/enable`, `/2fa/disable` | Authenticator app setup; 8 backup codes shown once. |
+| `POST /requests`, `POST /requests/:id/cancel` | Exercise request `{grantId, shares, note}`. |
+| `POST /sign/envelopes/:id/embed-link`, `GET /sign/envelopes/:id/files/signed` | Signing, restricted to the holder's own envelopes (see below). |
+
+## Security decisions
+
+- **Isolation by construction.** `holderSnapshot` copies none of another person's name, id or email (co-signers on a
+  shared envelope appear as "Company" or "Another signer"). The server stores one snapshot per holder and
+  `/me` reads `snapshots[session.holderId]`; no client-supplied id is ever used to find data. Tests cover
+  the snapshot content, `/me` per session, requests, signing routes and revocation.
+- **Tokens.** Invite tokens and session ids are 256-bit random values; only their SHA-256 is stored. Invites expire
+  after 7 days and work once. The invite token travels in the URL fragment (not sent to servers or logs), and
+  the page removes it from the address bar at once.
+- **Passwords.** scrypt (N=16384, r=8, p=1, 16-byte salt), at least 10 characters. Unknown emails take the same time
+  as wrong passwords and give the same message.
+- **Lockout.** Five wrong passwords or codes lock the account for 15 minutes (stored in the database, so it works
+  across serverless instances). A per-address limiter (30 attempts per 10 minutes) is in memory only, so treat it as a
+  speed bump; the account lockout is the real control.
+- **Two-step.** TOTP (RFC 6238, the same `totp.js` as the admin app), each code usable once, 8 hashed backup codes.
+- **Sessions.** Cookie `portal_session`: `HttpOnly; Secure; SameSite=Lax; Path=/api/portal`, 12 hours, stored server side
+  so revoke and logout take effect at once. State-changing calls need a JSON content type and an `Origin` that
+  matches the host or `APP_ORIGIN`.
+- **Signing.** "Sign here" calls `/api/portal/sign/...`, which checks that the envelope and signer id are in the
+  signed-in holder's own snapshot and marked as theirs, then asks SignuDoc for the embed link. The SignuDoc API key
+  stays on the server. The holder bundle sets `EQUITY_SIGN_API` so `openEmbedded` in `src/signing.js` uses that route.
+- **Admin token.** One shared secret compared in constant time. It sits in the admin's `sessionStorage` while they
+  work. This matches the single-admin model of the app; it is not per-user admin auth.
+- **Holder bundle.** `portal.html` loads only `portalMain.js`, `portalView.js` and the small signing client; it contains
+  no model, template or PDF code (checked in the build output).
+
+## Limits
+
+- One company per deployment. A holder is identified by the stakeholder id in the admin's data.
+- Signature status on the holder page is the last published value. After someone signs, status updates when the admin's
+  app refreshes envelopes and publishes again (there is no webhook-to-snapshot path yet).
+- Exercise requests cover ISOs, NSOs and warrants. RSU settlement and SAR payouts stay admin-only.
+- The admin must republish for holders to see new records.
+- The portal shows the 83(b) status the admin has recorded; it cannot file anything.

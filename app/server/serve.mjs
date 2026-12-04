@@ -1,0 +1,46 @@
+// Production server for a single host: serves the built app (dist/) and the /api/sign, /api/portal and
+// /api/account routes from one process. Listens on 127.0.0.1 only; put it behind
+// `tailscale serve` (or another TLS proxy). No dependencies beyond the app's own (pg for the portal).
+//   PORT (default 8080), plus the env vars in SIGNING.md, PORTAL.md and ACCOUNTS.md.
+// Refuses to start when NODE_ENV=production and DATA_ENCRYPTION_KEY is missing or malformed.
+import http from 'node:http';
+import { createReadStream, statSync } from 'node:fs';
+import { extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { handleSign, toRequest, sendResponse } from '../api/_lib/bridge.js';
+import { handlePortal } from '../api/_lib/portal.js';
+import { handleAccount, assertAccountConfig } from '../api/_lib/accounts.js';
+
+try { assertAccountConfig(process.env); } catch (e) { console.error('Equity Ledger: ' + e.message); process.exit(1); }
+
+const root = fileURLToPath(new URL('../dist/', import.meta.url));
+const port = Number(process.env.PORT || 8080);
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+const SECURITY = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Strict-Transport-Security': 'max-age=31536000',
+};
+
+function serveStatic(req, res) {
+  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let file = normalize(join(root, path === '/' ? 'index.html' : path));
+  if (!file.startsWith(root.replace(/[\\/]$/, '') + sep) && file !== root) { res.statusCode = 403; return res.end(); }
+  let st; try { st = statSync(file); if (st.isDirectory()) { file = join(file, 'index.html'); st = statSync(file); } }
+  catch { res.statusCode = 404; return res.end('Not found'); }
+  res.writeHead(200, { ...SECURITY, 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Content-Length': st.size,
+    'Cache-Control': file.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache' });
+  if (req.method === 'HEAD') return res.end();
+  createReadStream(file).pipe(res);
+}
+
+http.createServer(async (req, res) => {
+  const portal = req.url.startsWith('/api/portal'), sign = req.url.startsWith('/api/sign'), account = req.url.startsWith('/api/account');
+  if (!portal && !sign && !account) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end(); }
+    return serveStatic(req, res);
+  }
+  try { await sendResponse(res, await (account ? handleAccount : portal ? handlePortal : handleSign)(toRequest(req), process.env)); }
+  catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); }
+}).listen(port, '127.0.0.1', () => console.log(`Equity Ledger on http://127.0.0.1:${port}`));

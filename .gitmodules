@@ -1,0 +1,3 @@
+[submodule "signudoc"]
+	path = signudoc
+	url = https://github.com/NYLLON-SOFTWARE/signudoc

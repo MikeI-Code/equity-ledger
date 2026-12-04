@@ -1,0 +1,171 @@
+// HTTP layer for the holder portal: handlePortal(Request, env) -> Response, shared by the Vercel
+// function (api/portal/[...path].js) and the local server (server/dev-bridge.mjs). Logic is in ./portal/service.js.
+//
+// Admin routes accept either `Authorization: Bearer PORTAL_ADMIN_TOKEN` (acts on the default company:
+// PORTAL_DEFAULT_COMPANY_ID or the oldest company) or a signed-in account session (cookie account_session)
+// whose role is owner/admin for the company named in the `X-Company-Id` header (acts on that company only).
+// Env: PORTAL_ADMIN_TOKEN (for the token path), DATABASE_URL (Postgres; otherwise a local JSON
+// file), PORTAL_DATA_FILE, PORTAL_URL / APP_ORIGIN (links and allowed origins), PORTAL_DEV_COOKIES=1
+// (drop "Secure" for plain-http development off localhost), plus SIGNUDOC_* for "Sign here" (see bridge.js).
+import { createStore } from './portal/store.js';
+import { safeEqual } from './portal/crypto.js';
+import * as svc from './portal/service.js';
+import { PortalError } from './portal/service.js';
+import { portalEmbedLink, portalSignedFile } from './bridge.js';
+import { createAccountStore } from './accounts/store.js';
+import { portalAdminFor } from './accounts/service.js';
+
+const COOKIE = 'portal_session';
+const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { ...JSON_H, ...headers } });
+const err = (status, code, message, headers) => json(status, { error: { code, message } }, headers);
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
+
+const origins = (env) => [env.PORTAL_URL, ...String(env.APP_ORIGIN || '').split(',')].map(s => String(s || '').trim().replace(/\/+$/, '')).filter(Boolean);
+
+// ---- small in-memory limiter (best effort per server instance; the account lockout is the real control) ----
+const hits = new Map();
+export function limited(key, max, windowMs, now = Date.now()) {
+  const h = (hits.get(key) || []).filter(t => now - t < windowMs);
+  h.push(now); hits.set(key, h);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.some(t => now - t < windowMs)) hits.delete(k);
+  return h.length > max;
+}
+export const _resetLimiter = () => hits.clear();
+const clientIp = (req) => (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'local';
+
+// ---- cookies and sessions ----
+export function readCookie(req, name = COOKIE) {
+  for (const part of (req.headers.get('cookie') || '').split(';')) { const i = part.indexOf('='); if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim()); }
+  return null;
+}
+export function sessionCookie(value, env, maxAgeSec) {
+  const secure = env.PORTAL_DEV_COOKIES === '1' ? '' : '; Secure';
+  return `${COOKIE}=${value}; HttpOnly${secure}; SameSite=Lax; Path=/api/portal; Max-Age=${maxAgeSec}`;
+}
+const setSession = (s, env) => ({ 'set-cookie': sessionCookie(s.sessionId, env, Math.floor((s.expiresAt - Date.now()) / 1000)) });
+
+// State-changing calls must come from our own pages (Origin matches this host or a configured origin).
+function originOk(req, env) {
+  const o = req.headers.get('origin');
+  if (!o) return req.headers.get('sec-fetch-site') !== 'cross-site';
+  const url = new URL(req.url);
+  const self = (req.headers.get('x-forwarded-proto') || url.protocol.replace(':', '')) + '://' + (req.headers.get('host') || url.host);
+  return [self, ...origins(env)].some(a => a.toLowerCase() === o.replace(/\/+$/, '').toLowerCase());
+}
+async function body(req) {
+  if (req.method === 'GET') return {};
+  if (!(req.headers.get('content-type') || '').startsWith('application/json')) throw new PortalError(415, 'unsupported_media_type', 'Send JSON.');
+  const text = await req.text();
+  if (text.length > 6 * 1024 * 1024) throw new PortalError(413, 'payload_too_large', 'Request too large.');
+  try { return text ? JSON.parse(text) : {}; } catch { throw new PortalError(400, 'invalid_request', 'Invalid JSON.'); }
+}
+
+// -> scope {companyId, defaultCompanyId} for the admin routes, or null.
+async function adminScope(req, env, accountsGiven, now) {
+  let accounts = accountsGiven;
+  const getAccounts = async () => (accounts ||= await createAccountStore(env));
+  const defaultCompanyId = async () => env.PORTAL_DEFAULT_COMPANY_ID || (await (await getAccounts()).firstCompanyId().catch(() => null)) || '';
+  if (/^Bearer /i.test(req.headers.get('authorization') || '')) {
+    if (!adminOk(req, env)) return null;
+    const def = await defaultCompanyId().catch(() => env.PORTAL_DEFAULT_COMPANY_ID || '');
+    return { companyId: def, defaultCompanyId: def, via: 'token' };
+  }
+  const companyId = req.headers.get('x-company-id') || '';
+  const cookie = readCookie(req, 'account_session');
+  if (!companyId || !cookie) return null;
+  const ok = await portalAdminFor(await getAccounts(), cookie, companyId, now);
+  return ok ? { companyId, defaultCompanyId: await defaultCompanyId(), via: 'session', userId: ok.userId } : null;
+}
+
+function adminOk(req, env) {
+  const t = env.PORTAL_ADMIN_TOKEN;
+  if (!t || t.length < 16) throw new PortalError(503, 'not_configured', 'Set PORTAL_ADMIN_TOKEN (at least 16 characters) on the server.');
+  const m = (req.headers.get('authorization') || '').match(/^Bearer (.+)$/i);
+  return !!m && safeEqual(m[1], t);
+}
+
+const AUTH_PATHS = new Set(['/login', '/invite/accept', '/invite/inspect']);
+
+export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now() } = {}) {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^\/api\/portal/, '').replace(/\/+$/, '') || '/';
+  const m = req.method;
+  try {
+    if (m !== 'GET' && !originOk(req, env)) return err(403, 'forbidden_origin', 'This origin may not use the portal.');
+    const store = given || await createStore(env);
+    const ip = clientIp(req);
+    const data = await body(req);
+
+    // ---------- admin routes ----------
+    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path);
+    if (adminRoute) {
+      if (limited('admin:' + ip, 120, 60000)) return err(429, 'rate_limited', 'Too many requests.');
+      const scope = await adminScope(req, env, accounts, now);
+      if (!scope) { limited('adminfail:' + ip, 10, 600000); return err(401, 'unauthorized', 'Sign in as an owner or admin of this company, or use the admin token.'); }
+      if (path === '/publish' && m === 'POST') return json(200, await svc.publishSnapshots(store, data.snapshots, now, scope));
+      if (path === '/invites' && m === 'POST') {
+        const inv = await svc.createInvite(store, data, now, scope);
+        const base = origins(env)[0] || url.origin;
+        return json(200, { ...inv, link: `${base}/portal.html#invite=${inv.token}` });
+      }
+      if (path === '/revoke' && m === 'POST') return json(200, await svc.revokeHolder(store, data.holderId, scope));
+      if (path === '/admin/status' && m === 'GET') return json(200, { holders: await svc.holderStatuses(store, now, scope), companyId: scope.companyId || null, via: scope.via });
+      if (path === '/requests' && m === 'GET') return json(200, { requests: await svc.listRequests(store, { status: url.searchParams.get('status') || undefined }, scope) });
+      const dm = path.match(/^\/requests\/([^/]+)\/decide$/);
+      if (dm && m === 'POST') return json(200, { request: await svc.decideRequest(store, decodeURIComponent(dm[1]), data, now, scope) });
+    }
+
+    // ---------- holder: no session yet ----------
+    if (AUTH_PATHS.has(path) && m === 'POST') {
+      if (limited('auth:' + ip, 30, 600000)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
+      if (path === '/invite/inspect') return json(200, await svc.inspectInvite(store, data.token, now));
+      if (path === '/invite/accept') { const s = await svc.acceptInvite(store, data, now); return json(200, { ok: true }, setSession(s, env)); }
+      const r = await svc.login(store, data, now);
+      if (r.needsCode) return json(200, { needsCode: true });
+      return json(200, { ok: true }, setSession(r.session, env));
+    }
+    if (path === '/logout' && m === 'POST') {
+      await svc.endSession(store, readCookie(req));
+      return json(200, { ok: true }, { 'set-cookie': sessionCookie('', env, 0) });
+    }
+
+    // ---------- holder: signed in ----------
+    const session = await svc.getSession(store, readCookie(req), now);
+    const needSession = () => { if (!session) throw new PortalError(401, 'not_signed_in', 'Sign in to continue.'); return session; };
+    if (path === '/me' && m === 'GET') return json(200, await svc.holderView(store, needSession()));
+    if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
+    if (path === '/2fa/enable' && m === 'POST') {
+      if (limited('2fa:' + needSession().holderId, 10, 600000)) return err(429, 'rate_limited', 'Too many attempts.');
+      return json(200, await svc.enableTwoStep(store, session, data.code, now));
+    }
+    if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password); return json(200, { ok: true }); }
+    if (path === '/requests' && m === 'POST') return json(200, { request: await svc.createExerciseRequest(store, needSession(), data, now) });
+    const cm = path.match(/^\/requests\/([^/]+)\/cancel$/);
+    if (cm && m === 'POST') return json(200, { request: await svc.cancelExerciseRequest(store, needSession(), decodeURIComponent(cm[1]), now) });
+
+    // "Sign here": the same two calls src/signing.js makes, but only for the holder's own envelopes.
+    const sm = path.match(/^\/sign\/envelopes\/([^/]+)\/(embed-link|files\/(signed|certificate))$/);
+    if (sm) {
+      needSession();
+      const envelopeId = decodeURIComponent(sm[1]);
+      if (!ID.test(envelopeId)) return err(400, 'invalid_request', 'Bad envelope.');
+      if (sm[2] === 'embed-link' && m === 'POST') {
+        const signerId = String(data.signerId || '');
+        const ok = await svc.holderSigner(store, session, envelopeId, signerId);
+        if (!ok) return err(403, 'forbidden', 'You are not a signer on that document.');
+        if (['completed', 'declined', 'voided', 'expired'].includes(ok.signature.status) || ok.signer.status === 'signed') return err(409, 'not_open', 'This document is no longer open for signing.');
+        return await portalEmbedLink(env, envelopeId, signerId, data.origin);
+      }
+      if (m === 'GET' && sm[3]) {
+        if (!(await svc.holderOwnsEnvelope(store, session, envelopeId))) return err(403, 'forbidden', 'You are not a signer on that document.');
+        return await portalSignedFile(env, envelopeId, sm[3], { signing });
+      }
+    }
+    return err(404, 'not_found', 'No such route.');
+  } catch (e) {
+    if (e instanceof PortalError) return err(e.status, e.code, e.message);
+    console.error('[portal]', e);
+    return err(e.status || 500, e.code || 'internal_error', e.status ? e.message : 'Something went wrong.');
+  }
+}

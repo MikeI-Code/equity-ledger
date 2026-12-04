@@ -1,0 +1,204 @@
+// Storage for server-side accounts and companies. One async interface, three implementations:
+// MemoryAccountStore (tests), JsonFileAccountStore (dev: one JSON file, mode 0600), PgAccountStore
+// (production: DATABASE_URL, schema in server/migrations/002_accounts.sql).
+//
+// Records (secrets are never stored in clear: session/ticket/invite keys are SHA-256 hashes, passwords scrypt,
+// company data AES-256-GCM ciphertext; see datakey.js):
+//   user       {id, email, name, passwordHash, totpSecret, pendingSecret, recovery[], lastCode, failed, lockedUntil, createdAt, lastLogin}
+//   session    {key, publicId, userId, createdAt, lastSeenAt, expiresAt, ua, ip}
+//   ticket     {key, userId, kind, expiresAt}                   (second sign-in step)
+//   company    {id, name, createdAt, createdBy}
+//   membership {userId, companyId, role: owner|admin|viewer, createdAt}
+//   data       {companyId, version, ciphertext, iv, tag, keyId, updatedAt, updatedBy}  (+ last 20 in versions)
+//   invite     {key, id, companyId, email, role, invitedBy, createdAt, expiresAt, usedAt, usedBy}
+//   audit      {companyId, userId, action, detail, at}           (never contains company data)
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const KEEP_VERSIONS = 20;
+const clone = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
+const mkey = (userId, companyId) => userId + '|' + companyId;
+export class ConflictError extends Error { constructor(m) { super(m); this.conflict = true; } }
+
+export class MemoryAccountStore {
+  constructor() { this.d = { users: {}, sessions: {}, tickets: {}, companies: {}, memberships: {}, data: {}, versions: {}, invites: {}, audit: [] }; }
+  _changed() {}
+  // users
+  async getUser(id) { return clone(this.d.users[id] || null); }
+  async getUserByEmail(email) { return clone(Object.values(this.d.users).find(u => u.email === email) || null); }
+  async insertUser(u) { if (Object.values(this.d.users).some(x => x.email === u.email)) throw new ConflictError('email exists'); this.d.users[u.id] = clone(u); this._changed(); }
+  async updateUser(u) { if (!this.d.users[u.id]) return; this.d.users[u.id] = clone(u); this._changed(); }
+  async countUsers() { return Object.keys(this.d.users).length; }
+  // sessions and tickets
+  async putSession(s) { this.d.sessions[s.key] = clone(s); this._changed(); }
+  async getSession(key) { return clone(this.d.sessions[key] || null); }
+  async deleteSession(key) { delete this.d.sessions[key]; this._changed(); }
+  async listSessions(userId) { return Object.values(this.d.sessions).filter(s => s.userId === userId).map(clone); }
+  async deleteSessions(userId, { exceptKey } = {}) { for (const [k, s] of Object.entries(this.d.sessions)) if (s.userId === userId && k !== exceptKey) delete this.d.sessions[k]; this._changed(); }
+  async putTicket(t) { this.d.tickets[t.key] = clone(t); this._changed(); }
+  async getTicket(key) { return clone(this.d.tickets[key] || null); }
+  async deleteTicket(key) { delete this.d.tickets[key]; this._changed(); }
+  // companies and memberships
+  async insertCompany(c, m, dataRec) {
+    this.d.companies[c.id] = clone(c); this.d.memberships[mkey(m.userId, c.id)] = clone(m);
+    this.d.data[c.id] = clone(dataRec); this.d.versions[c.id] = []; this._changed();
+  }
+  async getCompany(id) { return clone(this.d.companies[id] || null); }
+  async updateCompany(c) { if (this.d.companies[c.id]) { this.d.companies[c.id] = clone(c); this._changed(); } }
+  async deleteCompany(id) {
+    delete this.d.companies[id]; delete this.d.data[id]; delete this.d.versions[id];
+    for (const [k, m] of Object.entries(this.d.memberships)) if (m.companyId === id) delete this.d.memberships[k];
+    for (const [k, i] of Object.entries(this.d.invites)) if (i.companyId === id) delete this.d.invites[k];
+    this._changed();
+  }
+  async firstCompanyId() { return Object.values(this.d.companies).sort((a, b) => a.createdAt - b.createdAt)[0]?.id || null; }
+  async getMembership(userId, companyId) { return clone(this.d.memberships[mkey(userId, companyId)] || null); }
+  async listUserCompanies(userId) {
+    return Object.values(this.d.memberships).filter(m => m.userId === userId && this.d.companies[m.companyId])
+      .map(m => ({ ...clone(this.d.companies[m.companyId]), role: m.role })).sort((a, b) => a.createdAt - b.createdAt);
+  }
+  async listMembers(companyId) {
+    return Object.values(this.d.memberships).filter(m => m.companyId === companyId)
+      .map(m => { const u = this.d.users[m.userId]; return { userId: m.userId, email: u?.email || '', name: u?.name || '', role: m.role, createdAt: m.createdAt }; });
+  }
+  async putMembership(m) { this.d.memberships[mkey(m.userId, m.companyId)] = clone(m); this._changed(); }
+  async deleteMembership(userId, companyId) { delete this.d.memberships[mkey(userId, companyId)]; this._changed(); }
+  // data (compare-and-set on version) and versions
+  async getData(companyId) { return clone(this.d.data[companyId] || null); }
+  async casData(companyId, expectedVersion, rec) {
+    const cur = this.d.data[companyId];
+    if (!cur || cur.version !== expectedVersion) return false;
+    this.d.data[companyId] = clone(rec);
+    const v = (this.d.versions[companyId] ||= []);
+    v.push(clone(rec));
+    while (v.length > KEEP_VERSIONS) v.shift();
+    this._changed();
+    return true;
+  }
+  async listVersions(companyId) { return (this.d.versions[companyId] || []).map(({ version, updatedAt, updatedBy }) => ({ version, updatedAt, updatedBy })).reverse(); }
+  async getVersion(companyId, version) { return clone((this.d.versions[companyId] || []).find(v => v.version === version) || null); }
+  // invites
+  async putInvite(i) { this.d.invites[i.key] = clone(i); this._changed(); }
+  async getInvite(key) { return clone(this.d.invites[key] || null); }
+  async listInvites(companyId) { return Object.values(this.d.invites).filter(i => i.companyId === companyId).map(clone); }
+  async deleteInviteById(companyId, id) { for (const [k, i] of Object.entries(this.d.invites)) if (i.companyId === companyId && i.id === id) delete this.d.invites[k]; this._changed(); }
+  // audit
+  async addAudit(a) { this.d.audit.push(clone(a)); if (this.d.audit.length > 50000) this.d.audit.splice(0, 10000); this._changed(); }
+  async listAudit(companyId, limit = 100) { return this.d.audit.filter(a => a.companyId === companyId).slice(-limit).reverse().map(clone); }
+  async sweep(now = Date.now()) {
+    for (const t of ['sessions', 'tickets']) for (const [k, r] of Object.entries(this.d[t])) if (r.expiresAt < now) delete this.d[t][k];
+    this._changed();
+  }
+}
+
+// One JSON file, mode 0600. Single process only; use Postgres in production.
+export class JsonFileAccountStore extends MemoryAccountStore {
+  constructor(file) {
+    super(); this.file = file;
+    try { this.d = { ...this.d, ...JSON.parse(readFileSync(file, 'utf8')) }; } catch { /* new file */ }
+  }
+  _changed() { mkdirSync(dirname(this.file), { recursive: true }); const tmp = this.file + '.tmp'; writeFileSync(tmp, JSON.stringify(this.d), { mode: 0o600 }); renameSync(tmp, this.file); }
+}
+
+const ms = (d) => d == null ? null : new Date(d).getTime();
+const ts = (n) => n == null ? null : new Date(n);
+const b64 = (buf) => buf == null ? null : Buffer.from(buf).toString('base64');
+const buf = (s) => s == null ? null : Buffer.from(s, 'base64');
+const dataRow = (r) => r && { companyId: r.company_id, version: r.version, ciphertext: b64(r.ciphertext), iv: b64(r.iv), tag: b64(r.tag), keyId: r.key_id, updatedAt: ms(r.updated_at), updatedBy: r.updated_by };
+
+export class PgAccountStore {
+  constructor(pool) { this.pool = pool; }
+  static async connect(url, env = process.env) {
+    const pg = (await import('pg')).default;
+    return new PgAccountStore(new pg.Pool({ connectionString: url, max: 5, ssl: env.PGSSLMODE === 'disable' ? false : undefined }));
+  }
+  q(sql, args) { return this.pool.query(sql, args); }
+  async tx(fn) {
+    const c = await this.pool.connect();
+    try { await c.query('BEGIN'); const r = await fn(c); await c.query('COMMIT'); return r; }
+    catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+  }
+  // users
+  async getUser(id) { const r = await this.q('SELECT data FROM app_users WHERE id=$1', [id]); return r.rows[0]?.data ?? null; }
+  async getUserByEmail(email) { const r = await this.q('SELECT data FROM app_users WHERE email=$1', [email]); return r.rows[0]?.data ?? null; }
+  async insertUser(u) {
+    try { await this.q('INSERT INTO app_users (id, email, data) VALUES ($1,$2,$3)', [u.id, u.email, JSON.stringify(u)]); }
+    catch (e) { if (e.code === '23505') throw new ConflictError('email exists'); throw e; }
+  }
+  async updateUser(u) { await this.q('UPDATE app_users SET data=$2, updated_at=now() WHERE id=$1', [u.id, JSON.stringify(u)]); }
+  async countUsers() { const r = await this.q('SELECT count(*)::int AS n FROM app_users'); return r.rows[0].n; }
+  // sessions and tickets
+  async putSession(s) {
+    await this.q(`INSERT INTO app_sessions (key, public_id, user_id, data, expires_at) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data, expires_at=EXCLUDED.expires_at`, [s.key, s.publicId, s.userId, JSON.stringify(s), ts(s.expiresAt)]);
+  }
+  async getSession(key) { const r = await this.q('SELECT data FROM app_sessions WHERE key=$1', [key]); return r.rows[0]?.data ?? null; }
+  async deleteSession(key) { await this.q('DELETE FROM app_sessions WHERE key=$1', [key]); }
+  async listSessions(userId) { const r = await this.q('SELECT data FROM app_sessions WHERE user_id=$1', [userId]); return r.rows.map(x => x.data); }
+  async deleteSessions(userId, { exceptKey } = {}) { await this.q('DELETE FROM app_sessions WHERE user_id=$1 AND key<>$2', [userId, exceptKey || '']); }
+  async putTicket(t) { await this.q('INSERT INTO app_tickets (key, user_id, data, expires_at) VALUES ($1,$2,$3,$4) ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data', [t.key, t.userId, JSON.stringify(t), ts(t.expiresAt)]); }
+  async getTicket(key) { const r = await this.q('SELECT data FROM app_tickets WHERE key=$1', [key]); return r.rows[0]?.data ?? null; }
+  async deleteTicket(key) { await this.q('DELETE FROM app_tickets WHERE key=$1', [key]); }
+  // companies and memberships
+  async insertCompany(c, m, d) {
+    await this.tx(async (x) => {
+      await x.query('INSERT INTO companies (id, name, created_by, created_at) VALUES ($1,$2,$3,$4)', [c.id, c.name, c.createdBy, ts(c.createdAt)]);
+      await x.query('INSERT INTO memberships (user_id, company_id, role, created_at) VALUES ($1,$2,$3,$4)', [m.userId, c.id, m.role, ts(m.createdAt)]);
+      await x.query('INSERT INTO company_data (company_id, version, ciphertext, iv, tag, key_id, updated_at, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [c.id, d.version, buf(d.ciphertext), buf(d.iv), buf(d.tag), d.keyId, ts(d.updatedAt), d.updatedBy]);
+    });
+  }
+  async getCompany(id) { const r = await this.q('SELECT id, name, created_by, created_at FROM companies WHERE id=$1', [id]); const x = r.rows[0]; return x ? { id: x.id, name: x.name, createdBy: x.created_by, createdAt: ms(x.created_at) } : null; }
+  async updateCompany(c) { await this.q('UPDATE companies SET name=$2, updated_at=now() WHERE id=$1', [c.id, c.name]); }
+  async deleteCompany(id) { await this.q('DELETE FROM companies WHERE id=$1', [id]); } // memberships, data, versions, invites cascade
+  async firstCompanyId() { const r = await this.q('SELECT id FROM companies ORDER BY created_at LIMIT 1'); return r.rows[0]?.id || null; }
+  async getMembership(userId, companyId) { const r = await this.q('SELECT role, created_at FROM memberships WHERE user_id=$1 AND company_id=$2', [userId, companyId]); const x = r.rows[0]; return x ? { userId, companyId, role: x.role, createdAt: ms(x.created_at) } : null; }
+  async listUserCompanies(userId) {
+    const r = await this.q('SELECT c.id, c.name, c.created_by, c.created_at, m.role FROM memberships m JOIN companies c ON c.id=m.company_id WHERE m.user_id=$1 ORDER BY c.created_at', [userId]);
+    return r.rows.map(x => ({ id: x.id, name: x.name, createdBy: x.created_by, createdAt: ms(x.created_at), role: x.role }));
+  }
+  async listMembers(companyId) {
+    const r = await this.q('SELECT m.user_id, u.email, u.data->>\'name\' AS name, m.role, m.created_at FROM memberships m JOIN app_users u ON u.id=m.user_id WHERE m.company_id=$1 ORDER BY m.created_at', [companyId]);
+    return r.rows.map(x => ({ userId: x.user_id, email: x.email, name: x.name || '', role: x.role, createdAt: ms(x.created_at) }));
+  }
+  async putMembership(m) { await this.q('INSERT INTO memberships (user_id, company_id, role, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, company_id) DO UPDATE SET role=EXCLUDED.role', [m.userId, m.companyId, m.role, ts(m.createdAt || Date.now())]); }
+  async deleteMembership(userId, companyId) { await this.q('DELETE FROM memberships WHERE user_id=$1 AND company_id=$2', [userId, companyId]); }
+  // data
+  async getData(companyId) { const r = await this.q('SELECT * FROM company_data WHERE company_id=$1', [companyId]); return dataRow(r.rows[0]) || null; }
+  async casData(companyId, expectedVersion, d) {
+    return this.tx(async (x) => {
+      const r = await x.query('UPDATE company_data SET version=$3, ciphertext=$4, iv=$5, tag=$6, key_id=$7, updated_at=$8, updated_by=$9 WHERE company_id=$1 AND version=$2',
+        [companyId, expectedVersion, d.version, buf(d.ciphertext), buf(d.iv), buf(d.tag), d.keyId, ts(d.updatedAt), d.updatedBy]);
+      if (r.rowCount !== 1) return false;
+      await x.query('INSERT INTO company_data_versions (company_id, version, ciphertext, iv, tag, key_id, updated_at, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [companyId, d.version, buf(d.ciphertext), buf(d.iv), buf(d.tag), d.keyId, ts(d.updatedAt), d.updatedBy]);
+      await x.query('DELETE FROM company_data_versions WHERE company_id=$1 AND version <= $2', [companyId, d.version - KEEP_VERSIONS]);
+      return true;
+    });
+  }
+  async listVersions(companyId) { const r = await this.q('SELECT version, updated_at, updated_by FROM company_data_versions WHERE company_id=$1 ORDER BY version DESC', [companyId]); return r.rows.map(x => ({ version: x.version, updatedAt: ms(x.updated_at), updatedBy: x.updated_by })); }
+  async getVersion(companyId, version) { const r = await this.q('SELECT * FROM company_data_versions WHERE company_id=$1 AND version=$2', [companyId, version]); return dataRow(r.rows[0]) || null; }
+  // invites
+  async putInvite(i) {
+    await this.q(`INSERT INTO company_invites (key, id, company_id, email, role, data, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data, role=EXCLUDED.role`, [i.key, i.id, i.companyId, i.email, i.role, JSON.stringify(i), ts(i.expiresAt)]);
+  }
+  async getInvite(key) { const r = await this.q('SELECT data FROM company_invites WHERE key=$1', [key]); return r.rows[0]?.data ?? null; }
+  async listInvites(companyId) { const r = await this.q('SELECT data FROM company_invites WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => x.data); }
+  async deleteInviteById(companyId, id) { await this.q('DELETE FROM company_invites WHERE company_id=$1 AND id=$2', [companyId, id]); }
+  // audit
+  async addAudit(a) { await this.q('INSERT INTO audit_log (company_id, user_id, action, detail, at) VALUES ($1,$2,$3,$4,$5)', [a.companyId || null, a.userId || null, a.action, JSON.stringify(a.detail || {}), ts(a.at)]); }
+  async listAudit(companyId, limit = 100) { const r = await this.q('SELECT company_id, user_id, action, detail, at FROM audit_log WHERE company_id=$1 ORDER BY id DESC LIMIT $2', [companyId, limit]); return r.rows.map(x => ({ companyId: x.company_id, userId: x.user_id, action: x.action, detail: x.detail, at: ms(x.at) })); }
+  async sweep(now = Date.now()) { for (const t of ['app_sessions', 'app_tickets']) await this.q(`DELETE FROM ${t} WHERE expires_at < $1`, [ts(now)]); }
+}
+
+let cached;
+export async function createAccountStore(env = process.env) {
+  if (cached) return cached;
+  if (env.DATABASE_URL) return (cached = await PgAccountStore.connect(env.DATABASE_URL, env));
+  if ((env.VERCEL || env.NODE_ENV === 'production') && env.PORTAL_ALLOW_FILE_STORE !== '1')
+    throw Object.assign(new Error('Set DATABASE_URL for accounts (the JSON file store is for local development only).'), { status: 503, code: 'not_configured' });
+  return (cached = new JsonFileAccountStore(env.ACCOUNT_DATA_FILE || fileURLToPath(new URL('../../../server/.account-data.json', import.meta.url))));
+}
+export const _resetAccountStoreCache = () => { cached = undefined; };

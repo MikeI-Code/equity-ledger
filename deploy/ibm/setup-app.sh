@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Run on the server as root after first boot: installs the app as a systemd service,
+# creates the portal database, and publishes the app to the tailnet only.
+set -euo pipefail
+APP=/opt/equity-ledger
+REPO=${REPO:-https://github.com/MikeI-Code/equity-ledger.git}
+
+# Code (the repo is private: deploy.sh copies a bundle instead when REPO is unreachable)
+if [ -d /tmp/equity-ledger-src ]; then rsync -a --delete --exclude .git /tmp/equity-ledger-src/ "$APP/src/"; else git clone --depth 1 "$REPO" "$APP/src"; fi
+cd "$APP/src/app"
+npm ci --omit=dev --no-audit --no-fund
+
+# Postgres for the holder portal, local socket only
+sudo -u postgres psql -tc "select 1 from pg_roles where rolname='equity'" | grep -q 1 || sudo -u postgres createuser equity
+sudo -u postgres psql -tc "select 1 from pg_database where datname='equity'" | grep -q 1 || sudo -u postgres createdb -O equity equity
+
+# Secrets live in /etc/equity-ledger.env (root only); generated once, never printed
+ENV=/etc/equity-ledger.env
+if [ ! -f "$ENV" ]; then
+  HOST=$(tailscale status --json | python3 -c "import sys,json;print(json.load(sys.stdin)['Self']['DNSName'].rstrip('.'))")
+  umask 077
+  cat > "$ENV" <<EOV
+NODE_ENV=production
+PORT=8080
+DATABASE_URL=postgresql:///equity?host=/var/run/postgresql
+PGSSLMODE=disable
+PORTAL_ADMIN_TOKEN=$(openssl rand -hex 32)
+APP_ORIGIN=https://$HOST
+PORTAL_URL=https://$HOST
+# Fill these in once SignuDoc is deployed (see SIGNING.md):
+SIGNUDOC_URL=
+SIGNUDOC_API_KEY=
+SIGNUDOC_WEBHOOK_SECRET=
+EOV
+fi
+# Company data encryption key (ACCOUNTS.md). Added once if missing, never printed. Back it up separately:
+# without it the encrypted company data cannot be read.
+if ! grep -q '^DATA_ENCRYPTION_KEY=.\+' "$ENV"; then
+  ( umask 077; sed -i '/^DATA_ENCRYPTION_KEY=/d' "$ENV"; printf 'DATA_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" >> "$ENV" )
+fi
+grep -q '^SIGNUP=' "$ENV" || echo 'SIGNUP=on' >> "$ENV"
+chmod 600 "$ENV"
+chown -R equity: "$APP"
+sudo -u equity env $(grep -v '^#' "$ENV" | xargs) node server/migrate.mjs
+
+cat > /etc/systemd/system/equity-ledger.service <<'EOS'
+[Unit]
+Description=Equity Ledger
+After=network-online.target postgresql.service
+[Service]
+User=equity
+WorkingDirectory=/opt/equity-ledger/src/app
+EnvironmentFile=/etc/equity-ledger.env
+ExecStart=/usr/bin/node server/serve.mjs
+Restart=always
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+[Install]
+WantedBy=multi-user.target
+EOS
+systemctl daemon-reload
+systemctl enable --now equity-ledger
+systemctl restart equity-ledger
+
+# Tailnet-only HTTPS (Tailscale certificate); never `tailscale funnel`
+tailscale serve --bg --https=443 http://127.0.0.1:8080
+tailscale serve status

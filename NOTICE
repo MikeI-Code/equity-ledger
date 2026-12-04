@@ -1,0 +1,36 @@
+Equity Ledger
+Copyright 2026 The Equity Ledger Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The following bundled material is NOT covered by the Apache License and remains under its own terms:
+
+1. Y Combinator post-money SAFE forms
+   Files: app/src/forms/ycSafeCap.js, app/src/forms/ycSafeDiscount.js, app/src/forms/ycSafeMfn.js
+   (form text), rendered by app/src/forms/ycSafe.js
+   © Y Combinator Management, LLC. Made available under the Creative Commons
+   Attribution-NoDerivatives 4.0 International License:
+   https://creativecommons.org/licenses/by-nd/4.0/legalcode
+   Source: https://www.ycombinator.com/documents
+   The form text is reproduced unchanged. Do not publish modified versions of it; the app only fills
+   in the blanks for a specific transaction.
+
+2. Series Seed and Series Seed Notes documents
+   Files: app/src/forms/seriesSeed/*.js, used by app/src/forms/seriesSeed.js
+   Fenwick & West LLP and Cooley LLP. Dedicated to the public domain under CC0 1.0 Universal:
+   https://creativecommons.org/publicdomain/zero/1.0/
+   Source: https://github.com/CooleyLLP/seriesseed
+
+3. SignuDoc (git submodule at signudoc/, not part of this repository's code)
+   Copyright (c) 2026 Nyllon Software. MIT License.
+   Source: https://github.com/NYLLON-SOFTWARE/signudoc
+
+4. Archivo (typeface)
+   Files: app/src/fonts/archivo-latin.woff2, app/src/fonts/archivo-latin-ext.woff2
+   Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo).
+   SIL Open Font License, Version 1.1. Full text: app/src/fonts/OFL-Archivo.txt
+
+5. Martian Mono (typeface)
+   Files: app/src/fonts/martian-mono-latin.woff2, app/src/fonts/martian-mono-latin-ext.woff2
+   Copyright 2020 The Martian Mono Project Authors (https://github.com/evilmartians/mono).
+   SIL Open Font License, Version 1.1. Full text: app/src/fonts/OFL-MartianMono.txt

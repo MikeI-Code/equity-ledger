@@ -1,0 +1,182 @@
+# Equity Ledger
+
+An open-source cap table for startups and founders. Every view (ownership, vesting, certificates,
+reports, round models and exit payouts) is worked out from one dated, append-only ledger of
+transactions. You can run it yourself, keep your data on your own server, and read exactly how each
+number is calculated.
+
+> Equity Ledger is a tool, not a lawyer. Read [Before you rely on this](#before-you-rely-on-this) before you use it for real records.
+
+## Why I built this
+
+Running the equity side of a startup took me three tools, and none of them talked to each other.
+One kept the cap table. Another sent out quick agreements and other documents for signature. A
+third held my incorporation documents and handled issuing stock. Every grant, SAFE or new hire
+meant copying the same names, share counts and dates between them, then checking that they still
+agreed. When they didn't, I had to work out which one was right.
+
+Each of these things is a view of the same facts: who owns what, under which document, since
+when. So I built one place for all of it. Equity Ledger keeps a single dated ledger of every
+transaction. The cap table, certificates, vesting, round models and exit payouts are all worked out
+from that ledger. The documents (founder stock purchases, 83(b) elections, option grants, board
+consents, SAFEs and financing forms) are drafted from the same records and signed in the app. A
+signed document lands back next to the transaction it belongs to.
+
+It is open source because the people who need this most, early founders, are the ones who can
+least afford three subscriptions and least want their ownership records locked inside someone
+else's product. Read [Before you rely on this](#before-you-rely-on-this): this is a tool, not a lawyer.
+
+## What it does
+
+- **Cap table and ledger:** issue shares, grant awards, exercise, transfer, cancel, terminate and
+  record SAFEs and convertible notes. See ownership by holder and by class, outstanding and fully
+  diluted, as of any date. Prepare issuances as draft sets and issue them in one step. Numbered share
+  certificates, with surrender and reissue.
+- **Equity awards:** stock options (ISO/NSO), RSUs, RSAs, SARs and warrants, with plans and pools,
+  vesting with cliffs, and single- or double-trigger acceleration.
+- **Modelling:**
+  - Priced rounds with an option-pool top-up and SAFE/note conversion. Post-money SAFEs convert as
+    the YC post-money SAFE defines it.
+  - Exit payouts with liquidation preferences by seniority, participation and caps, conversion when
+    it pays more, in-the-money options, and outstanding SAFEs and notes.
+  - A probability-weighted common-stock value estimate.
+- **Compliance and tax:** 409A history and expiry, stock-comp expense (Black-Scholes), the ISO
+  $100K rule, Form 3921 data, QSBS holding periods, Rule 701 limits, a Delaware franchise tax
+  estimate by both methods, and a deadlines calendar.
+- **Documents:** certificates, grant notices, board and stockholder consents, investor updates and
+  agreement templates. Includes the YC post-money SAFE and Series Seed forms (see [NOTICE](NOTICE)).
+  E-signature works through a self-hosted [SignuDoc](https://github.com/NYLLON-SOFTWARE/signudoc).
+- **People and access:** stakeholder records, duplicate detection and merging, and a holder portal
+  where stakeholders can sign in and see their own holdings.
+- **Data:** reports, a report builder, CSV export and Open Cap Table Format (OCF) export. The OCF
+  export is a draft, so validate it against the OCF schema before you rely on it.
+
+## Screenshots
+
+All screenshots use the built-in example company; the people and figures are fictional.
+
+![Overview with the ownership scale](docs/screenshots/10-overview-light.png)
+
+| | |
+|---|---|
+| ![Ownership table](docs/screenshots/20-ownership-light.png) | ![Command palette](docs/screenshots/60-palette-light.png) |
+| Ownership table | Command palette (Ctrl/⌘ K) |
+| ![Grants and awards](docs/screenshots/40-grants-light.png) | ![Documents and signatures](docs/screenshots/30-documents-light.png) |
+| Grants and awards | Documents and signatures |
+| ![Fundraising](docs/screenshots/50-fundraise-light.png) | <img src="docs/screenshots/90-tablet-overview-light.png" alt="Tablet layout" width="360"> |
+| Fundraising | Tablet layout |
+
+## Before you rely on this
+
+> [!WARNING]
+> **You probably should not keep your own cap table.** Most companies are better served by their
+> lawyers, a transfer agent or a commercial equity-management service. You may use Equity Ledger in
+> their place, but **entirely at your own risk**. Your attorneys, auditors, investors, an acquirer, the
+> IRS or a court may not accept its output as a record of fact. Read
+> [Before you rely on this](#before-you-rely-on-this) first.
+
+Equity Ledger is software, not legal, tax or accounting advice, and no one involved in it is acting
+as your lawyer, accountant or transfer agent.
+
+- **Get professional help.** Cap table mistakes are expensive and often surface at the worst time:
+  a financing, an acquisition, an IPO, or a tax audit. Fixing them can mean re-papering grants,
+  board ratification, tax penalties for employees, or a lower price. If you can, have counsel or a
+  commercial provider keep your records, or at least review them regularly.
+- **This is not the record of fact.** Your signed documents govern: the certificate of
+  incorporation, board and stockholder consents, stock purchase and option agreements, SAFEs, notes
+  and certificates. If the app disagrees with them, the documents win. Your attorneys or anyone
+  doing diligence may refuse to treat the app's reports as authoritative and may rebuild your cap
+  table from the documents themselves.
+- **The legal duty stays with your company.** Corporate law (for example Delaware's DGCL §§ 219
+  and 224) requires a company to keep an accurate stock ledger. Using this software does not meet
+  that duty for you. Equity Ledger is not a registered transfer agent and makes no claim of
+  compliance with securities, tax, privacy or record-keeping rules.
+- **Numbers are estimates.** Valuations, 409A estimates, SAFE and note conversions, exit
+  waterfalls, acceleration, stock-comp expense, franchise tax and other tax figures follow stated
+  conventions. Your documents or your advisers may use others. Check every number before you act
+  on it.
+- **Templates are starting points.** Bundled forms must be reviewed by a lawyer for your situation.
+  Third-party forms keep their own licenses and terms (see [NOTICE](NOTICE)).
+- **E-signatures have limits.** Electronic signatures are not valid or appropriate for every
+  document or jurisdiction. Some filings, such as an 83(b) election mailed to the IRS, have their
+  own rules and deadlines that the software cannot meet for you.
+- **You run it and you secure it.** If you self-host, backups, access control, updates, encryption
+  keys and incident response are your responsibility. Lose the data encryption key and the data is
+  gone. In browser-only mode, clearing site data deletes your company.
+- **No warranty, no liability.** The software is provided "as is", without warranty of any kind,
+  and the authors are not liable for any loss arising from its use (see sections 7 and 8 of the
+  [LICENSE](LICENSE)).
+
+If you accept these risks, Equity Ledger can stand in for commercial cap table software. Keep the
+signed documents, keep exports, and have counsel review your records before a financing, a sale or
+a tax filing.
+
+## Two ways to run it
+
+| Mode | Where data lives | Use it for |
+|---|---|---|
+| **Browser only** (static files) | The browser's local storage, on one device | Trying it out, private modelling |
+| **Server** (`app/server/serve.mjs` + Postgres) | Your server. Company data is encrypted at rest (AES-256-GCM) | Real use: several users and companies, holder portal, signing |
+
+In browser-only mode, clearing the browser's site data deletes your company. Use **Export** often,
+or run the server mode.
+
+## Quick start
+
+You need Node.js 22 or newer.
+
+```bash
+git clone --recurse-submodules https://github.com/MikeI-Code/equity-ledger.git
+cd equity-ledger/app
+npm ci
+npm run dev
+```
+
+Open the address Vite prints, create an account and choose **Load example company** to explore
+with sample data.
+
+To run with the server-side account API in development, start `npm run bridge` in a second terminal.
+
+```bash
+npm test     # runs every test file under UTC, New York, Los Angeles and Auckland time
+npm run build
+```
+
+## Deploying
+
+- [ACCOUNTS.md](ACCOUNTS.md): server mode, accounts, companies, roles and encryption keys.
+- [PORTAL.md](PORTAL.md): the holder portal, its environment variables and security decisions.
+- [SIGNING.md](SIGNING.md): deploying SignuDoc and connecting it for e-signatures.
+- [`deploy/ibm/`](deploy/ibm/): an example single-server setup (Ubuntu, Postgres, Tailscale-only
+  access). Put your own SSH public key in `cloud-init.yaml` before you use it.
+
+## How the numbers are calculated
+
+The app's **How it works** page explains each method in plain language, and the code is in
+[`app/src/model.js`](app/src/model.js), written as pure functions with tests next to them in
+[`app/src/model.test.js`](app/src/model.test.js). Where a calculation follows a convention (for
+example how a SAFE converts, or how options are treated at an exit), the code comment and the How it
+works page say which one. If you find a result that disagrees with your documents, please open an
+issue with the inputs.
+
+## Contributing
+
+Issues and pull requests are welcome. Please:
+
+- add or update tests for any change to a calculation, with the expected value worked out
+  independently (by hand or from the governing document), not copied from the app's output;
+- make sure `npm test` passes in all time zones;
+- keep the third-party form text unchanged (see [NOTICE](NOTICE)).
+
+## Security
+
+Please report security issues privately through GitHub's **Report a vulnerability** button on the
+repository's Security tab, not in a public issue.
+
+## License
+
+Equity Ledger is licensed under the [Apache License 2.0](LICENSE). Some bundled legal forms are
+under their own licenses. See [NOTICE](NOTICE).
+
+Equity Ledger is an independent project. It is not affiliated with or endorsed by Y Combinator,
+Cooley LLP, Fenwick & West, or any equity-management provider.

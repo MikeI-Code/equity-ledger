@@ -1,0 +1,19 @@
+# local research and tooling output
+investigation.cany/
+capture/
+checks/
+inbox/
+agent-session.jsonl
+build-activity.log
+craft.json
+feed.json
+usage.json
+node_modules/
+
+# holder portal dev data (accounts, sessions)
+app/server/.portal-data.json
+app/server/.portal-data.json.tmp
+# server-side accounts dev data and dev encryption key
+app/server/.account-data.json
+app/server/.account-data.json.tmp
+app/server/.account-dev-key
