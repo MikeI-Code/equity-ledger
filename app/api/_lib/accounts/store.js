@@ -53,6 +53,8 @@ export class MemoryAccountStore {
     for (const [k, t] of Object.entries(this.d.mcpTokens)) if (t.companyId === id) delete this.d.mcpTokens[k];
     for (const [k, p] of Object.entries(this.d.pending)) if (p.companyId === id) delete this.d.pending[k];
     for (const [k, d] of Object.entries(this.d.documents || {})) if (d.companyId === id) delete this.d.documents[k];
+    for (const [k, s] of Object.entries(this.d.packageShares || {})) if (s.companyId === id) delete this.d.packageShares[k];
+    this.d.packageAccess = (this.d.packageAccess || []).filter(a => a.companyId !== id);
     this._changed();
   }
   async firstCompanyId() { return Object.values(this.d.companies).sort((a, b) => a.createdAt - b.createdAt)[0]?.id || null; }
@@ -99,6 +101,13 @@ export class MemoryAccountStore {
   async getDocument(companyId, id) { const d = (this.d.documents || {})[id]; return d && d.companyId === companyId ? clone(d) : null; }
   async listDocuments(companyId) { return Object.values(this.d.documents || {}).filter(d => d.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
   async deleteDocument(companyId, id) { const d = (this.d.documents || {})[id]; if (d && d.companyId === companyId) { delete this.d.documents[id]; this._changed(); return true; } return false; }
+  // package share links (schema in server/migrations/007_package_shares.sql): only the token's hash is kept
+  async putShare(s) { (this.d.packageShares || (this.d.packageShares = {}))[s.id] = clone(s); this._changed(); }
+  async getShare(companyId, id) { const s = (this.d.packageShares || {})[id]; return s && s.companyId === companyId ? clone(s) : null; }
+  async getShareByTokenHash(hash) { const s = Object.values(this.d.packageShares || {}).find(x => x.tokenHash === hash); return s ? clone(s) : null; }
+  async listShares(companyId, packageId) { return Object.values(this.d.packageShares || {}).filter(s => s.companyId === companyId && (!packageId || s.packageId === packageId)).sort((a, b) => b.createdAt - a.createdAt).map(clone); }
+  async addShareAccess(a) { (this.d.packageAccess || (this.d.packageAccess = [])).push(clone(a)); this._changed(); }
+  async listShareAccess(companyId, shareId, limit = 200) { return (this.d.packageAccess || []).filter(a => a.companyId === companyId && a.shareId === shareId).slice(-limit).reverse().map(clone); }
   // audit
   async addAudit(a) { this.d.audit.push(clone(a)); if (this.d.audit.length > 50000) this.d.audit.splice(0, 10000); this._changed(); }
   async listAudit(companyId, limit = 100) { return this.d.audit.filter(a => a.companyId === companyId).slice(-limit).reverse().map(clone); }
@@ -237,6 +246,36 @@ export class PgAccountStore {
   async getDocument(companyId, id) { const r = await this.q('SELECT * FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return this._doc(r.rows[0]); }
   async listDocuments(companyId) { const r = await this.q('SELECT * FROM company_documents WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => this._doc(x)); }
   async deleteDocument(companyId, id) { const r = await this.q('DELETE FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return r.rowCount === 1; }
+  // package share links (schema in server/migrations/007_package_shares.sql)
+  _share(x) {
+    if (!x) return null;
+    const blob = (p) => x[p + '_ciphertext'] == null ? null : { ciphertext: b64(x[p + '_ciphertext']), iv: b64(x[p + '_iv']), tag: b64(x[p + '_tag']), keyId: x[p + '_key_id'] };
+    return { id: x.id, companyId: x.company_id, packageId: x.package_id, tokenHash: x.token_hash, recipientName: x.recipient_name, recipientEmail: x.recipient_email, createdBy: x.created_by, createdAt: ms(x.created_at),
+      expiresAt: ms(x.expires_at), revokedAt: ms(x.revoked_at), revokedBy: x.revoked_by, size: x.size, zipSha256: x.zip_sha256, zip: blob('zip'), meta: blob('meta') };
+  }
+  async putShare(s) {
+    const z = s.zip || {}, m = s.meta || {};
+    await this.q(`INSERT INTO package_shares (id, company_id, package_id, token_hash, recipient_name, recipient_email, created_by, created_at, expires_at, revoked_at, revoked_by, size, zip_sha256,
+        zip_ciphertext, zip_iv, zip_tag, zip_key_id, meta_ciphertext, meta_iv, meta_tag, meta_key_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+      ON CONFLICT (id) DO UPDATE SET revoked_at=EXCLUDED.revoked_at, revoked_by=EXCLUDED.revoked_by, size=EXCLUDED.size, zip_sha256=EXCLUDED.zip_sha256,
+        zip_ciphertext=EXCLUDED.zip_ciphertext, zip_iv=EXCLUDED.zip_iv, zip_tag=EXCLUDED.zip_tag, zip_key_id=EXCLUDED.zip_key_id,
+        meta_ciphertext=EXCLUDED.meta_ciphertext, meta_iv=EXCLUDED.meta_iv, meta_tag=EXCLUDED.meta_tag, meta_key_id=EXCLUDED.meta_key_id
+      WHERE package_shares.company_id = EXCLUDED.company_id`,
+      [s.id, s.companyId, s.packageId, s.tokenHash, s.recipientName || '', s.recipientEmail || '', s.createdBy || null, ts(s.createdAt), ts(s.expiresAt), ts(s.revokedAt), s.revokedBy || null, s.size ?? null, s.zipSha256 ?? null,
+        buf(z.ciphertext), buf(z.iv), buf(z.tag), z.keyId ?? null, buf(m.ciphertext), buf(m.iv), buf(m.tag), m.keyId ?? null]);
+  }
+  async getShare(companyId, id) { const r = await this.q('SELECT * FROM package_shares WHERE company_id=$1 AND id=$2', [companyId, id]); return this._share(r.rows[0]); }
+  async getShareByTokenHash(hash) { const r = await this.q('SELECT * FROM package_shares WHERE token_hash=$1', [hash]); return this._share(r.rows[0]); }
+  async listShares(companyId, packageId) {
+    const r = packageId ? await this.q('SELECT * FROM package_shares WHERE company_id=$1 AND package_id=$2 ORDER BY created_at DESC', [companyId, packageId]) : await this.q('SELECT * FROM package_shares WHERE company_id=$1 ORDER BY created_at DESC', [companyId]);
+    return r.rows.map(x => this._share(x));
+  }
+  async addShareAccess(a) { await this.q('INSERT INTO package_share_access (share_id, company_id, at, action, ip, user_agent) VALUES ($1,$2,$3,$4,$5,$6)', [a.shareId, a.companyId, ts(a.at), a.action, a.ip || '', a.userAgent || '']); }
+  async listShareAccess(companyId, shareId, limit = 200) {
+    const r = await this.q('SELECT share_id, company_id, at, action, ip, user_agent FROM package_share_access WHERE company_id=$1 AND share_id=$2 ORDER BY id DESC LIMIT $3', [companyId, shareId, limit]);
+    return r.rows.map(x => ({ shareId: x.share_id, companyId: x.company_id, at: ms(x.at), action: x.action, ip: x.ip, userAgent: x.user_agent }));
+  }
   // audit
   async addAudit(a) { await this.q('INSERT INTO audit_log (company_id, user_id, action, detail, at) VALUES ($1,$2,$3,$4,$5)', [a.companyId || null, a.userId || null, a.action, JSON.stringify(a.detail || {}), ts(a.at)]); }
   async listAudit(companyId, limit = 100) { const r = await this.q('SELECT company_id, user_id, action, detail, at FROM audit_log WHERE company_id=$1 ORDER BY id DESC LIMIT $2', [companyId, limit]); return r.rows.map(x => ({ companyId: x.company_id, userId: x.user_id, action: x.action, detail: x.detail, at: ms(x.at) })); }

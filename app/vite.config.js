@@ -5,5 +5,5 @@ import { resolve } from 'node:path';
 export default defineConfig({
   base: './',
   build: { outDir: 'dist', rollupOptions: { input: { main: resolve(__dirname, 'index.html'), portal: resolve(__dirname, 'portal.html') } } },
-  server: { proxy: { '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false } } },
+  server: { proxy: { '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false }, '^/p/': { target: 'http://127.0.0.1:8787', changeOrigin: false } } },
 });

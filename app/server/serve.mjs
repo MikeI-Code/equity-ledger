@@ -11,6 +11,7 @@ import { handleSign, toRequest, sendResponse } from '../api/_lib/bridge.js';
 import { handlePortal } from '../api/_lib/portal.js';
 import { handleAccount, assertAccountConfig } from '../api/_lib/accounts.js';
 import { handleMcp } from '../api/_lib/mcp.js';
+import { handlePackagePublic } from '../api/_lib/packagesPublic.js';
 
 try { assertAccountConfig(process.env); } catch (e) { console.error('Equity Ledger: ' + e.message); process.exit(1); }
 
@@ -37,6 +38,11 @@ function serveStatic(req, res) {
 }
 
 http.createServer(async (req, res) => {
+  // package share links: the one public route besides the app itself (see PACKAGES.md)
+  if (/^\/p(\/|$)/.test(req.url)) {
+    try { return await sendResponse(res, await handlePackagePublic(toRequest(req), process.env)); }
+    catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); return; }
+  }
   const portal = req.url.startsWith('/api/portal'), sign = req.url.startsWith('/api/sign'), account = req.url.startsWith('/api/account'), mcp = /^\/api\/mcp(\/|\?|$)/.test(req.url);
   if (!portal && !sign && !account && !mcp) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end(); }

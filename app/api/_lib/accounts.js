@@ -10,6 +10,7 @@ import * as svc from './accounts/service.js';
 import { AccountError } from './accounts/service.js';
 import * as mcp from './accounts/mcp.js';
 import * as docs from './accounts/documents.js';
+import * as pshare from './accounts/packageShares.js';
 import { limited } from './portal.js';
 
 export const COOKIE = 'account_session';
@@ -59,7 +60,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
   const m = req.method;
   try {
     // an uploaded document's bytes are sent raw (application/octet-stream), so that one call is checked by Origin and type instead of JSON
-    const fileUpload = m === 'PUT' && /^\/companies\/[^/]+\/documents\/[^/]+\/file$/.test(path);
+    const fileUpload = m === 'PUT' && /^\/companies\/[^/]+\/(documents|package-shares)\/[^/]+\/file$/.test(path);
     if (m !== 'GET' && m !== 'HEAD') {
       const c = fileUpload ? (/^application\/octet-stream/i.test(req.headers.get('content-type') || '') ? originCsrfOk(req, env) : { ok: false, status: 415, code: 'unsupported_media_type', message: 'Send the file as application/octet-stream.' }) : csrfOk(req, env);
       if (!c.ok) return err(c.status, c.code, c.message);
@@ -157,6 +158,23 @@ export async function handleAccount(req, env = process.env, { store: given, now 
           if (len > docs.MAX_FILE_BYTES) return err(413, 'payload_too_large', 'Files may be at most 25 MB.');
           return json(200, await docs.putDocumentFile(store, keys, auth, id, did, Buffer.from(await req.arrayBuffer()), now));
         }
+      }
+      // share links for document packages (owners and admins only): see PACKAGES.md
+      if (sub === '/package-shares' && m === 'GET') return json(200, await pshare.listShares(store, auth, id, url.searchParams.get('packageId') || '', now));
+      if (sub === '/package-shares' && m === 'POST') {
+        const r = await pshare.createShare(store, keys, auth, id, body, now);
+        const linkBase = String(env.PACKAGE_LINK_ORIGIN || '').trim().replace(/\/+$/, '') || allowedOrigins(env)[0] || url.origin;
+        return json(200, { ...r, url: `${linkBase}/p/${r.token}` });
+      }
+      const ps = sub.match(/^\/package-shares\/([^/]+)(\/file|\/revoke|\/log)?$/);
+      if (ps) {
+        const sid = decodeURIComponent(ps[1]);
+        if (ps[2] === '/file' && m === 'PUT') {
+          if (+(req.headers.get('content-length') || 0) > pshare.MAX_ZIP_BYTES) return err(413, 'payload_too_large', 'A shared package may be at most 150 MB.');
+          return json(200, await pshare.putShareFile(store, keys, auth, id, sid, Buffer.from(await req.arrayBuffer()), now));
+        }
+        if (ps[2] === '/revoke' && m === 'POST') return json(200, await pshare.revokeShare(store, auth, id, sid, now));
+        if (ps[2] === '/log' && m === 'GET') return json(200, await pshare.shareLog(store, auth, id, sid));
       }
       const mm = sub.match(/^\/members\/([^/]+)$/);
       if (mm && m === 'PATCH') return json(200, await svc.changeRole(store, auth, id, decodeURIComponent(mm[1]), String(body.role || ''), now));

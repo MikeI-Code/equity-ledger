@@ -1713,6 +1713,31 @@ export function normalizeData(data) {
   if (!Array.isArray(data.vestingTemplates)) data.vestingTemplates = DEFAULT_VESTING_TEMPLATES.map(t => ({ ...t }));
   if (!Array.isArray(data.elections83b)) data.elections83b = [];
   if (!Array.isArray(data.securityColumns)) data.securityColumns = [...DEFAULT_SEC_COLUMNS];
+  migrateDataRooms(data);
+  return data;
+}
+
+// ---------- Document packages ----------
+// Packages (packages.js) replaced the old data rooms. A saved data room was { id, name, items: ['ownership', 'rounds',
+// 'incumbency', 'safe:<id>', 'doc:<id>'], created }. normalizeData() turns each into a package of the Investor data room
+// preset, in place and once: the id, name and date are kept, each old key becomes the item reference 'gen:<key>', and
+// data.dataRooms is removed. A package that already has the same id is left alone, so running it again changes nothing.
+export const DATA_ROOM_PRESET = 'investor-data-room';
+export function migrateDataRooms(data) {
+  if (!Array.isArray(data.packages)) data.packages = [];
+  if (!Array.isArray(data.dataRooms)) return data;
+  const have = new Set(data.packages.map(p => p.id));
+  data.dataRooms.forEach((r, i) => {
+    if (!r || typeof r !== 'object') return;
+    const id = r.id || 'room_' + (i + 1);
+    if (have.has(id)) return;
+    have.add(id);
+    const created = r.created || r.updated || '';
+    data.packages.push({ id, name: r.name || 'Data room', preset: DATA_ROOM_PRESET, recipient: { name: '', email: '', note: '' }, purpose: 'Investor due diligence',
+      items: (Array.isArray(r.items) ? r.items : []).filter(k => typeof k === 'string' && k).map(k => ({ ref: 'gen:' + k })),
+      includeEin: false, createdBy: '', createdAt: created, updatedAt: r.updated || created, migratedFrom: 'dataRoom', log: [], shares: [] });
+  });
+  delete data.dataRooms;
   return data;
 }
 
