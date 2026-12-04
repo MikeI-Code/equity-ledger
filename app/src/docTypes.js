@@ -419,7 +419,38 @@ function extractStockPurchase(t) {
   if (rep) c.add('repurchaseOption', true, rep, 0.88);
   else if (!Number.isNaN(months)) c.warn('Vesting terms were found but no repurchase option clause was recognised.');
   if (Number.isNaN(months)) c.warn('No vesting schedule was recognised; the shares would be recorded as fully vested.');
+  extractAcceleration(t, c);
   return c;
+}
+
+// Acceleration of the repurchase option on a change in control. Finds the sentence that ties a change in control to the
+// repurchase option lapsing (or the shares vesting) and reads from it: single or double trigger, the percent, the window
+// after and before the change in control, and whether Without Cause and Good Reason are named. The sentence itself is
+// kept (accelerationClause) so a reviewer sees what the terms were read from. Nothing here decides what the clause means.
+const CIC_SRC = '(?:Change (?:in|of) Control|Sale of the Company|Corporate Transaction|Acquisition Event|Change in Ownership)';
+function extractAcceleration(t, c) {
+  const flat = String(t).replace(/\s+/g, ' ');
+  const sentences = flat.split(/(?<=[.!?])\s+(?=[A-Z0-9(“"])/);
+  const hits = sentences.filter((s) => new RegExp(CIC_SRC, 'i').test(s) && /\b(?:lapses?|accelerat\w*|vest(?:s|ed)? (?:in full|as to|immediately)|fully vest\w*|become(?:s)? (?:fully )?vested)\b/i.test(s) && /\b(?:Repurchase Option|unvested|Restricted Stock|Shares)\b/.test(s));
+  if (!hits.length) return;
+  const s = hits.find((x) => /without\s+cause|good\s+reason/i.test(x)) || hits[0];
+  const clause = s.length > 600 ? s.slice(0, 600) : s;
+  const wc = /without\s+cause/i.test(s), gr = /good\s+reason/i.test(s);
+  const double = (wc || gr) && /terminat|resign|dismiss|separat|cease/i.test(s);
+  c.add('accelerationClause', clause, clause, 0.85);
+  c.add('accelerationType', double ? 'double' : 'single', clause, 0.88);
+  const pm = s.match(/(?:as to|of|by|to)\s+(\d{1,3}(?:\.\d+)?)\s*%/i) || s.match(/(\d{1,3}(?:\.\d+)?)\s*%\s+of\b/i);
+  if (pm && +pm[1] > 0 && +pm[1] <= 100) c.add('accelerationPct', +pm[1], pm, 0.9);
+  else if (/\b(?:all|one hundred percent|in full|fully)\b/i.test(s)) c.add('accelerationPct', 100, clause, 0.75);
+  else { c.add('accelerationPct', 100, clause, 0.5); c.warn('The acceleration clause gives no percentage; 100% is assumed.'); }
+  if (double) {
+    const mo = (m) => intOf(m[1]) * (/year/i.test(m[2]) ? 12 : 1);
+    const after = s.match(new RegExp(`\\b(${NUMTOK})[\\s-]*(months?|years?)\\s+(?:following|after|subsequent to)\\b`, 'i'));
+    const before = s.match(new RegExp(`\\b(${NUMTOK})[\\s-]*(months?|years?)\\s+(?:before|prior to|preceding)\\b`, 'i'));
+    if (after && Number.isFinite(mo(after))) c.add('accelerationAfterMonths', mo(after), after, 0.88); else c.warn('An acceleration clause was found, but its window after the change in control was not recognised.');
+    if (before && Number.isFinite(mo(before))) c.add('accelerationBeforeMonths', mo(before), before, 0.88);
+    c.add('accelerationTriggers', [wc ? 'without_cause' : '', gr ? 'good_reason' : ''].filter(Boolean).join(','), clause, 0.85);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------- 83(b)
@@ -623,6 +654,7 @@ const LABELS = {
   boardSizeMode: 'How the board size is set (fixed, range, resolution)', boardSize: 'Board size', boardMin: 'Board size, minimum', boardMax: 'Board size, maximum', fiscalYearEnd: 'Fiscal year end (MM-DD)',
   consentType: 'Consent of (board or stockholder)', plan_name: 'Equity plan adopted', plan_reserve: 'Shares reserved for the plan', valuation409a_adopted: '409A valuation adopted', valuation409a_fmv: '409A value per share', valuation409a_date: '409A valuation date',
   purchaser: 'Purchaser', shares: 'Shares', price: 'Price per share', date: 'Date', class: 'Share class', vestingMonths: 'Vesting length (months)', vestingCliff: 'Cliff (months)', vestingEvery: 'Vests every (months)', vestingStart: 'Vesting start date', repurchaseOption: 'Company repurchase option',
+  accelerationType: 'Acceleration on a sale (single or double trigger)', accelerationPct: 'Acceleration: percent of unvested shares', accelerationAfterMonths: 'Acceleration window after a sale (months)', accelerationBeforeMonths: 'Acceleration window before a sale (months)', accelerationTriggers: 'Terminations that trigger it', accelerationClause: 'Acceleration clause (as read)',
   taxpayer: 'Taxpayer', transferDate: 'Date of transfer', amountPaid: 'Amount paid', fairMarketValue: 'Fair market value', signedOn: 'Date signed',
   responsibleParty: 'Responsible party', dateStarted: 'Date business started', closingMonth: 'Closing month of accounting year', entityType: 'Type of entity', taxpayerName: 'Taxpayer name', appointee: 'Appointee',
   secretary: 'Secretary', certifiesBylaws: 'Certifies the bylaws', employee: 'Employee', indemnitee: 'Indemnitee', holder: 'Holder', assignor: 'Assignor', certificateNumber: 'Certificate number', mailedOn: 'Date mailed', deliveredOn: 'Date delivered', tracking: 'Tracking number', bylawsAdopted: 'Adopts bylaws',
@@ -647,7 +679,7 @@ export const EXPECTED_FIELDS = {
   indemnification: ['indemnitee', 'date'], escrow_instructions: ['holder', 'date'], stock_assignment: ['assignor', 'shares', 'date'], stock_certificate: ['holder', 'shares', 'class', 'certificateNumber', 'date'], proof_83b: ['taxpayer', 'mailedOn', 'deliveredOn', 'tracking'], unknown: [],
 };
 const DATE_FIELDS = /(?:^|_)(?:date|effectiveDate|filingDate|dueDate|transferDate|vestingStart|letterDate|dateAssigned|signedOn|dateStarted|mailedOn|deliveredOn)$|^valuation409a_date$/;
-const NUM_FIELDS = /^(?:shares|price|amount|cap|discount|par|taxYear|totalAuthorized|boardSize|boardMin|boardMax|vestingMonths|vestingCliff|vestingEvery|amountPaid|fairMarketValue|plan_reserve|valuation409a_fmv)$|_(?:shares|price|authorized|par|strike)$/;
+const NUM_FIELDS = /^(?:shares|price|amount|cap|discount|par|taxYear|totalAuthorized|boardSize|boardMin|boardMax|vestingMonths|vestingCliff|vestingEvery|accelerationPct|accelerationAfterMonths|accelerationBeforeMonths|amountPaid|fairMarketValue|plan_reserve|valuation409a_fmv)$|_(?:shares|price|authorized|par|strike)$/;
 const BOOL_FIELDS = /^(?:repurchaseOption|valuation409a_adopted|bylawsAdopted|certifiesBylaws)$/;
 // 'date' | 'number' | 'bool' | 'text': the kind of input the review table shows
 export const fieldKind = (name) => BOOL_FIELDS.test(name) ? 'bool' : (DATE_FIELDS.test(name) && name !== 'date' ? 'date' : name === 'date' ? 'date' : NUM_FIELDS.test(name) ? 'number' : 'text');

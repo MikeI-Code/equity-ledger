@@ -53,7 +53,10 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   labelled that way. Option grants below the fair market value in effect need a typed reason. See
   [VALUATION.md](VALUATION.md).
 - **Equity awards:** stock options (ISO/NSO), RSUs, RSAs, SARs and warrants, with plans and pools,
-  vesting with cliffs, and single- or double-trigger acceleration.
+  vesting with cliffs, and single- or double-trigger acceleration. Founder restricted stock carries the same
+  acceleration terms (percent, the window before and after a sale, the qualifying terminations), so a repurchase
+  option that lapses on a sale or a termination after one is applied to the vested count and to what the
+  company can still buy back.
 - **Modelling:**
   - Priced rounds with an option-pool top-up and SAFE/note conversion. Post-money SAFEs convert as
     the YC post-money SAFE defines it.
@@ -92,7 +95,8 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   uploaded or staged by an assistant) and its document set (PDFs, a zip, zips inside a zip, or the extracted folder).
   The record becomes proposals for the company profile, officers and directors, founder shares with vesting, and an
   option pool you must confirm; vesting for a founder issuance already on the ledger is proposed as an update, not a
-  duplicate. Documents are matched to the record, classified, read, cross-checked and filed encrypted and unchanged,
+  duplicate. Acceleration language in a founder's purchase agreement (single or double trigger, percent, window)
+  is read and proposed with the vesting update, quoting the sentence. Documents are matched to the record, classified, read, cross-checked and filed encrypted and unchanged,
   with a plain checklist (never a legal opinion) and a "Formation documents" package preset. Date of birth and phone
   numbers are never read. Owners and admins only; see [FORMATION-IMPORT.md](FORMATION-IMPORT.md).
 - **AI assistant access (MCP):** a Model Context Protocol server lets an assistant on your own machine read a

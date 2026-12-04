@@ -15,7 +15,7 @@ import { classifyDocument, extractFields, STATES, parseDate } from './docTypes.j
 import { readZipEntries } from './ocfImport.js';
 import { normalizeOcrText } from './ocrText.js';
 import { makeItem, profileItem, holderRef, defaultClass, findHolder, findClass, commonClass, issuedOf, norm } from './docApply.js';
-import { deriveState } from './model.js';
+import { deriveState, describeAcceleration } from './model.js';
 
 export class FormationError extends Error { constructor(message, problems = []) { super(message); this.name = 'FormationError'; this.problems = problems; } }
 
@@ -362,6 +362,38 @@ export function ledgerVesting(data, tx) {
   return r && +r.months > 0 ? { vestStart: r.vestStart || tx.date, months: +r.months, cliffMonths: +r.cliffMonths || 0 } : null;
 }
 export const sameVesting = (a, b) => !!a && !!b && +a.months === +b.months && (+a.cliffMonths || 0) === (+b.cliffMonths || 0) && (!a.vestStart || !b.vestStart || a.vestStart === b.vestStart);
+// ---- acceleration (the purchase agreement's change-in-control clause), in the model's grant field names
+export const accelFields = (t) => ({ acceleration: t.acceleration, accelPct: t.accelPct, ...(t.acceleration === 'double' ? { doubleTriggerWindowMonths: t.doubleTriggerWindowMonths, preWindowMonths: t.preWindowMonths } : {}) });
+// the terms in force for an issuance on the ledger, amendments applied, as the model reads them; null when it has no vesting
+export function ledgerAcceleration(data, tx) {
+  const c = deriveState(data, '9999-12-31').allCerts.find((x) => x.id === tx.id);
+  const r = c && c.restricted; if (!r) return null;
+  return { acceleration: r.acceleration || 'none', accelPct: r.accelPct ?? 100, doubleTriggerWindowMonths: r.doubleTriggerWindowMonths ?? 12, preWindowMonths: r.preWindowMonths ?? 3, ...(r.accelIfNotAssumed ? { accelIfNotAssumed: true } : {}) };
+}
+export function sameAcceleration(a, b) {
+  const n = (t) => { const m = (t && t.acceleration) || 'none'; return m === 'none' ? { m } : { m, p: t.accelPct ?? 100, ...(m === 'double' ? { w: t.doubleTriggerWindowMonths ?? 12, b: t.preWindowMonths ?? 3 } : {}) }; };
+  return JSON.stringify(n(a)) === JSON.stringify(n(b));
+}
+// files: [{ kind, founderKey, fields }] as the checklist takes them -> { [founderKey]: { terms, clause, usable, problem, note } } for each founder whose
+// purchase agreement has an acceleration clause. A double trigger whose window after the sale was not read is not usable: nothing is guessed.
+export function accelerationFromFiles(record, files) {
+  const out = {};
+  for (const f of record.founders || []) {
+    const rspa = (files || []).find((x) => x.kind === 'rspa' && x.founderKey === f.key && x.fields && x.fields.accelerationType);
+    if (!rspa) continue;
+    const v = rspa.fields, clause = v.accelerationClause || '';
+    const t = { acceleration: v.accelerationType, accelPct: v.accelerationPct ?? 100 };
+    const reasons = String(v.accelerationTriggers || '').split(',').filter(Boolean);
+    let usable = true, problem = '', note = '';
+    if (v.accelerationType === 'double') {
+      if (v.accelerationAfterMonths == null) { usable = false; problem = `The purchase agreement has a double-trigger acceleration clause, but its window after a change in control could not be read, so no acceleration terms are proposed. Read: "${clause}".`; }
+      t.doubleTriggerWindowMonths = v.accelerationAfterMonths; t.preWindowMonths = v.accelerationBeforeMonths ?? 0;
+      if (reasons.length === 1) note = `The ledger counts a termination without cause and one for good reason alike; the agreement names only ${reasons[0] === 'without_cause' ? 'without cause' : 'good reason'}: check.`;
+    }
+    out[f.key] = { terms: t, clause, usable, problem, note, reasons };
+  }
+  return out;
+}
 // A founder issuance already on the ledger: same holder name and same number of shares.
 export function findFounderIssuance(data, name, shares) {
   const h = findHolder(data, name); if (!h || shares == null) return null;
@@ -375,8 +407,8 @@ export function poolShares(record, authorized) {
 }
 
 // -> { items, warnings, conflicts, reconciliation[], incorporated, pool: { shares, assumption } }
-// overrides: { incorporated: 'YYYY-MM-DD', poolShares: n }. Reads `data`, changes nothing.
-export function proposeFormation(record, data, { overrides = {}, filename = '' } = {}) {
+// overrides: { incorporated: 'YYYY-MM-DD', poolShares: n }. acceleration: accelerationFromFiles(...), the terms read from the founders' purchase agreements. Reads `data`, changes nothing.
+export function proposeFormation(record, data, { overrides = {}, filename = '', acceleration: accelOpt = {} } = {}) {
   const items = [], warnings = [], reconciliation = [];
   const co = record.company;
   const incorporated = dateOk(overrides.incorporated) ? overrides.incorporated : record.incorporatedUtc;
@@ -434,26 +466,47 @@ export function proposeFormation(record, data, { overrides = {}, filename = '' }
       const fv = founderVesting(f, incorporated);
       const ex = findFounderIssuance(data, f.name, f.shares);
       const recText = fv ? vestingText(fv.restricted) : 'no vesting';
+      // acceleration read from the founder's purchase agreement (only when the caller passed it: the review screen does, the server does not)
+      const ao = accelOpt[f.key], acc = ao && ao.usable ? ao : null;
+      if (ao && !ao.usable) warnings.push(`${f.name}: ${ao.problem}`);
+      const accText = acc ? describeAcceleration(acc.terms) : '';
+      const accQuote = acc ? ` Acceleration read from the purchase agreement: "${acc.clause}".${acc.note ? ' ' + acc.note : ''}` : '';
+      const recFull = recText + (acc ? `; ${accText}` : '');
       if (fv?.assumed) warnings.push(`${f.name}: the vesting start date is not in the record, so the incorporation date is used.`);
       if (ex) {
         const cur = ledgerVesting(data, ex), curText = cur ? vestingText(cur) : 'no vesting';
-        const row = { name: f.name, shares: f.shares, ledger: curText, record: recText, status: 'matched' };
-        if (!fv) { row.status = cur ? 'ledger-only' : 'matched'; reconciliation.push(row); continue; }
-        if (cur && sameVesting(cur, fv.restricted)) { row.status = 'same'; reconciliation.push(row); items.push(makeItem('ledger', 'vest:' + f.key, { label: `Vesting for ${f.name}'s issuance`, detail: 'Already on record', ledger: true, op: null, same: true })); continue; }
+        const curAcc = cur ? ledgerAcceleration(data, ex) : null;
+        const accDiffers = !!acc && !sameAcceleration(curAcc, acc.terms);
+        const accConflict = accDiffers && curAcc && curAcc.acceleration !== 'none' ? `The ledger has: ${describeAcceleration(curAcc)}. The purchase agreement has: ${accText}.` : null;
+        const row = { name: f.name, shares: f.shares, ledger: acc && cur ? `${curText}; ${describeAcceleration(curAcc)}` : curText, record: acc ? recFull : recText, status: 'matched' };
+        const accelOnly = () => items.push(makeItem('ledger', 'vest:' + f.key, { label: `Record acceleration terms for ${f.name}'s ${count(f.shares)} shares (issued ${ex.date})`, detail: `ledger: ${describeAcceleration(curAcc)} / agreement: ${accText}.${accQuote} Added as a new ledger entry that sets the terms; the original entry is not changed.`, ledger: true,
+          op: { op: 'addLedger', entry: { type: 'vesting_amend', date: ex.date, certId: ex.id, ...accelFields(acc.terms), note: `${tag}: acceleration terms from the purchase agreement` } }, conflict: accConflict }));
+        if (!fv) {
+          row.status = cur ? 'ledger-only' : 'matched'; reconciliation.push(row);
+          if (acc && cur && accDiffers) { row.status = accConflict ? 'conflict' : 'update'; accelOnly(); }
+          else if (acc && !cur) warnings.push(`${f.name}: the purchase agreement has acceleration terms, but there is no vesting schedule on the ledger or in the record to attach them to.`);
+          continue;
+        }
+        if (cur && sameVesting(cur, fv.restricted)) {
+          if (acc && accDiffers) { row.status = accConflict ? 'conflict' : 'update'; reconciliation.push(row); accelOnly(); continue; }
+          row.status = 'same'; reconciliation.push(row);
+          items.push(makeItem('ledger', 'vest:' + f.key, { label: `Vesting for ${f.name}'s issuance`, detail: acc ? `Already on record, including the acceleration terms (${accText})` : 'Already on record', ledger: true, op: null, same: true })); continue;
+        }
         row.status = cur ? 'conflict' : 'update'; reconciliation.push(row);
-        items.push(makeItem('ledger', 'vest:' + f.key, { label: `Record vesting terms for ${f.name}'s ${count(f.shares)} shares (issued ${ex.date})`, detail: `ledger: ${curText} / record: ${recText}. Added as a new ledger entry that sets the terms; the original entry is not changed, and no second issuance is created.`, ledger: true,
-          op: { op: 'addLedger', entry: { type: 'vesting_amend', date: ex.date, certId: ex.id, restricted: fv.restricted, note: `${tag}: vesting terms` } },
-          conflict: cur ? `The ledger has ${curText}; the record says ${recText}.` : null }));
+        items.push(makeItem('ledger', 'vest:' + f.key, { label: `Record vesting terms for ${f.name}'s ${count(f.shares)} shares (issued ${ex.date})`, detail: `ledger: ${curText} / record: ${recText}. Added as a new ledger entry that sets the terms; the original entry is not changed, and no second issuance is created.${accQuote}`, ledger: true,
+          op: { op: 'addLedger', entry: { type: 'vesting_amend', date: ex.date, certId: ex.id, restricted: { ...fv.restricted, ...(acc ? accelFields(acc.terms) : {}) }, note: `${tag}: vesting terms` } },
+          conflict: cur ? `The ledger has ${curText}; the record says ${recText}.${accConflict ? ' ' + accConflict : ''}` : accConflict }));
         continue;
       }
+      if (acc && !fv) warnings.push(`${f.name}: the purchase agreement has acceleration terms, but the record gives no vesting, so they are not proposed.`);
       const sameHolderOther = findHolder(data, f.name) && (data.ledger || []).filter((e) => e.type === 'issue' && e.holderId === findHolder(data, f.name).id);
-      const entry = { type: 'issue', date: incorporated, classId: cls.id, shares: f.shares, price: 0, note: `${tag}: founder shares. The price paid is not in the record.`, holderName: f.name, ...(fv ? { restricted: fv.restricted } : {}) };
+      const entry = { type: 'issue', date: incorporated, classId: cls.id, shares: f.shares, price: 0, note: `${tag}: founder shares. The price paid is not in the record.`, holderName: f.name, ...(fv ? { restricted: { ...fv.restricted, ...(acc ? accelFields(acc.terms) : {}) } } : {}) };
       const problems = [];
       if (sameHolderOther?.length) problems.push(`The ledger already has ${sameHolderOther.map((e) => count(e.shares)).join(', ')} shares issued to ${f.name}, not ${count(f.shares)}. Check that this is not the same issuance.`);
       if (!dateOk(incorporated)) problems.push('There is no issue date.');
       if (f.shares > Math.max(0, (authorized || cls.authorized) - (newCls ? 0 : issuedOf(data, cls.id)))) problems.push(`More than the authorized, unissued ${cls.name} shares.`);
-      reconciliation.push({ name: f.name, shares: f.shares, ledger: sameHolderOther?.length ? `${sameHolderOther.map((e) => count(e.shares)).join(', ')} shares` : 'not on the ledger', record: `${count(f.shares)} shares, ${recText}`, status: sameHolderOther?.length ? 'share-mismatch' : 'new' });
-      items.push(makeItem('ledger', 'issue:' + f.key, { label: `Issue ${count(f.shares)} ${cls.name} shares to ${f.name}`, detail: `On ${incorporated || '(no date)'}; ${recText}. The price paid is not in the record, so it is entered as $0: correct it from the stock purchase agreement.`, ledger: true, op: { op: 'addLedger', entry }, conflict: problems.length ? problems.join(' ') : null, blocked: dateOk(incorporated) ? null : 'The incorporation date is needed.' }));
+      reconciliation.push({ name: f.name, shares: f.shares, ledger: sameHolderOther?.length ? `${sameHolderOther.map((e) => count(e.shares)).join(', ')} shares` : 'not on the ledger', record: `${count(f.shares)} shares, ${recFull}`, status: sameHolderOther?.length ? 'share-mismatch' : 'new' });
+      items.push(makeItem('ledger', 'issue:' + f.key, { label: `Issue ${count(f.shares)} ${cls.name} shares to ${f.name}`, detail: `On ${incorporated || '(no date)'}; ${recFull}. The price paid is not in the record, so it is entered as $0: correct it from the stock purchase agreement.`, ledger: true, op: { op: 'addLedger', entry }, conflict: problems.length ? problems.join(' ') : null, blocked: dateOk(incorporated) ? null : 'The incorporation date is needed.' }));
     }
     const sumOwn = record.founders.reduce((a, f) => a + (f.ownershipPercentage || 0), 0);
     if (record.founders.length && issuedTotal && authorized && issuedTotal > authorized) warnings.push(`The founders' shares (${count(issuedTotal)}) are more than the authorized shares (${count(authorized)}).`);
@@ -527,6 +580,19 @@ export function buildChecklist({ record, files, data = null, proposal = null }) 
     const prState = pr.length < 2 ? 'unknown' : pr.every(([, v]) => Math.abs(v - pr[0][1]) < 1e-6) ? 'ok' : 'fail';
     const money = (v) => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 6 });
     add('Cross-checks', 'price:' + f.key, prState, `Price per share for ${f.name}: purchase agreement, board action, 83(b) and ledger`, prState === 'unknown' ? `Fewer than two prices could be read${pr.length ? ` (${pr.map(([k, v]) => `${k} ${money(v)}`).join('; ')})` : ''}.` : `${prState === 'ok' ? 'All agree' : 'They differ'}: ${pr.map(([k, v]) => `${k} ${money(v)}`).join('; ')}.`);
+    // acceleration: the purchase agreement's change-in-control clause against the ledger (a line only when one of them has acceleration)
+    if (rspa) {
+      const ag = accelerationFromFiles(record, [{ kind: 'rspa', founderKey: f.key, fields: rspa.fields }])[f.key];
+      const cv = data && ex ? ledgerVesting(data, ex) : null, curAcc = cv ? ledgerAcceleration(data, ex) : null, curHas = !!curAcc && curAcc.acceleration !== 'none';
+      const title = `Acceleration terms for ${f.name}: purchase agreement and ledger`, id = 'accel:' + f.key;
+      if (ag) {
+        const said = ag.usable ? describeAcceleration(ag.terms) : '';
+        if (!ag.usable) add('Cross-checks', id, 'unknown', title, ag.problem);
+        else if (!cv) add('Cross-checks', id, 'unknown', title, `The agreement says: ${said}. "${ag.clause}" It is not compared with the ledger because the issuance has no vesting there yet; the review proposes the terms with the vesting.`);
+        else if (sameAcceleration(curAcc, ag.terms)) add('Cross-checks', id, 'ok', title, `The agreement and the ledger agree: ${said}.${ag.note ? ' ' + ag.note : ''}`);
+        else add('Cross-checks', id, 'fail', title, `The agreement says: ${said}. The ledger has: ${describeAcceleration(curAcc)}. "${ag.clause}" The review proposes recording the agreement's terms.${ag.note ? ' ' + ag.note : ''}`);
+      } else if (curHas) add('Cross-checks', id, rspa.hasText ? 'fail' : 'unknown', title, rspa.hasText ? `The ledger has: ${describeAcceleration(curAcc)}, but no acceleration clause could be read from the purchase agreement. It may use wording the reader does not recognise: read it.` : `The ledger has: ${describeAcceleration(curAcc)}, but the purchase agreement has no readable text (a scan?), so it was not searched.`);
+    }
     // ledger
     if (data) {
       if (!ex) add('Cross-checks', 'ledger:' + f.key, 'unknown', `Ledger issuance for ${f.name}`, holder ? `No issuance of ${count(f.shares)} shares to ${f.name} is on the ledger yet; the review proposes one.` : `${f.name} is not a stakeholder yet; the review proposes adding them and the issuance.`);

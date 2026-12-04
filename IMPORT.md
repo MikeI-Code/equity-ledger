@@ -51,6 +51,21 @@ holder, acceptances, stakeholder change events, documents, financings, legend te
 vesting terms are not a plain cliff-then-monthly schedule are skipped; the same terms on stock are imported as fully
 vested with a warning. Each skip is listed with its reason.
 
+### Acceleration terms are not carried by OCF here (a known gap)
+
+Awards and restricted stock can carry acceleration terms in the ledger: single or double trigger, the percent of unvested
+shares, the window before and after a change in control and the qualifying terminations (see the README and
+[MCP.md](MCP.md)). The export writes only the schedule (months, cliff, period) as OCF vesting terms. It does not write the
+acceleration terms, and the import does not read them. OCF has no field for "accelerate N% if terminated without cause
+within M months of a change in control". The closest constructs are event-based vesting conditions, which cannot say what
+the terms mean, and the `TX_VESTING_ACCELERATION` transaction, which records an acceleration that has already happened (a
+quantity on a date) rather than the terms that cause one. Both are left unmapped rather than guessed.
+
+A round trip through OCF therefore drops the acceleration terms of an award or restricted stock certificate, and vested
+counts on dates after an acceleration will differ. A `vesting_amend` entry (how terms are recorded for restricted stock
+issued earlier) is not exported as an event either. Keep the terms with the agreement and re-enter them in the ledger
+after an import.
+
 ## Reconciliation
 
 The expected figures are worked out from the OCF alone (its quantities, reserves and unit counts): stock per holder and

@@ -83,9 +83,11 @@ function checkFiles(record, files, matches) {
   });
 }
 function recompute(S, ctx) {
-  S.proposal = F.proposeFormation(S.record, ctx.getData(), { overrides: S.overrides });
   S.matches = S.matches?.length === S.files.length ? S.matches : describeFiles(S.record, S.files);
-  S.checklist = F.buildChecklist({ record: S.record, files: checkFiles(S.record, S.files, S.matches), data: ctx.getData(), proposal: S.proposal });
+  const cf = checkFiles(S.record, S.files, S.matches);
+  // acceleration read from each founder's purchase agreement becomes part of the vesting update, with the sentence quoted
+  S.proposal = F.proposeFormation(S.record, ctx.getData(), { overrides: S.overrides, acceleration: F.accelerationFromFiles(S.record, cf) });
+  S.checklist = F.buildChecklist({ record: S.record, files: cf, data: ctx.getData(), proposal: S.proposal });
 }
 const selectedIds = (S) => new Set(S.proposal.items.filter((i) => (S.touched.has(i.id) ? S.touched.get(i.id) : i.defaultOn) && !i.same && !i.blocked && !i.checkOnly && i.op).map((i) => i.id));
 

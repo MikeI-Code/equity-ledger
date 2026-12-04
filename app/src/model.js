@@ -165,7 +165,7 @@ export function restrictedVested(c, asOf, cocs) {
 }
 // the acceleration terms copied from a grant/entry (or a packet's vesting block, which uses `accel`) onto a restricted block
 const accelTerms = (e, v) => {
-  const mode = (v && v.accel) || e.acceleration || e.accel || 'none';
+  const mode = (v && (v.accel || v.acceleration)) || e.acceleration || e.accel || 'none';
   const o = { acceleration: ['single', 'double'].includes(mode) ? mode : 'none' };
   const src = { ...(v || {}), ...e };
   if (src.accelPct != null && src.accelPct !== '') o.accelPct = +src.accelPct;
@@ -174,6 +174,31 @@ const accelTerms = (e, v) => {
   if (src.accelIfNotAssumed) o.accelIfNotAssumed = true;
   return o;
 };
+
+// the acceleration fields a vesting_amend carries: flat on the entry, or inside its `restricted` or `vesting` block (flat wins)
+const ACCEL_KEYS = ['acceleration', 'accelPct', 'doubleTriggerWindowMonths', 'preWindowMonths', 'accelIfNotAssumed'];
+const amendCarriesAccel = (a) => [a, a.restricted, a.vesting].some(b => b && (b.acceleration !== undefined || b.accel !== undefined));
+const amendAccelSource = (a) => {
+  const o = {};
+  for (const b of [a.vesting, a.restricted, a]) if (b) { if (b.accel !== undefined && b.acceleration === undefined) o.acceleration = b.accel; for (const k of ACCEL_KEYS) if (b[k] !== undefined) o[k] = b[k]; }
+  return o;
+};
+
+// Plain-English summary of acceleration terms (a grant, a restricted block, or a packet using `acceleration` / `accel`), for screens and documents.
+export function describeAcceleration(t) {
+  const x = t || {};
+  const mode = x.acceleration || x.accel || 'none';
+  const blank = (v) => v == null || v === '';
+  const pct = blank(x.accelPct) ? 100 : Math.max(0, Math.min(100, +x.accelPct));
+  const win = blank(x.doubleTriggerWindowMonths) ? 12 : +x.doubleTriggerWindowMonths;
+  const pre = blank(x.preWindowMonths) ? 3 : +x.preWindowMonths;
+  const mo = (n) => `${n} month${n === 1 ? '' : 's'}`;
+  const parts = [];
+  if (mode === 'single') parts.push(`Single trigger: ${pct}% of the unvested shares vest on a sale of the company`);
+  else if (mode === 'double') parts.push(`Double trigger: ${pct}% of the unvested shares vest if the holder is let go without cause or leaves for good reason ${pre > 0 ? `from ${mo(pre)} before to ${mo(win)} after` : `within ${mo(win)} after`} a sale of the company`);
+  if (x.accelIfNotAssumed) parts.push(parts.length ? 'everything unvested vests if the buyer does not take over the award' : 'Everything unvested vests if the buyer does not take over the award');
+  return parts.join('; ') || 'No acceleration';
+}
 
 // ---------- Ledger → current state ----------
 export function deriveState(data, asOf = todayLocal()) {
@@ -196,7 +221,14 @@ export function deriveState(data, asOf = todayLocal()) {
   const entries = [...data.ledger].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const cocs = cocList(data).filter(c => c.date <= asOf);
   // vesting_amend entries (append-only corrections: the vesting terms of an issuance, e.g. from a formation record) replace the terms of the issue they name
-  const vestAmend = new Map(); for (const e of entries) if (e.type === 'vesting_amend' && e.date <= asOf && e.certId) vestAmend.set(e.certId, e);
+  // A vesting_amend can carry the schedule (a `restricted` block, or a `vesting` { months, cliff, vestStart? }), the acceleration
+  // terms (flat on the entry, or inside `restricted` / `vesting`), or both. The latest entry that carries each part wins; a part an
+  // amendment does not mention keeps the value from the issue itself.
+  const vestAmend = new Map(), accelAmend = new Map();
+  for (const e of entries) if (e.type === 'vesting_amend' && e.date <= asOf && e.certId) {
+    if (e.restricted || (e.vesting && +e.vesting.months > 0)) vestAmend.set(e.certId, e);
+    if (amendCarriesAccel(e)) accelAmend.set(e.certId, e);
+  }
   const limbo = [];      // grants whose holder left (qualifying, double trigger) before any change of control
   for (const e of entries) {
     if (e.date > asOf) continue;
@@ -204,8 +236,9 @@ export function deriveState(data, asOf = todayLocal()) {
       case 'issue': {
         const cls = clsById[e.classId];
         const cert = { id: e.id, label: nextCert(cls), holderId: e.holderId, classId: e.classId, shares: e.shares, price: e.price || 0, date: e.date, status: 'outstanding', source: e.source || 'purchase' };
-        const rv = vestAmend.get(e.id)?.restricted || e.restricted || (e.vesting && +e.vesting.months > 0 ? { vestStart: e.date, months: +e.vesting.months, cliffMonths: +e.vesting.cliff || 0, every: 1 } : null);
-        if (rv) { cert.restricted = { vestStart: rv.vestStart || e.date, months: +rv.months || 0, cliffMonths: +rv.cliffMonths || 0, every: +rv.every || 1, original: e.shares, ...accelTerms(e.restricted || {}, e.vesting || {}) }; cert.awardType = 'RSA'; cert.awardLabel = e.label || ''; }
+        const va = vestAmend.get(e.id), aa = accelAmend.get(e.id);
+        const rv = (va && (va.restricted || { vestStart: va.vesting.vestStart || e.date, months: +va.vesting.months, cliffMonths: +va.vesting.cliff || 0, every: 1 })) || e.restricted || (e.vesting && +e.vesting.months > 0 ? { vestStart: e.date, months: +e.vesting.months, cliffMonths: +e.vesting.cliff || 0, every: 1 } : null);
+        if (rv) { cert.restricted = { vestStart: rv.vestStart || e.date, months: +rv.months || 0, cliffMonths: +rv.cliffMonths || 0, every: +rv.every || 1, original: e.shares, ...(aa ? accelTerms(amendAccelSource(aa), {}) : accelTerms(e.restricted || {}, e.vesting || {})) }; cert.awardType = 'RSA'; cert.awardLabel = e.label || ''; }
         if (e.poolId) { cert.poolId = e.poolId; const p = pools.find(x => x.id === e.poolId); if (p) p.granted += e.shares; }
         certs.push(cert);
         break;
@@ -233,7 +266,7 @@ export function deriveState(data, asOf = todayLocal()) {
         if (accelLimboUntil(restrictedAsGrant(rc.restricted), e.date, cocs) > e.date) { if (e.terminated) c.restricted = rc.restricted; break; }
         const unvested = c.shares - restrictedVested(rc, e.date, cocs);
         const n = Math.min(e.shares == null ? unvested : e.shares, unvested);
-        if (!(n > 0)) break;
+        if (!(n > 0)) { if (e.terminated) c.restricted = rc.restricted; break; } // nothing to buy back (all vested, e.g. accelerated), but the departure still counts
         const px = e.price != null ? +e.price : c.price;
         c.status = 'repurchased';
         repurchases.push({ id: e.id, certId: c.id, certLabel: c.label, holderId: c.holderId, classId: c.classId, shares: n, price: px, amount: n * px, date: e.date, reason: e.reason || '' });

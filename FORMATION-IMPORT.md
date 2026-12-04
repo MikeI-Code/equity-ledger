@@ -58,6 +58,25 @@ does for SAFEs); the original entry is untouched and the terms apply from the en
 recorded". Known limitation: the OCF export does not carry a `vesting_amend` entry as an event; the amended terms are in
 the derived certificate only.
 
+### Acceleration from the purchase agreement
+
+The formation record carries no acceleration, but a founder's stock purchase agreement (RSPA) often does. The reader
+looks for the sentence that ties a change in control to the repurchase option lapsing or the shares vesting, and reads
+from it: **double trigger** (it also names a termination without Cause or for Good Reason) or **single trigger**; the
+**percent** ("as to 100%", "all"); the **window** after and before the change in control ("12 months following", "one
+month before", years are converted); and which terminations it names. The sentence is kept as the source and quoted in
+the proposal. Fields: `accelerationType`, `accelerationPct`, `accelerationAfterMonths`, `accelerationBeforeMonths`,
+`accelerationTriggers`, `accelerationClause`.
+
+When the review has read an agreement with such a clause, the vesting update for that founder carries the terms (the
+same fields and meaning as an award grant): as part of the `vesting_amend` entry when the schedule changes, as a
+`vesting_amend` with only the acceleration fields when the schedule already matches, and with a new founder issuance.
+Terms already on the ledger are "already on record"; different terms are a conflict, off by default. Nothing is guessed:
+a double trigger whose window after the sale cannot be read is reported and not proposed, an unstated percent is read as
+100% with a warning, an unstated window before the sale is 0, and a clause that names only one of the two terminations
+is flagged because the ledger treats without cause and good reason alike. Only the review screen has the documents, so
+the account server and `stage_formation_record` (which see the record alone) propose no acceleration.
+
 ## The document set
 
 Choose files, a zip (or a zip inside a zip, up to three levels), or a whole folder; a folder can also be dropped. The
@@ -107,6 +126,9 @@ was found, never whether a document is legally sufficient; a note at the top say
 - Option pool: the board action names a plan or a reserve, and it matches the proposed size ("?" when there is no board
   action or it has no readable text).
 - Ledger: vesting differences, and founders not yet on the ledger.
+- Acceleration: the RSPA's acceleration terms against the ledger's, per founder. Shown only when the agreement has a clause
+  or the ledger has terms. ✓ they agree; ✗ they differ, or the ledger has terms the agreement does not show; ? the clause
+  could not be fully read (no window), the issuance has no vesting on the ledger yet, or the agreement has no readable text.
 - Missing documents are listed, saying which are in the record.
 
 ## Server and security

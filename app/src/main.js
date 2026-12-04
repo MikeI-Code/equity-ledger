@@ -1,5 +1,5 @@
 import './style.css';
-import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b, DATA_ROOM_PRESET } from './model.js';
+import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, describeAcceleration, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b, DATA_ROOM_PRESET } from './model.js';
 import { uid, deriveState, capTable, modelRound, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, sbcExpense, isoSplit, form3921, qsbsStatus, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, rule701, deadlines, delawareFranchiseTax, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, equityStatement, TEAM_RELATIONSHIPS, runScenario, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, votingPower, proRataRights, fmvHistory, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS } from './model.js';
 import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, statementBody, equityStatementsDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
@@ -842,6 +842,19 @@ const ELECTION_TAG = { due: 'due', filed: 'ok', 'filed late': 'warn', missed: 'm
 const PKT_LABEL = { prepared: 'Prepared', 'out for signature': 'Out for signature', ready: 'Signed, ready to issue', issued: 'Shares issued', voided: 'Voided' };
 const ELECTION_LABEL = { due: 'Not mailed yet', filed: 'Filed on time', 'filed late': 'Mailed late', missed: 'Deadline missed', 'n/a': '—' };
 const ACCEL = { none: 'No acceleration', single: 'Single trigger (full vesting on a sale)', double: 'Double trigger (full vesting on a sale plus termination)' };
+// Acceleration inputs shared by the co-founder packet and the restricted stock vesting dialog (the grant form has its own, with the same field names).
+function accelInputs(v = {}) {
+  const val = (x, dflt) => esc(x == null || x === '' ? dflt : x), mode = v.acceleration || v.accel || 'none';
+  return `<label>Acceleration<select name="acceleration">${Object.entries(ACCELERATION).map(([k, l]) => `<option value="${k}" ${k === mode ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <label>Accelerated share <span class="muted">(% of unvested, if acceleration applies)</span><input name="accelPct" type="number" min="1" max="100" value="${val(v.accelPct, 100)}"></label>
+    <label>Double-trigger window <span class="muted">(months after a sale)</span><input name="doubleTriggerWindowMonths" type="number" min="0" value="${val(v.doubleTriggerWindowMonths, 12)}"></label>
+    <label>Protection before a sale <span class="muted">(months before: a termination this close to a sale still counts)</span><input name="preWindowMonths" type="number" min="0" value="${val(v.preWindowMonths, 3)}"></label>
+    <label class="check"><input type="checkbox" name="accelIfNotAssumed" ${v.accelIfNotAssumed ? 'checked' : ''}> Fully vests if the buyer doesn't take over the shares</label>`;
+}
+// the same terms as the model stores them (percent and windows only when they apply)
+const accelFromForm = (d) => { const m = ['single', 'double'].includes(d.acceleration) ? d.acceleration : 'none'; return { acceleration: m, ...(m !== 'none' ? { accelPct: Math.min(100, Math.max(1, +d.accelPct || 100)) } : {}), ...(m === 'double' ? { doubleTriggerWindowMonths: d.doubleTriggerWindowMonths === '' || d.doubleTriggerWindowMonths == null ? 12 : +d.doubleTriggerWindowMonths, preWindowMonths: d.preWindowMonths === '' || d.preWindowMonths == null ? 3 : +d.preWindowMonths } : {}), ...(d.accelIfNotAssumed ? { accelIfNotAssumed: true } : {}) }; };
+const packetFromForm = (d) => { const { acceleration, ...rest } = accelFromForm(d); return { accel: acceleration, ...rest }; };
+const packetAccel = (p) => ({ acceleration: p.accel || 'none', accelPct: p.accelPct, doubleTriggerWindowMonths: p.doubleTriggerWindowMonths, preWindowMonths: p.preWindowMonths, accelIfNotAssumed: p.accelIfNotAssumed });
 function cofounderView(id) {
   if (id) return cofounderPacketView(id);
   const list = [...(data.packets || [])].sort((a, b) => b.created.localeCompare(a.created));
@@ -851,7 +864,7 @@ function cofounderView(id) {
   <section class="card"><h2>New co-founder packet</h2><form class="grid-form" data-form="pkt-new">
   <label>Co-founder<select name="holderId"><option value="">New person…</option>${people.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><label>Or new person's name<input name="name"></label><label>Email<input name="email" type="email"></label>
   <label>Shares<input name="shares" type="number" min="1" value="1000000" required></label><label>Price per share<input name="price" type="number" min="0" step="0.00001" value="0.0001" required></label><label>Purchase date<input name="date" type="date" value="${today()}" required></label>
-  <label>Vesting months<input name="months" type="number" min="0" value="48"></label><label>Cliff months<input name="cliff" type="number" min="0" value="12"></label><label>Acceleration<select name="accel">${Object.entries(ACCEL).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+  <label>Vesting months<input name="months" type="number" min="0" value="48"></label><label>Cliff months<input name="cliff" type="number" min="0" value="12"></label>${accelInputs()}
   <label>Prior inventions kept<input name="prior" value="None"></label><button class="btn primary">Prepare packet</button></form></section>
   <section class="card scroll"><h2>Packets</h2><table><thead><tr><th>Co-founder</th><th class="r">Shares</th><th>Purchase date</th><th>Signatures</th><th>Status</th><th>83(b)</th><th></th></tr></thead><tbody>
   ${list.map(p => { const s = packetStatus(p, ui.asOf); return `<tr><td>${holderName(p.holderId)}</td><td class="r">${num(p.shares)}</td><td>${p.date}</td><td>${s.signed}/${s.signable} ${packetPill(p.id)}</td><td><span class="tag ${PKT_TAG[s.status]}">${PKT_LABEL[s.status]}</span></td><td>${ELECTION_LABEL[s.election]}${s.election === 'due' ? ` <span class="muted">by ${s.due83b}${s.daysLeft >= 0 ? ` (${s.daysLeft} days)` : ''}</span>` : ''}</td><td><a href="#/cofounder/${p.id}">Open</a></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No co-founder packets yet.</td></tr>'}
@@ -866,7 +879,7 @@ function cofounderPacketView(id) {
   const commons = data.classes.filter(c => c.kind === 'common');
   return `<div class="head"><h1>Co-founder packet · ${holderName(p.holderId)}</h1><span class="tag ${PKT_TAG[s.status]}">${PKT_LABEL[s.status]}</span><a class="btn ghost" href="#/cofounder">All packets</a></div>
   <div class="kpis">${kpi('Shares', num(p.shares))}${kpi('Purchase price', money(s.purchasePrice, 2))}${kpi('Vesting', `${p.months} months, ${p.cliff}-month cliff`)}${kpi('Signatures', `${s.signed}/${s.signable}`)}</div>
-  <p class="muted">${ACCEL[p.accel] || ACCEL.none}. Purchase date ${p.date}.</p>
+  <p class="muted">${esc(describeAcceleration(packetAccel(p)))}. Purchase date ${p.date}.</p>
   <section class="card scroll"><h2>Documents</h2><table><thead><tr><th>Document</th><th>Status</th><th></th></tr></thead><tbody>
   ${s.docs.map(d => `<tr><td><b>${d.name}</b>${d.needsSig ? '' : ' <span class="muted">(for information, no signature)</span>'}</td><td>${d.needsSig ? `<span class="tag ${d.status === 'prepared' ? 'draft' : d.status}">${d.status[0].toUpperCase() + d.status.slice(1)}</span>${d.signedOn ? ' <span class="muted">' + d.signedOn + '</span>' : d.sentOn ? ' <span class="muted">' + d.sentOn + '</span>' : ''} ${sigFor('packet', p.id, d.key) ? envPill(sigFor('packet', p.id, d.key)) : ''}` : '—'}</td>
   <td><button class="btn ghost small" data-act="pkt-doc" data-id="${p.id}" data-doc="${d.key}">View</button>${sigMenu('packet', p.id, d.key) ? ' ' + rowMenu(d.name, sigMenu('packet', p.id, d.key)) : ''}${!p.voided && !p.txId && d.needsSig && d.status !== 'signed' ? ` <button class="btn small" data-act="pkt-step" data-id="${p.id}" data-doc="${d.key}">${d.status === 'prepared' ? 'Mark sent' : 'Mark signed'}</button>` : ''}</td></tr>`).join('')}
@@ -896,13 +909,13 @@ function packetDoc(p, key) {
   const fs = TEMPLATES.find(t => t.id === 'founderstock'), ip = TEMPLATES.find(t => t.id === 'ip');
   const name = data.stakeholders.find(x => x.id === p.holderId)?.name || '________';
   const s = packetStatus(p, ui.asOf);
-  if (key === 'rspa') return renderTemplate(data, fs, { party: p.holderId, shares: p.shares, price: p.price, months: p.months, cliff: p.cliff, date: p.date }).replace('</body>', `<p class="note">${esc(ACCEL[p.accel] || ACCEL.none)}.</p></body>`);
+  if (key === 'rspa') return renderTemplate(data, fs, { party: p.holderId, shares: p.shares, price: p.price, months: p.months, cliff: p.cliff, date: p.date }).replace('</body>', `<p class="note">${esc(describeAcceleration(packetAccel(p)))}.</p></body>`);
   if (key === 'ciiaa') return renderTemplate(data, ip, { party: p.holderId, prior: p.prior, date: p.date });
   if (key === 'escrow') return renderTemplate(data, TEMPLATES.find(t => t.id === 'escrow'), { party: p.holderId, shares: p.shares, date: p.date });
   if (key === 'assign') return renderTemplate(data, TEMPLATES.find(t => t.id === 'stockassign'), { party: p.holderId, shares: 0, date: '________' });
   if (key === 'consent') return page('Board consent', `<h1>Action by Written Consent of the Board of Directors</h1><p class="sub">${esc(data.company.name)} · ${esc(p.date)}</p>
     <p>The undersigned, being all the directors of the company, adopt the following resolutions without a meeting:</p>
-    <p><b>Resolved</b>, that the company sells ${num(p.shares)} shares of common stock to ${esc(name)} at ${price(p.price)} per share (${money(s.purchasePrice, 2)} in total) under a stock purchase agreement in which the shares vest over ${p.months} months with a ${p.cliff}-month cliff, subject to the company's right to buy back unvested shares; ${esc((ACCEL[p.accel] || ACCEL.none).toLowerCase())}.</p>
+    <p><b>Resolved</b>, that the company sells ${num(p.shares)} shares of common stock to ${esc(name)} at ${price(p.price)} per share (${money(s.purchasePrice, 2)} in total) under a stock purchase agreement in which the shares vest over ${p.months} months with a ${p.cliff}-month cliff, subject to the company's right to buy back unvested shares; ${esc(describeAcceleration(packetAccel(p)).replace(/^./, (x) => x.toLowerCase()))}.</p>
     <p><b>Resolved</b>, that the board has determined the price is at least the fair market value of the shares on this date, and that the shares are issued under an exemption from securities registration.</p>
     <p><b>Resolved</b>, that the company enters into an invention and IP assignment agreement with ${esc(name)}, and the officers are authorized to sign all documents and take all actions needed.</p>${'<div class="sig"><div>Director</div><div>Director</div></div>'}`);
   return page('83(b) election guide', `<h1>Section 83(b) election guide</h1><p class="sub">For ${esc(name)} · shares bought ${esc(p.date)}</p>
@@ -1211,10 +1224,16 @@ function stakeholder(id) {
     ${refs ? `<p class="muted">This record appears in ${refs} ledger or draft entr${refs === 1 ? 'y' : 'ies'}, so it can't be deleted; merge it into another record instead.</p>` : `<div><button class="btn danger" data-act="sh-del" data-id="${s.id}">Delete stakeholder</button></div>`}</div></details>`;
 }
 
+// Vesting terms of restricted stock in words, with what acceleration did and what is being held.
+function certVesting(c) {
+  if (!c.restricted) return '<span class="muted">—</span>';
+  const r = c.restricted, left = r.terminatedOn ? ` · left ${esc(r.terminatedOn)}${r.terminationReason && r.terminationReason !== 'other' ? ' (' + esc(TERMINATION_REASONS[r.terminationReason] || r.terminationReason).toLowerCase() + ')' : ''}` : '';
+  return `${num(c.vested)} of ${num(c.shares)} vested<div class="muted">${r.months} months${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}${left}</div><div class="muted">${esc(describeAcceleration(r))}</div>${c.accelerated ? `<div class="note">${num(c.accelerated)} vested early on ${esc(c.accelDate || '')} (${{ single_trigger: 'single trigger', double_trigger: 'double trigger', not_assumed: 'buyer did not take over the shares' }[c.accelReason] || 'acceleration'}).</div>` : ''}${c.pendingUntil ? `<div class="note">The unvested shares cannot be repurchased until ${esc(c.pendingUntil)}: if the company is sold before then they vest.</div>` : ''}`;
+}
 function certTable(certs) {
   if (!certs.length) return '<p class="muted">None.</p>';
-  return `<div class="scroll"><table><thead><tr><th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Cost</th><th>Issued</th><th>Source</th><th></th></tr></thead><tbody>
-  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(c.shares * c.price, 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="scroll"><table><thead><tr><th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Cost</th><th>Issued</th><th>Source</th><th>Vesting</th><th></th></tr></thead><tbody>
+  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(c.shares * c.price, 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && data.ledger.some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function certificates() {
@@ -1226,6 +1245,9 @@ function certificates() {
     <label>Shares<input name="shares" type="number" min="1" required></label>
     <label>Price per share<input name="price" type="number" step="any" min="0" value="0.0001"></label>
     <label>Issue date<input name="date" type="date" value="${today()}" required></label>
+    <label>Vesting months <span class="muted">(0: fully vested; otherwise restricted stock the company can buy back until it vests)</span><input name="vestMonths" type="number" min="0" value="0"></label>
+    <label>Cliff months<input name="vestCliff" type="number" min="0" value="0"></label>
+    ${accelInputs()}
     <button class="btn primary">Issue</button></form><p class="error" id="formerr"></p></details>
   <section class="card">${certTable(st.certs)}</section>`;
 }
@@ -1423,7 +1445,24 @@ function secAction(key, id) {
     const c = st.certs.find(x => x.id === id); if (!c) return;
     return showDialog(`<section class="card"><h2>Repurchase unvested shares from ${esc(c.label)}</h2><form class="grid-form" data-form="repurchase" data-id="${c.id}"><p class="muted">${holderName(c.holderId)} holds ${num(c.shares)} shares; ${num(c.unvested)} have not vested and can be bought back.</p>
       <label>Shares (max ${num(c.unvested)})<input name="shares" type="number" min="1" max="${c.unvested}" value="${c.unvested}"></label><label>Price per share <span class="muted">(blank pays the original ${price(c.price)})</span><input name="price" type="number" step="any" min="0"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label>
-      <label>Reason<input name="reason" placeholder="e.g. left the company"></label><label class="check"><input type="checkbox" name="terminated"> Their service ended, so stop vesting</label><button class="btn primary">Repurchase</button></form></section>`);
+      <label>Reason<input name="reason" placeholder="e.g. left the company"></label><label class="check"><input type="checkbox" name="terminated"> Their service ended, so stop vesting</label><label>Why service ended <span class="muted">(only if ticked; a termination without cause or for good reason can trigger acceleration)</span><select name="terminationReason">${Object.entries(TERMINATION_REASONS).map(([r, l]) => `<option value="${r}" ${r === 'other' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label><button class="btn primary">Repurchase</button></form></section>`);
+  }
+  if (key === 'vesting') {
+    const c = st.certs.find(x => x.id === id); if (!c || !c.restricted) return;
+    const r = c.restricted;
+    return showDialog(`<section class="card"><h2>Vesting terms of ${esc(c.label)}</h2><form class="grid-form" data-form="vest-amend" data-id="${c.id}">
+      <p class="muted">${holderName(c.holderId)} holds ${num(c.shares)} shares. Saving adds a ledger entry that sets the terms for these shares, dated the issue date so the terms apply to the whole history; the original issue entry is not changed.</p>
+      <label>Vesting start<input name="vestStart" type="date" value="${esc(r.vestStart)}" required></label><label>Vesting months<input name="months" type="number" min="1" value="${r.months}" required></label><label>Cliff months<input name="cliffMonths" type="number" min="0" value="${r.cliffMonths || 0}"></label>
+      ${accelInputs(r)}
+      <p class="muted">Acceleration applies when you record a sale of the company on <a href="#/sale">Sale &amp; acceleration</a> and, for a double trigger, the holder's departure (use Record departure, or the termination reason on a repurchase).</p>
+      <button class="btn primary">Record terms</button></form></section>`);
+  }
+  if (key === 'depart') {
+    const c = st.certs.find(x => x.id === id); if (!c || !c.restricted) return;
+    return showDialog(`<section class="card"><h2>Record the departure of ${holderName(c.holderId)} (${esc(c.label)})</h2><form class="grid-form" data-form="cert-terminate" data-id="${c.id}">
+      <p class="muted">Vesting stops on this date. The company can then buy back the unvested shares with Repurchase.${c.restricted.acceleration === 'double' ? ' These shares have a double trigger: a termination without cause or for good reason close to a sale vests them early, and before any sale the unvested shares cannot be repurchased during the protection period.' : ''}</p>
+      <label>Departure date<input name="date" type="date" value="${ui.asOf}" required></label><label>Reason<select name="reason">${Object.entries(TERMINATION_REASONS).map(([r, l]) => `<option value="${r}" ${r === 'other' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <button class="btn danger">Record departure</button></form></section>`);
   }
   const g = st.grants.find(x => x.id === id); if (!g) return;
   if (key === 'exercise' || key === 'settle') {
@@ -1478,12 +1517,12 @@ function txDetail(t) {
     case 'pool': return `+${num(t.shares)} to ${esc(data.pools.find(p => p.id === t.poolId)?.name)}`;
     case 'grant': return `${esc(t.label)}: ${num(t.shares)} to ${holderName(t.holderId)} at ${price(t.strike)}`;
     case 'exercise': return `${num(t.shares)} of ${esc(data.ledger.find(x => x.id === t.grantId)?.label)}`;
-    case 'terminate': return `${esc(data.ledger.find(x => x.id === t.grantId)?.label || (t.holderId ? holderName(t.holderId) : ''))}${t.reason && t.reason !== 'other' ? ' (' + esc(t.reason.replace('_', ' ')) + ')' : ''}`;
+    case 'terminate': return `${esc(data.ledger.find(x => x.id === t.grantId)?.label || (t.holderId ? holderName(t.holderId) : t.certId ? holderName(data.ledger.find(x => x.id === t.certId)?.holderId) + ' (restricted shares)' : ''))}${t.reason && t.reason !== 'other' ? ' (' + esc(t.reason.replace('_', ' ')) + ')' : ''}`;
     case 'change_of_control': return `${esc(t.note || 'Company sold')}${t.acquirerAssumes === false ? ' · awards not assumed' : ''}`;
     case 'settle': return `${t.shares == null ? 'All vested units' : num(t.shares) + ' units'} of ${esc(data.ledger.find(x => x.id === t.grantId)?.label)} into shares`;
     case 'forfeit': return `${t.shares == null ? 'All units' : num(t.shares) + ' units'} of ${esc(data.ledger.find(x => x.id === t.grantId)?.label)} given up${t.reason ? ' (' + esc(t.reason) + ')' : ''}`;
     case 'repurchase': return `${t.shares == null ? 'All unvested shares' : num(t.shares) + ' shares'} bought back from ${data.ledger.find(x => x.id === t.certId)?.holderId ? holderName(data.ledger.find(x => x.id === t.certId).holderId) : 'the holder'}${t.price != null ? ' at ' + price(t.price) : ''}`;
-    case 'vesting_amend': { const r = t.restricted || {}; return `${esc(holderName(data.ledger.find(x => x.id === t.certId)?.holderId))}: ${r.months || 0} months${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''} from ${esc(r.vestStart || '')}`; }
+    case 'vesting_amend': { const r = t.restricted || (t.vesting ? { months: t.vesting.months, cliffMonths: t.vesting.cliff } : {}); const ac = [t, t.restricted, t.vesting].find(b => b && (b.acceleration || b.accel) !== undefined); const sched = r.months ? `${r.months} months${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}${r.vestStart ? ` from ${esc(r.vestStart)}` : ''}` : ''; return `${esc(holderName(data.ledger.find(x => x.id === t.certId)?.holderId))}: ${[sched, ac ? esc(describeAcceleration({ ...(t.vesting || {}), ...(t.restricted || {}), ...t })) : ''].filter(Boolean).join('; ')}`; }
     case 'safe_amend': return `${esc(data.ledger.find(x => x.id === t.safeId)?.label)}: cap ${t.cap ? money(t.cap) : 'none'}, discount ${pct(t.discount || 0, 0)}${t.fromSafeId ? ` (terms of ${esc(data.ledger.find(x => x.id === t.fromSafeId)?.label)})` : ''}`;
     case 'safe': return `${t.kind === 'note' ? 'Note ' + pct(t.rate || 0, 1) + ' interest: ' : ''}${money(t.amount)} from ${holderName(t.holderId)}${t.cap ? ', cap ' + money(t.cap) : ''}`;
     case 'safe_convert': return `${esc(data.ledger.find(x => x.id === t.safeId)?.label)} → ${num(t.shares)} shares`;
@@ -1944,7 +1983,8 @@ function how() {
   <section class="card prose">
   <h2>1. One ledger, everything derived</h2><p>Every action — issuing shares, granting options, exercising, transferring, terminating, recording a SAFE, growing the option plan — is saved as a dated entry in a ledger. The ownership table, certificates, vesting and every report are recalculated from that list. Picking an "as of" date replays the ledger up to that day, which is how historical ownership is shown.</p>
   <h2>2. Ownership table</h2><p><b>Outstanding</b> counts issued shares. <b>Fully diluted</b> adds every outstanding option and the unused part of the option plan. Each holder's percentage is their shares (plus options) divided by that total. SAFEs stay off the table until they convert.</p>
-  <h2>3. Vesting</h2><p>A grant vests over a number of months with an optional cliff: nothing vests before the cliff, then the cliff's share vests at once, then a slice every period. On termination, the unvested part returns to the plan and the vested part stays exercisable. Exercising turns vested options into a new share certificate at the exercise price.</p>
+  <h2>3. Vesting</h2><p>A grant vests over a number of months with an optional cliff: nothing vests before the cliff, then the cliff's share vests at once, then a slice every period. On termination, the unvested part returns to the plan and the vested part stays exercisable. Exercising turns vested options into a new share certificate at the exercise price. Restricted stock (founder shares and RSAs) is issued up front and vests the same way; the company can buy back what has not vested when the holder leaves.</p>
+  <p><b>Acceleration.</b> An award or a restricted stock certificate can vest early when the company is sold. <b>Single trigger</b> vests the chosen percent of what is still unvested on the date of the sale, if the holder is still there. <b>Double trigger</b> needs two things: a sale, and the holder being let go without cause or leaving for good reason within a window around it (by default 3 months before to 12 months after; a founder agreement may say, for example, one month before to twelve months after). The percent applies to what was unvested when they left, and whatever the percent leaves unvested stays unvested. Resigning, being dismissed for cause and any other reason never trigger it. If the holder leaves before any sale, the unvested options are held, and the company cannot repurchase unvested restricted shares, until the protection period before a sale has passed, in case a sale follows; if none does, they return to the plan or become repurchasable. Record a sale on Sale &amp; acceleration, record a departure with Terminate (awards) or Record departure (restricted shares), and a repurchase only takes what is still unvested after acceleration. Edit the terms of restricted shares with Vesting terms on the certificate; this adds a ledger entry and never rewrites the original. Acceleration is not carried by Open Cap Table (OCF) export or import.</p>
   <h2>4. Certificates</h2><p>Each issue gets a numbered certificate per class (CS-1, PS-1…). A transfer closes the old certificate and issues a new one to the buyer, plus a balance certificate if only part moved.</p>
   <h2>5. Priced round</h2><p>Pre-money is fully diluted: it includes the pool top-up and SAFE conversions. The price per share is pre-money ÷ pre-money shares; the investor gets investment ÷ price. The pool is topped up so the unused pool hits the target percentage after the round. Each SAFE converts at the lower of its cap price (cap ÷ company capitalisation before new money, which counts the SAFEs themselves but not this round's pool top-up, as in the YC post-money SAFE) and the round price less its discount. These depend on each other, so the app solves them together by repeating the calculation until it settles.</p>
   <h2>6. Exit payout</h2><p>Preferred classes are paid their preference (issue price × multiple) from the most senior down; equal seniority shares pro rata. What's left goes to common, options that are in the money (their exercise cash is added to the pot) and participating preferred (up to any cap). Non-participating preferred convert to common when that pays more; the app tries each class both ways until no class wants to switch. Outstanding SAFEs take the greater of their purchase amount (paid alongside the preferred) or their as-converted share at the cap; convertible notes are repaid principal plus interest before any stock, or convert if that pays more.</p>
@@ -2230,7 +2270,7 @@ function keepFocus(fn) {
 }
 
 // What the confirmation toast says after a form is saved; anything not listed says "Saved."
-const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', terminate: 'Termination recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', 'task-add': 'Reminder added.', 'fmv-add': 'Value recorded.', saveview: 'View saved.' };
+const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', terminate: 'Termination recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', 'task-add': 'Reminder added.', 'fmv-add': 'Value recorded.', saveview: 'View saved.' };
 const QUIET_FORMS = new Set(['sm-add', 'setup-parse']);
 app.addEventListener('submit', async (ev) => {
   const f = ev.target; const kind = f.dataset.form; if (!kind) return;
@@ -2321,13 +2361,13 @@ app.addEventListener('submit', async (ev) => {
     case 'pkt-new': {
       let id = d.holderId;
       if (!id) { if (!d.name.trim()) return alert('Choose a person or type a name.'); const sh = { id: uid('sh'), name: d.name.trim(), email: (d.email || '').trim(), type: 'individual', relationship: 'Founder', title: 'Co-founder', employeeId: '', costCenter: '', address: '' }; data.stakeholders.push(sh); id = sh.id; }
-      const pkt = { id: uid('pkt'), type: 'hire_cofounder', holderId: id, shares: +d.shares, price: +d.price, months: +d.months || 0, cliff: +d.cliff || 0, accel: d.accel, prior: (d.prior || 'None').trim(), date: d.date, created: new Date().toISOString(), docs: {} };
+      const pkt = { id: uid('pkt'), type: 'hire_cofounder', holderId: id, shares: +d.shares, price: +d.price, months: +d.months || 0, cliff: +d.cliff || 0, ...packetFromForm(d), prior: (d.prior || 'None').trim(), date: d.date, created: new Date().toISOString(), docs: {} };
       (data.packets || (data.packets = [])).push(pkt); save(); go('cofounder/' + pkt.id); return;
     }
     case 'pkt-issue': {
       const p = (data.packets || []).find(x => x.id === f.dataset.id); if (!p || p.txId || packetStatus(p, today()).status !== 'ready') return;
       const txId = uid('tx');
-      data.ledger.push({ id: txId, recorded: new Date().toISOString(), by: user.email, type: 'issue', date: p.date, holderId: p.holderId, classId: d.classId, shares: p.shares, price: p.price, note: 'Co-founder purchase', vesting: { months: p.months, cliff: p.cliff, accel: p.accel } });
+      data.ledger.push({ id: txId, recorded: new Date().toISOString(), by: user.email, type: 'issue', date: p.date, holderId: p.holderId, classId: d.classId, shares: p.shares, price: p.price, note: 'Co-founder purchase', vesting: { months: p.months, cliff: p.cliff, accel: p.accel || 'none', ...(p.accel && p.accel !== 'none' ? { accelPct: p.accelPct ?? 100, ...(p.accel === 'double' ? { doubleTriggerWindowMonths: p.doubleTriggerWindowMonths ?? 12, preWindowMonths: p.preWindowMonths ?? 3 } : {}) } : {}), ...(p.accelIfNotAssumed ? { accelIfNotAssumed: true } : {}) } });
       p.txId = txId; save(); render(); return;
     }
     case 'esign-url': data.esign = { url: (d.url || '').trim(), send: d.send === '1' }; save(); render(); return;
@@ -2357,7 +2397,8 @@ app.addEventListener('submit', async (ev) => {
       const reserved = st.pools.filter(p => p.classId === cls.id).reduce((a, p) => a + p.reservedTotal, 0)
         - st.grants.filter(g => poolIds.includes(g.poolId)).reduce((a, g) => a + g.exercised, 0);
       if (issued + reserved + +d.shares > cls.authorized) return err(`Not enough authorized ${cls.name}: ${num(cls.authorized - issued - reserved)} left after the plan reserve.`);
-      addTx({ type: 'issue', date: d.date, holderId: d.holderId, classId: d.classId, shares: +d.shares, price: +d.price }); break;
+      if (+d.vestMonths > 0 && (+d.vestCliff || 0) > +d.vestMonths) return err('The cliff cannot be longer than the vesting period.');
+      addTx({ type: 'issue', date: d.date, holderId: d.holderId, classId: d.classId, shares: +d.shares, price: +d.price, ...(+d.vestMonths > 0 ? { vesting: { months: +d.vestMonths, cliff: +d.vestCliff || 0, ...accelFromForm(d) } } : {}) }); break;
     }
     case 'grant': {
       if (!d.holderId) return err('Choose a stakeholder.');
@@ -2404,7 +2445,22 @@ app.addEventListener('submit', async (ev) => {
     case 'repurchase': {
       const c = deriveState(data, d.date).certs.find(x => x.id === f.dataset.id);
       if (!c || !c.restricted || !(+d.shares > 0) || +d.shares > c.unvested) return err(`Enter between 1 and ${num(c ? c.unvested || 0 : 0)} unvested shares.`);
-      addTx({ type: 'repurchase', date: d.date, certId: c.id, shares: +d.shares, ...(d.price !== '' && d.price != null ? { price: +d.price } : {}), terminated: !!d.terminated, reason: (d.reason || '').trim() }); break;
+      addTx({ type: 'repurchase', date: d.date, certId: c.id, shares: +d.shares, ...(d.price !== '' && d.price != null ? { price: +d.price } : {}), terminated: !!d.terminated, ...(d.terminated ? { terminationReason: d.terminationReason || 'other' } : {}), reason: (d.reason || '').trim() }); break;
+    }
+    case 'vest-amend': {
+      const iss = data.ledger.find(e => e.id === f.dataset.id && e.type === 'issue');
+      if (!iss) return err('Vesting terms can be edited on shares that came from an issue entry.');
+      if (!(+d.months >= 1)) return err('Vesting must last at least one month.');
+      if ((+d.cliffMonths || 0) > +d.months) return err('The cliff cannot be longer than the vesting period.');
+      const cur = deriveState(data, '9999-12-31').allCerts.find(x => x.id === iss.id);
+      addTx({ type: 'vesting_amend', date: iss.date, certId: iss.id, restricted: { vestStart: d.vestStart || iss.date, months: +d.months, cliffMonths: +d.cliffMonths || 0, every: cur?.restricted?.every || 1, ...accelFromForm(d) }, note: 'Vesting terms edited' }); break;
+    }
+    case 'cert-terminate': {
+      const c = deriveState(data, d.date).certs.find(x => x.id === f.dataset.id);
+      if (!c || !c.restricted) return err('Choose restricted shares that are outstanding on that date.');
+      if (c.restricted.terminatedOn) return err('A departure is already recorded for these shares.');
+      if (!await sure('Record this departure? Vesting stops on that date.')) return;
+      addTx({ type: 'terminate', date: d.date, certId: c.id, reason: d.reason || 'other' }); break;
     }
     case 'vt-add': {
       const t = { id: uid('vt'), name: d.name.trim(), months: +d.months, cliffMonths: +d.cliffMonths || 0, every: +d.every || 1, acceleration: d.acceleration || 'none' };

@@ -36,7 +36,19 @@ const KINDS = {
   safe: { req: { holderId: 'ref:holder', amount: 'num+' }, opt: { kind: 'enum:safe|note', cap: 'num', discount: 'frac', rate: 'frac', maturity: 'date', label: 'str', mfn: 'bool' } },
   safe_convert: { req: { safeId: 'ref:safe' }, opt: { shares: 'int+' } },
   change_of_control: { req: {}, opt: { acquirerAssumes: 'bool' } },
+  vesting_amend: { req: { certId: 'ref:cert' }, opt: { vesting: 'schedule', acceleration: 'enum:none|single|double', accelPct: 'pct', doubleTriggerWindowMonths: 'int0', preWindowMonths: 'int0', accelIfNotAssumed: 'bool' }, oneOf: ['vesting', 'acceleration'] },
 };
+// Acceleration terms use the grant field names. They only make sense together: a percent or window needs a trigger,
+// and the windows are for a double trigger (months after a sale / months before it).
+const ACCEL_FIELDS = ['accelPct', 'doubleTriggerWindowMonths', 'preWindowMonths', 'accelIfNotAssumed'];
+function accelProblem(o) {
+  const mode = o.acceleration;
+  if (mode === undefined) { const k = ACCEL_FIELDS.find(f => o[f] !== undefined); return k ? `"${k}" needs "acceleration" (single or double).` : ''; }
+  if (mode === 'none') { const k = ['accelPct', 'doubleTriggerWindowMonths', 'preWindowMonths'].find(f => o[f] !== undefined); return k ? `"${k}" does not apply when "acceleration" is none.` : ''; }
+  if (mode === 'single') { const k = ['doubleTriggerWindowMonths', 'preWindowMonths'].find(f => o[f] !== undefined); return k ? `"${k}" applies to a double trigger only.` : ''; }
+  return '';
+}
+const VESTING_ACCEL = { acceleration: 'enum:none|single|double', accelPct: 'pct', doubleTriggerWindowMonths: 'int0', preWindowMonths: 'int0', accelIfNotAssumed: 'bool' };
 export const ENTRY_TYPES = Object.keys(KINDS);
 const CERT_SOURCES = new Set(['issue', 'exercise', 'settle', 'transfer']);
 const STAKEHOLDER = { req: { id: 'id', name: 'str' }, opt: { type: 'enum:individual|entity', relationship: 'str', email: 'str', title: 'str' } };
@@ -60,7 +72,10 @@ function kindSchema(kind) {
   if (kind === 'num+') return { type: 'number', exclusiveMinimum: 0 };
   if (kind === 'frac') return { type: 'number', minimum: 0, maximum: 1, description: 'A fraction: 0.2 means 20%.' };
   if (kind.startsWith('enum:')) return { type: 'string', enum: kind.slice(5).split('|') };
-  if (kind === 'vesting') return { type: 'object', description: 'Makes the shares restricted stock that vests monthly.', required: ['months'], additionalProperties: false, properties: { months: { type: 'integer', minimum: 1 }, cliff: { type: 'integer', minimum: 0, description: 'Cliff in months, up to months.' } } };
+  if (kind === 'pct') return { type: 'integer', minimum: 1, maximum: 100, description: 'Whole percent, 1 to 100 (default 100).' };
+  const vestBase = { months: { type: 'integer', minimum: 1 }, cliff: { type: 'integer', minimum: 0, description: 'Cliff in months, up to months.' } };
+  if (kind === 'schedule') return { type: 'object', description: 'A replacement vesting schedule for the issued shares: monthly vesting from the issue date.', required: ['months'], additionalProperties: false, properties: vestBase };
+  if (kind === 'vesting') return { type: 'object', description: 'Makes the shares restricted stock that vests monthly. Optional acceleration terms use the same fields and meaning as an award grant: acceleration "single" vests accelPct of what is unvested when the company is sold; "double" also needs the holder to be terminated without cause or for good reason between preWindowMonths before and doubleTriggerWindowMonths after the sale (default 3 before, 12 after).', required: ['months'], additionalProperties: false, properties: { ...vestBase, ...Object.fromEntries(Object.entries(VESTING_ACCEL).map(([k, v]) => [k, kindSchema(v)])) } };
   if (kind.startsWith('ref:')) return { type: 'string', description: `Id of a ${kind.slice(4)} (in this company or in this payload).` };
   return {};
 }
@@ -72,6 +87,7 @@ const ENTRY_HELP = {
   issue: 'Shares issued to a holder. "vesting" makes them restricted stock.', grant: 'Option, RSU, SAR or warrant grant with a vesting schedule (months, cliffMonths, every).', exercise: 'Exercise of vested options or warrants.', settle: 'Settlement of vested RSUs into shares.',
   forfeit: 'The holder gives up unexercised awards.', terminate: 'End of service; give grantId, certId or holderId.', transfer: 'Move shares from a certificate to another holder.', cancel_cert: 'Cancel a certificate.', repurchase: 'Company buys back unvested restricted shares.',
   pool: 'Plan reserve change (positive adds shares to the reserve).', safe: 'A SAFE or convertible note.', safe_convert: 'A SAFE or note converts (record the resulting shares as an issue entry too).', change_of_control: 'A sale of the company; affects acceleration.',
+  vesting_amend: 'Records or corrects the vesting terms of earlier issued shares (certId is an issue entry): give "vesting" (a replacement monthly schedule), acceleration terms ("acceleration" single or double, "accelPct", "doubleTriggerWindowMonths", "preWindowMonths", "accelIfNotAssumed"), or both. A part you leave out keeps its earlier value. The issue entry itself is never rewritten.',
 };
 export const entrySchemas = () => ENTRY_TYPES.map(t => specSchema({ req: KINDS[t].req, opt: { ...KINDS[t].opt, note: 'str' } }, { id: kindSchema('id'), type: { type: 'string', const: t }, date: kindSchema('date') }, `${t}: ${ENTRY_HELP[t]}`));
 export const listSchemas = {
@@ -101,8 +117,16 @@ function checkFields(obj, spec, where, errs, refs) {
     else if (kind === 'num+') { if (!isNum(v) || v <= 0) e('must be a number above zero.'); }
     else if (kind === 'frac') { if (!isNum(v) || v < 0 || v > 1) e('must be a fraction between 0 and 1 (for example 0.2 for 20%).'); }
     else if (kind.startsWith('enum:')) { const opts = kind.slice(5).split('|'); if (!opts.includes(v)) e(`must be one of ${opts.join(', ')}.`); }
-    else if (kind === 'vesting') {
-      if (!isObj(v) || !isInt(v.months) || v.months <= 0 || (v.cliff !== undefined && (!isInt(v.cliff) || v.cliff < 0 || v.cliff > v.months)) || Object.keys(v).some(x => x !== 'months' && x !== 'cliff')) e('must be { months: whole number above zero, cliff?: whole number up to months }.');
+    else if (kind === 'pct') { if (!isInt(v) || v < 1 || v > 100) e('must be a whole percent from 1 to 100.'); }
+    else if (kind === 'schedule' || kind === 'vesting') {
+      const extra = kind === 'vesting' ? VESTING_ACCEL : {};
+      if (!isObj(v) || !isInt(v.months) || v.months <= 0 || (v.cliff !== undefined && (!isInt(v.cliff) || v.cliff < 0 || v.cliff > v.months)) || Object.keys(v).some(x => x !== 'months' && x !== 'cliff' && !(x in extra))) {
+        e(kind === 'vesting' ? 'must be { months: whole number above zero, cliff?: whole number up to months, acceleration?: none|single|double, accelPct?: 1-100, doubleTriggerWindowMonths?: whole number, preWindowMonths?: whole number, accelIfNotAssumed?: true|false }.' : 'must be { months: whole number above zero, cliff?: whole number up to months }.');
+      } else if (kind === 'vesting') {
+        const sub = {}; for (const f of Object.keys(extra)) if (v[f] !== undefined) sub[f] = v[f];
+        const subErrs = []; checkFields(sub, { req: {}, opt: extra }, `"${k}"`, subErrs);
+        if (subErrs.length) subErrs.forEach(m => bad(m)); else if (accelProblem(sub)) e(accelProblem(sub));
+      }
     }
     else if (kind.startsWith('ref:')) {
       const what = kind.slice(4);
@@ -175,6 +199,10 @@ export function validateStaged(input, existing = null) {
     if (!realDate(e.date)) { errs.push(`${w}: "date" must be a real date written YYYY-MM-DD.`); return; }
     const spec = { ...KINDS[e.type], req: { ...KINDS[e.type].req }, opt: { ...KINDS[e.type].opt, note: 'str' }, common: ['id', 'type', 'date'] };
     if (!checkFields(e, spec, w, errs, refs)) return;
+    if (e.type === 'vesting_amend') {
+      const ap = accelProblem(e); if (ap) { errs.push(`${w}: ${ap}`); return; }
+      if (entryInfo.get(e.certId)?.type !== 'issue') { errs.push(`${w}: "certId" must be the id of an issue entry (the shares whose vesting terms are being recorded); "${e.certId}" is ${entryInfo.get(e.certId)?.type ? 'a ' + entryInfo.get(e.certId).type + ' entry' : 'not an entry'}.`); return; }
+    }
     if (e.type === 'grant' && e.cliffMonths > e.months) { errs.push(`${w}: "cliffMonths" cannot be longer than "months".`); return; }
     const out = { ...clone(e) };
     entries.push(out);
@@ -211,6 +239,7 @@ function reconcileStaged(draft, existing, expected, errs) {
     repurchase: (e) => st.repurchases.some(r => r.id === e.id), forfeit: (e) => st.forfeits.some(f => f.id === e.id),
     safe: (e) => st.safes.some(s => s.id === e.id), safe_convert: (e) => st.safes.some(s => s.id === e.safeId && s.status === 'converted'),
   };
+  for (const e of draft.entries) if (e.type === 'vesting_amend' && !st.allCerts.some(c => c.id === e.certId && c.restricted)) row('check', `vesting_amend ${e.id} (${e.date}) had no effect: the shares it names have no vesting schedule (give a "vesting" schedule in this entry, or record one on the issue)`, 0, 1, false);
   for (const e of draft.entries) { const f = applied[e.type]; if (f && !f(e)) row('check', `${e.type} ${e.id} (${e.date}) had no effect: it is larger than what was available, vested or outstanding on that date, or its target was already used`, 0, 1, false); }
   for (const c of base.classes) { const issued = ct.classTotals[c.id] || 0; if (issued > c.authorized) row('check', `${c.name}: shares issued (${issued.toLocaleString('en-US')}) against ${c.authorized.toLocaleString('en-US')} authorized`, c.authorized, issued, false); }
   for (const p of st.pools) if (p.available < 0) row('check', `${p.name}: grants exceed the plan reserve`, 0, -p.available, false);

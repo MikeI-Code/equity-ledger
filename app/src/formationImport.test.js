@@ -569,5 +569,83 @@ await store.putMembership({ userId: await uidOf('alice@x.test'), companyId: CO_I
 r = await tool('stage_formation_record', { record: rawRecord() });
 assert(r.err, 'roles: a draft token whose member is demoted can no longer stage');
 
+
+// ======================================================================================== 12. acceleration read from the purchase agreement (synthetic text, fictional people)
+const DBL = 'If within one month before or 12 months following a Change in Control the Purchaser is involuntarily terminated without Cause or resigns for Good Reason, the Repurchase Option shall lapse as to 100% of the unvested Restricted Stock.';
+const rspaWith = (...clauses) => [...MARENT.rspa, ...clauses.map((c, i) => `${4 + i}. Acceleration. ${c}`)].join('\n');
+const readRspa = (...clauses) => F.classifyFormationFile({ name: 'RSPA for Maren Holt.pdf', text: rspaWith(...clauses), founders: record.founders });
+{
+  const d = readRspa(DBL).fields;
+  assert(d.accelerationType === 'double' && d.accelerationPct === 100 && d.accelerationAfterMonths === 12 && d.accelerationBeforeMonths === 1 && d.accelerationTriggers === 'without_cause,good_reason', 'accel extract: double trigger, 100%, 1 month before and 12 months after, without Cause and Good Reason');
+  assert(d.accelerationClause.startsWith('If within one month before or 12 months following a Change in Control') && d.accelerationClause.endsWith('unvested Restricted Stock.'), 'accel extract: the sentence it was read from is kept whole');
+  assert(d.vestingMonths === 48 && d.vestingCliff === 12 && d.shares === 5000000, 'accel extract: the rest of the agreement is read as before');
+  const s = readRspa('Upon a Change in Control, the Repurchase Option shall lapse as to 50% of the unvested Shares.').fields;
+  assert(s.accelerationType === 'single' && s.accelerationPct === 50 && s.accelerationAfterMonths === undefined && s.accelerationTriggers === undefined, 'accel extract: a single trigger with a percent and no window');
+  const w = readRspa('If within six (6) months before or eighteen (18) months following a Change of Control the Purchaser is terminated without Cause, the Repurchase Option shall lapse as to all of the unvested Shares.').fields;
+  assert(w.accelerationType === 'double' && w.accelerationPct === 100 && w.accelerationBeforeMonths === 6 && w.accelerationAfterMonths === 18 && w.accelerationTriggers === 'without_cause', 'accel extract: words with brackets, "Change of Control", only without Cause, and "all" read as 100%');
+  assert(readRspa('If within two years following a Sale of the Company the Purchaser resigns for Good Reason, the Repurchase Option shall lapse as to 25% of the unvested Shares.').fields.accelerationAfterMonths === 24, 'accel extract: years are converted to months');
+  assert(readRspa('In the event of a Change in Control the Company may assign the Repurchase Option to its successor.').fields.accelerationType === undefined && readRspa().fields.accelerationType === undefined, 'accel extract: a change in control clause that does not accelerate, and no clause at all, give nothing');
+  const nw = readRspa('If the Purchaser is terminated without Cause in connection with a Change in Control, the Repurchase Option shall lapse as to 100% of the unvested Shares.').fields;
+  const nwa = F.accelerationFromFiles(record, [{ kind: 'rspa', founderKey: 'maren holt', fields: nw }])['maren holt'];
+  assert(nw.accelerationType === 'double' && nw.accelerationAfterMonths === undefined && nwa.usable === false && /window after a change in control could not be read/.test(nwa.problem), 'accel extract: a double trigger with no readable window is not used (nothing is guessed)');
+}
+{
+  const dbl = readRspa(DBL).fields;
+  const accOf = (fields) => F.accelerationFromFiles(record, [{ kind: 'rspa', founderKey: 'maren holt', fields }]);
+  const acc = accOf(dbl);
+  assert(acc['maren holt'].usable && acc['maren holt'].terms.preWindowMonths === 1 && acc['maren holt'].terms.doubleTriggerWindowMonths === 12 && !acc['tobias quill'], 'accel map: terms in the model\'s field names, for the founder whose agreement has a clause');
+  // a ledger issuance with no vesting yet: the vesting update carries the acceleration, quoting the sentence
+  const d = ledgerWith(); const p = F.proposeFormation(record, d, { acceleration: acc });
+  const up = p.items.find((i) => i.id === 'ledger:vest:maren holt'), row = p.reconciliation.find((r) => r.name === 'Maren Holt');
+  assert(up.op.entry.type === 'vesting_amend' && up.op.entry.certId === 'tx_m1' && up.op.entry.restricted.months === 48 && up.op.entry.restricted.acceleration === 'double' && up.op.entry.restricted.accelPct === 100 && up.op.entry.restricted.doubleTriggerWindowMonths === 12 && up.op.entry.restricted.preWindowMonths === 1, 'accel propose: the vesting update carries the acceleration terms');
+  assert(up.detail.includes('Acceleration read from the purchase agreement: "If within one month before or 12 months following a Change in Control') && /ledger: no vesting \/ record: 48 months, 12-month cliff from 2024-12-31/.test(up.detail) && up.defaultOn && !up.conflict, 'accel propose: the sentence is quoted as the source, and the vesting difference reads as before');
+  assert(row.status === 'update' && /Double trigger: 100% of the unvested shares vest if the holder is let go without cause or leaves for good reason from 1 month before to 12 months after a sale/.test(row.record), 'accel propose: the comparison with the ledger shows the terms in words');
+  const ledgerLen = d.ledger.length;
+  applyChanges(d, p, { selected: [up.id], confirmed: true, by: 'o@x.test' });
+  d.ledger.push({ id: 'coc1', type: 'change_of_control', date: '2026-03-15' }, { id: 'tm1', type: 'terminate', date: '2026-08-15', certId: 'tx_m1', reason: 'without_cause' });
+  // vested at termination (2024-12-31 to 2026-08-15 is 19 whole months): floor(5,000,000 * 19 / 48) = 1,979,166; the other 3,020,834 vest at the sale's window
+  const cert = deriveState(d, '2026-09-15').certs.find((c) => c.id === 'tx_m1');
+  assert(d.ledger.length === ledgerLen + 3 && cert.vested === 5000000 && cert.accelerated === 3020834 && cert.accelReason === 'double_trigger' && d.ledger.find((e) => e.id === 'tx_m1').restricted === undefined, 'accel propose: applied, a termination without cause after the sale vests the 3,020,834 unvested shares; the original entry is untouched');
+  d.ledger.pop(); d.ledger.pop(); d.ledger.push({ id: 'tm1', type: 'terminate', date: '2026-08-15', certId: 'tx_m1', reason: 'for_cause' }, { id: 'coc1', type: 'change_of_control', date: '2026-03-15' });
+  assert(deriveState(d, '2026-09-15').certs.find((c) => c.id === 'tx_m1').vested === 1979166, 'accel propose: a termination for cause does not accelerate');
+  // the same terms on the ledger already: nothing to propose
+  const p2 = F.proposeFormation(record, d, { acceleration: acc });
+  const same = p2.items.find((i) => i.id === 'ledger:vest:maren holt');
+  assert(same.same && /including the acceleration terms/.test(same.detail) && p2.reconciliation.find((r) => r.name === 'Maren Holt').status === 'same' && !F.formationDefaultSelection(p2).includes(same.id), 'accel propose: terms already on the ledger are "already on record"');
+  // vesting already on the ledger, no acceleration: only the acceleration is proposed, as a flat amendment
+  const V = { vestStart: '2024-12-31', months: 48, cliffMonths: 12, every: 1 };
+  const d2 = ledgerWith({ vesting: V }); const p3 = F.proposeFormation(record, d2, { acceleration: acc });
+  const only = p3.items.find((i) => i.id === 'ledger:vest:maren holt');
+  assert(only.op.entry.type === 'vesting_amend' && only.op.entry.acceleration === 'double' && only.op.entry.preWindowMonths === 1 && !('restricted' in only.op.entry) && !only.conflict && p3.reconciliation.find((r) => r.name === 'Maren Holt').status === 'update' && /Record acceleration terms/.test(only.label), 'accel propose: same vesting, new acceleration: a vesting_amend with only the acceleration fields');
+  // different acceleration on the ledger: a conflict, off by default
+  const d3 = ledgerWith({ vesting: { ...V, acceleration: 'single', accelPct: 50 } }); const p4 = F.proposeFormation(record, d3, { acceleration: acc });
+  const dif = p4.items.find((i) => i.id === 'ledger:vest:maren holt');
+  assert(dif.conflict && /The ledger has: Single trigger: 50%/.test(dif.conflict) && p4.reconciliation.find((r) => r.name === 'Maren Holt').status === 'conflict' && !dif.defaultOn, 'accel propose: different terms on the ledger are a conflict, not applied by default');
+  // a founder with no issuance yet: the new issuance is restricted stock with the terms
+  const p5 = F.proposeFormation(record, blank(), { acceleration: acc });
+  const iss = p5.items.find((i) => i.id === 'ledger:issue:maren holt');
+  assert(iss.op.entry.restricted.acceleration === 'double' && iss.op.entry.restricted.preWindowMonths === 1 && iss.op.entry.restricted.months === 48 && /Double trigger: 100%/.test(iss.detail), 'accel propose: a new founder issuance carries the terms');
+  // unusable terms are reported, not applied
+  const p6 = F.proposeFormation(record, ledgerWith(), { acceleration: accOf(readRspa('If the Purchaser is terminated without Cause in connection with a Change in Control, the Repurchase Option shall lapse as to 100% of the unvested Shares.').fields) });
+  assert(p6.warnings.some((w) => /Maren Holt: .*window after a change in control could not be read/.test(w)) && !('acceleration' in p6.items.find((i) => i.id === 'ledger:vest:maren holt').op.entry.restricted), 'accel propose: a clause that cannot be read fully is a warning, not a guess');
+  assert(F.proposeFormation(record, ledgerWith(), {}).items.find((i) => i.id === 'ledger:vest:maren holt').op.entry.restricted.acceleration === undefined, 'accel propose: without agreement terms the proposal is as before');
+
+  // the checklist line
+  const all = Object.keys(PDFS);
+  const V2 = { ...V, acceleration: 'double', accelPct: 100, doubleTriggerWindowMonths: 12, preWindowMonths: 1 };
+  const over = { 'RSPA for Maren Holt.pdf': dbl };
+  const same1 = checkFor(all, over, ledgerWith({ vesting: V2 }));
+  assert(stateOf(same1, 'accel:maren holt') === 'ok' && /agree: Double trigger: 100%/.test(same1.items.find((i) => i.id === 'accel:maren holt').detail), 'accel checklist: the agreement and the ledger agree');
+  const diff1 = checkFor(all, over, ledgerWith({ vesting: V }));
+  assert(stateOf(diff1, 'accel:maren holt') === 'fail' && /The agreement says: Double trigger.*The ledger has: No acceleration\./.test(diff1.items.find((i) => i.id === 'accel:maren holt').detail), 'accel checklist: acceleration in the agreement but not on the ledger is a mismatch');
+  const diff2 = checkFor(all, over, ledgerWith({ vesting: { ...V, acceleration: 'double', accelPct: 50, doubleTriggerWindowMonths: 12, preWindowMonths: 1 } }));
+  assert(stateOf(diff2, 'accel:maren holt') === 'fail' && /The ledger has: Double trigger: 50%/.test(diff2.items.find((i) => i.id === 'accel:maren holt').detail), 'accel checklist: a different percent is a mismatch');
+  assert(stateOf(checkFor(all, over, ledgerWith()), 'accel:maren holt') === 'unknown' && stateOf(checkFor(all, over, null), 'accel:maren holt') === 'unknown', 'accel checklist: with no vesting on the ledger yet, or no ledger, the line is "?"');
+  const unread = checkFor(all, { 'RSPA for Maren Holt.pdf': readRspa('If the Purchaser is terminated without Cause in connection with a Change in Control, the Repurchase Option shall lapse as to 100% of the unvested Shares.').fields }, ledgerWith({ vesting: V }));
+  assert(stateOf(unread, 'accel:maren holt') === 'unknown' && /could not be read/.test(unread.items.find((i) => i.id === 'accel:maren holt').detail), 'accel checklist: a clause whose window could not be read is "?"');
+  const missingClause = checkFor(all, {}, ledgerWith({ vesting: V2 }));
+  assert(stateOf(missingClause, 'accel:maren holt') === 'fail' && /no acceleration clause could be read/.test(missingClause.items.find((i) => i.id === 'accel:maren holt').detail), 'accel checklist: acceleration on the ledger that the agreement does not show is a mismatch');
+  assert(!checkFor(all, {}, ledgerWith({ vesting: V })).items.some((i) => i.id.startsWith('accel:')) && !checkFor(all).items.some((i) => i.id.startsWith('accel:')), 'accel checklist: no line when neither side has acceleration');
+}
 if (failed) { console.error(`\n${failed} FAILED`); process.exit(1); }
 console.log('\nall formation import tests passed');

@@ -651,6 +651,112 @@ console.log('pro-rata checks ok');
   assert(dl(pre('2025-01-15'), '2025-01-20').some(x => x.date === '2025-04-15' && /pre-sale/.test(x.title)), 'deadlines show the end of the pre-sale protection period');
   console.log('acceleration checks ok');
 }
+// ---------- Founder restricted stock: acceleration terms on an issue, and set or changed by vesting_amend ----------
+{
+  const M = await import('./model.js');
+  const c = { id: 'c1', name: 'Common', kind: 'common', prefix: 'CS', authorized: 10000000, issuePrice: 0.0001 };
+  const base = () => ({ company: { name: 'T', state: 'Delaware', incorporated: '2024-01-15' }, stakeholders: [{ id: 'h1', name: 'Ann' }], classes: [c], pools: [], ledger: [], fmvs: [] });
+  // 4,800 founder shares bought 2024-02-15, vesting 100 a month over 48 months from the purchase date, no cliff
+  const ACC = { acceleration: 'double', accelPct: 100, doubleTriggerWindowMonths: 12, preWindowMonths: 1 };
+  const fnd = (vesting, extra = []) => { const d = base(); d.ledger.push({ id: 'i1', type: 'issue', date: '2024-02-15', holderId: 'h1', classId: 'c1', shares: 4800, price: 0.0001, vesting: { months: 48, cliff: 0, ...vesting } }, ...extra); return d; };
+  const coc = (date = '2025-02-15') => ({ id: 'coc1', type: 'change_of_control', date, note: 'Acquired' });
+  const tm = (date, reason, id = 'tm1') => ({ id, type: 'terminate', date, certId: 'i1', ...(reason ? { reason } : {}) });
+  const rp = (date, more = {}) => ({ id: 'rp1', type: 'repurchase', date, certId: 'i1', ...more });
+  const C = (d, date) => M.deriveState(d, date).certs[0];
+
+  // no acceleration terms: a sale changes nothing
+  assert(C(fnd({}, [coc()]), '2025-03-15').vested === 1300 && C(fnd({}, [coc()]), '2025-03-15').accelerated === 0, 'founder stock without terms is not accelerated by a sale');
+  // single trigger (the issue's vesting block names the terms, with the same field names as a grant)
+  let s = C(fnd({ acceleration: 'single' }, [coc()]), '2025-03-15');
+  assert(s.vested === 4800 && s.accelerated === 3600 && s.accelReason === 'single_trigger' && s.accelDate === '2025-02-15', 'single trigger 100%: the 3,600 unvested shares at the sale (1,200 had vested) vest at once');
+  s = C(fnd({ acceleration: 'single' }, [coc()]), '2025-02-14');
+  assert(s.vested === 1100 && s.accelerated === 0, 'single trigger: nothing before the sale');
+  // partial percent: half of the 3,600 unvested at the sale; the rest keeps vesting monthly
+  s = C(fnd({ acceleration: 'single', accelPct: 50 }, [coc()]), '2025-02-15');
+  assert(s.vested === 3000 && s.accelerated === 1800 && s.unvested === 1800, 'single trigger 50%: 1,200 + 1,800 vested on the sale date');
+  assert(C(fnd({ acceleration: 'single', accelPct: 50 }, [coc()]), '2025-03-15').vested === 3100, 'single trigger 50%: the rest keeps vesting on schedule');
+  // a holder who left before the sale gets no single-trigger acceleration
+  s = C(fnd({ acceleration: 'single' }, [tm('2024-09-15', 'without_cause'), coc()]), '2025-03-15');
+  assert(s.vested === 700 && s.accelerated === 0, 'single trigger: someone who already left is not accelerated');
+
+  // double trigger, 100%, 12 months after / 1 month before: the founder agreement example
+  s = C(fnd(ACC, [coc(), tm('2025-08-15', 'without_cause')]), '2025-09-15');
+  assert(s.vested === 4800 && s.unvested === 0 && s.accelerated === 3000 && s.accelReason === 'double_trigger' && s.accelDate === '2025-08-15', 'double trigger: termination without cause inside the window vests the 3,000 still unvested (1,800 vested at termination)');
+  s = C(fnd(ACC, [coc(), tm('2025-08-15', 'good_reason')]), '2025-09-15');
+  assert(s.vested === 4800 && s.accelerated === 3000, 'double trigger: good reason qualifies too');
+  assert(C(fnd(ACC, [coc(), tm('2025-08-15', 'without_cause')]), '2025-07-15').vested === 1700, 'double trigger: nothing accelerates before the termination');
+  assert(C(fnd(ACC, [coc()]), '2025-06-15').vested === 1600 && C(fnd(ACC, [coc()]), '2025-06-15').accelerated === 0, 'double trigger: a sale alone does not accelerate');
+  s = C(fnd(ACC, [coc(), tm('2026-02-15', 'without_cause')]), '2026-03-15');
+  assert(s.vested === 4800 && s.accelerated === 2400, 'double trigger: the last day of the 12-month window still counts (2,400 vested by then)');
+  s = C(fnd(ACC, [coc(), tm('2026-03-15', 'without_cause')]), '2026-04-15');
+  assert(s.vested === 2500 && s.unvested === 2300 && s.accelerated === 0, 'double trigger: termination after the window does not accelerate');
+  // a termination before the sale, inside the 1-month pre-window
+  s = C(fnd(ACC, [tm('2025-01-20', 'without_cause'), coc()]), '2025-03-15');
+  assert(s.vested === 4800 && s.accelerated === 3700 && s.accelDate === '2025-02-15', 'termination 26 days before the sale: the 3,700 unvested (1,100 vested at termination) vest on the sale date');
+  s = C(fnd(ACC, [tm('2025-01-20', 'without_cause'), coc()]), '2025-02-01');
+  assert(s.vested === 1100 && s.shares === 4800 && s.pendingUntil === '2025-02-20', 'before any sale the unvested shares are held until the pre-window ends');
+  s = C(fnd(ACC, [tm('2025-01-15', 'without_cause'), coc()]), '2025-03-15');
+  assert(s.vested === 4800 && s.accelerated === 3700, 'termination exactly one month before the sale still counts');
+  s = C(fnd(ACC, [tm('2025-01-10', 'without_cause'), coc()]), '2025-03-15');
+  assert(s.vested === 1000 && s.accelerated === 0, 'termination more than a month before the sale does not accelerate');
+  // for cause or resignation never accelerates
+  for (const r of ['for_cause', 'resignation', 'other']) {
+    s = C(fnd(ACC, [coc(), tm('2025-08-15', r)]), '2025-09-15');
+    assert(s.vested === 1800 && s.unvested === 3000 && s.accelerated === 0, `double trigger: ${r} does not accelerate`);
+  }
+  // partial percent on a double trigger: 25% of the 3,000 unvested at termination
+  s = C(fnd({ ...ACC, accelPct: 25 }, [coc(), tm('2025-08-15', 'without_cause')]), '2025-09-15');
+  assert(s.vested === 2550 && s.accelerated === 750 && s.unvested === 2250, 'double trigger 25%: 1,800 + 750 vested');
+  // a shorter window excludes a later termination (6 months after the sale: the window ends 2025-08-15)
+  assert(C(fnd({ ...ACC, doubleTriggerWindowMonths: 6 }, [coc(), tm('2025-08-16', 'without_cause')]), '2025-09-15').accelerated === 0 && C(fnd({ ...ACC, doubleTriggerWindowMonths: 6 }, [coc(), tm('2025-08-15', 'without_cause')]), '2025-09-15').accelerated === 3000, 'the window length comes from the terms');
+
+  // repurchase of unvested shares respects the accelerated vesting
+  s = M.deriveState(fnd(ACC, [coc(), tm('2025-08-15', 'without_cause'), rp('2025-08-16')]), '2025-09-15');
+  assert(s.repurchases.length === 0 && s.certs[0].shares === 4800, 'nothing is left to repurchase after a double trigger');
+  s = M.deriveState(fnd(ACC, [tm('2025-01-20', 'without_cause'), coc(), rp('2025-03-01')]), '2025-04-15');
+  assert(s.repurchases.length === 0 && s.certs[0].shares === 4800, 'nothing is left to repurchase after a termination in the pre-window followed by the sale');
+  s = M.deriveState(fnd(ACC, [tm('2025-01-20', 'without_cause'), rp('2025-02-01'), coc()]), '2025-03-15');
+  assert(s.repurchases.length === 0 && s.certs[0].vested === 4800, 'a repurchase attempted while the pre-window is open is held, and the later sale vests everything');
+  s = M.deriveState(fnd(ACC, [tm('2025-01-20', 'without_cause'), rp('2025-03-01')]), '2025-04-15');
+  assert(s.repurchases.length === 1 && s.repurchases[0].shares === 3700 && s.certs[0].shares === 1100, 'with no sale in the pre-window the 3,700 unvested shares can be repurchased');
+  s = M.deriveState(fnd({ ...ACC, accelPct: 25 }, [coc(), tm('2025-08-15', 'without_cause'), rp('2025-09-01')]), '2025-10-15');
+  assert(s.repurchases.length === 1 && s.repurchases[0].shares === 2250 && s.certs[0].shares === 2550, 'partial acceleration: only the 2,250 shares still unvested are repurchased');
+  s = M.deriveState(fnd(ACC, [coc(), tm('2025-08-15', 'for_cause'), rp('2025-09-01')]), '2025-10-15');
+  assert(s.repurchases.length === 1 && s.repurchases[0].shares === 3000 && Math.abs(s.repurchases[0].amount - 0.3) < 1e-9 && s.certs[0].shares === 1800, 'for cause: the 3,000 unvested shares are repurchased at the price paid');
+  s = M.deriveState(fnd(ACC, [coc(), rp('2025-08-15', { terminated: true, terminationReason: 'good_reason' })]), '2025-09-15');
+  assert(s.repurchases.length === 0 && s.certs[0].vested === 4800, 'a termination recorded with the repurchase counts for acceleration');
+
+  // vesting_amend sets acceleration on an issue that had none (flat fields, as the MCP tool stages them)
+  const am = (more, date = '2024-03-01', id = 'va1') => ({ id, type: 'vesting_amend', date, certId: 'i1', ...more });
+  s = C(fnd({}, [am(ACC), coc(), tm('2025-08-15', 'without_cause')]), '2025-09-15');
+  assert(s.vested === 4800 && s.accelerated === 3000 && s.restricted.months === 48 && s.restricted.preWindowMonths === 1, 'vesting_amend with only acceleration keeps the issue schedule and adds the terms');
+  assert(C(fnd({}, [am(ACC, '2025-06-01'), coc()]), '2025-03-15').vested === 1300, 'an amendment dated after the as-of date has not taken effect');
+  // a vesting block inside the amendment, and a full restricted block (the formation import shape)
+  s = C(fnd({}, [am({ vesting: { months: 24, cliff: 0, acceleration: 'single' } }), coc()]), '2025-02-15');
+  assert(s.vested === 4800 && s.restricted.months === 24, 'vesting_amend with a vesting block replaces the schedule and can carry the terms');
+  s = C(fnd({}, [am({ restricted: { vestStart: '2024-02-15', months: 48, cliffMonths: 12, every: 1, ...ACC } }), coc(), tm('2025-08-15', 'without_cause')]), '2025-09-15');
+  assert(s.vested === 4800 && s.restricted.cliffMonths === 12 && s.accelerated === 3000, 'vesting_amend with a restricted block carries acceleration terms too');
+  // a vesting-only amendment leaves the issue acceleration alone; a later amendment changes it; "none" clears it
+  s = C(fnd({ acceleration: 'single' }, [am({ vesting: { months: 24, cliff: 0 } }), coc()]), '2025-02-15');
+  assert(s.vested === 4800 && s.restricted.months === 24 && s.restricted.acceleration === 'single', 'an amendment that names only the schedule keeps the issue acceleration');
+  s = C(fnd({ acceleration: 'single' }, [am({ acceleration: 'double', preWindowMonths: 1 }), am({ acceleration: 'single', accelPct: 50 }, '2024-04-01', 'va2'), coc()]), '2025-02-15');
+  assert(s.vested === 3000 && s.restricted.accelPct === 50 && s.restricted.acceleration === 'single', 'the latest amendment carrying acceleration wins');
+  s = C(fnd({ acceleration: 'single' }, [am({ acceleration: 'none' }), coc()]), '2025-03-15');
+  assert(s.vested === 1300 && s.accelerated === 0 && s.restricted.acceleration === 'none', 'an amendment can remove acceleration');
+  // the original entry is never rewritten
+  const dAm = fnd({}, [am(ACC)]);
+  M.deriveState(dAm, '2025-01-01');
+  assert(!('acceleration' in dAm.ledger[0].vesting), 'deriving state leaves the ledger entries untouched');
+  // a transfer carries the terms along
+  const dT = fnd(ACC, [{ id: 'tr1', type: 'transfer', date: '2024-06-01', certId: 'i1', toHolderId: 'h1', shares: 2400 }, coc()]);
+  assert(M.deriveState(dT, '2025-03-15').certs.every(x => x.restricted && x.restricted.acceleration === 'double' && x.restricted.preWindowMonths === 1), 'a transferred certificate keeps the acceleration terms');
+
+  // plain-English summary
+  assert(M.describeAcceleration(ACC) === 'Double trigger: 100% of the unvested shares vest if the holder is let go without cause or leaves for good reason from 1 month before to 12 months after a sale of the company', 'describeAcceleration: double trigger');
+  assert(M.describeAcceleration({ acceleration: 'single', accelPct: 50 }) === 'Single trigger: 50% of the unvested shares vest on a sale of the company' && M.describeAcceleration({}) === 'No acceleration' && M.describeAcceleration({ accel: 'single' }).startsWith('Single trigger: 100%'), 'describeAcceleration: single, none and the packet field name');
+  assert(M.describeAcceleration({ acceleration: 'double', preWindowMonths: 0, doubleTriggerWindowMonths: 6, accelIfNotAssumed: true }).endsWith('within 6 months after a sale of the company; everything unvested vests if the buyer does not take over the award'), 'describeAcceleration: no pre-window, not assumed');
+  console.log('founder acceleration checks ok');
+}
 // ---------- Calendar dates don't depend on the computer's time zone (run under several by run-tests.js) ----------
 {
   const { monthsBetween, addMonths, addDays, todayLocal } = await import('./model.js');
