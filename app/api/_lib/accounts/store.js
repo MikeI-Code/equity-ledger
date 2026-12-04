@@ -22,7 +22,7 @@ const mkey = (userId, companyId) => userId + '|' + companyId;
 export class ConflictError extends Error { constructor(m) { super(m); this.conflict = true; } }
 
 export class MemoryAccountStore {
-  constructor() { this.d = { users: {}, sessions: {}, tickets: {}, companies: {}, memberships: {}, data: {}, versions: {}, invites: {}, audit: [], mcpTokens: {}, pending: {} }; }
+  constructor() { this.d = { users: {}, sessions: {}, tickets: {}, companies: {}, memberships: {}, data: {}, versions: {}, invites: {}, audit: [], mcpTokens: {}, pending: {}, documents: {} }; }
   _changed() {}
   // users
   async getUser(id) { return clone(this.d.users[id] || null); }
@@ -52,6 +52,7 @@ export class MemoryAccountStore {
     for (const [k, i] of Object.entries(this.d.invites)) if (i.companyId === id) delete this.d.invites[k];
     for (const [k, t] of Object.entries(this.d.mcpTokens)) if (t.companyId === id) delete this.d.mcpTokens[k];
     for (const [k, p] of Object.entries(this.d.pending)) if (p.companyId === id) delete this.d.pending[k];
+    for (const [k, d] of Object.entries(this.d.documents || {})) if (d.companyId === id) delete this.d.documents[k];
     this._changed();
   }
   async firstCompanyId() { return Object.values(this.d.companies).sort((a, b) => a.createdAt - b.createdAt)[0]?.id || null; }
@@ -93,6 +94,11 @@ export class MemoryAccountStore {
   async getPending(companyId, id) { const p = this.d.pending[id]; return p && p.companyId === companyId ? clone(p) : null; }
   async listPending(companyId) { return Object.values(this.d.pending).filter(p => p.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
   async deletePending(companyId, id) { const p = this.d.pending[id]; if (p && p.companyId === companyId) { delete this.d.pending[id]; this._changed(); return true; } return false; }
+  // uploaded documents: one row per file with two ciphertexts, the file and its record (schema in server/migrations/006_documents.sql)
+  async putDocument(d) { (this.d.documents || (this.d.documents = {}))[d.id] = clone(d); this._changed(); }
+  async getDocument(companyId, id) { const d = (this.d.documents || {})[id]; return d && d.companyId === companyId ? clone(d) : null; }
+  async listDocuments(companyId) { return Object.values(this.d.documents || {}).filter(d => d.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
+  async deleteDocument(companyId, id) { const d = (this.d.documents || {})[id]; if (d && d.companyId === companyId) { delete this.d.documents[id]; this._changed(); return true; } return false; }
   // audit
   async addAudit(a) { this.d.audit.push(clone(a)); if (this.d.audit.length > 50000) this.d.audit.splice(0, 10000); this._changed(); }
   async listAudit(companyId, limit = 100) { return this.d.audit.filter(a => a.companyId === companyId).slice(-limit).reverse().map(clone); }
@@ -212,6 +218,25 @@ export class PgAccountStore {
   async getPending(companyId, id) { const r = await this.q('SELECT * FROM mcp_pending_imports WHERE company_id=$1 AND id=$2', [companyId, id]); return this._pending(r.rows[0]) || null; }
   async listPending(companyId) { const r = await this.q('SELECT * FROM mcp_pending_imports WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => this._pending(x)); }
   async deletePending(companyId, id) { const r = await this.q('DELETE FROM mcp_pending_imports WHERE company_id=$1 AND id=$2', [companyId, id]); return r.rowCount === 1; }
+  // uploaded documents (schema in server/migrations/006_documents.sql). One row per file: the file and its record are separate ciphertexts.
+  _doc(x) {
+    if (!x) return null;
+    const blob = (p) => x[p + '_ciphertext'] == null ? null : { ciphertext: b64(x[p + '_ciphertext']), iv: b64(x[p + '_iv']), tag: b64(x[p + '_tag']), keyId: x[p + '_key_id'] };
+    return { id: x.id, companyId: x.company_id, size: x.size, mime: x.mime, createdAt: ms(x.created_at), updatedAt: ms(x.updated_at), file: blob('file'), rec: blob('rec') };
+  }
+  async putDocument(d) {
+    const f = d.file || {}, r = d.rec || {};
+    await this.q(`INSERT INTO company_documents (id, company_id, size, mime, created_at, updated_at, file_ciphertext, file_iv, file_tag, file_key_id, rec_ciphertext, rec_iv, rec_tag, rec_key_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+      ON CONFLICT (id) DO UPDATE SET size=EXCLUDED.size, mime=EXCLUDED.mime, updated_at=EXCLUDED.updated_at,
+        file_ciphertext=EXCLUDED.file_ciphertext, file_iv=EXCLUDED.file_iv, file_tag=EXCLUDED.file_tag, file_key_id=EXCLUDED.file_key_id,
+        rec_ciphertext=EXCLUDED.rec_ciphertext, rec_iv=EXCLUDED.rec_iv, rec_tag=EXCLUDED.rec_tag, rec_key_id=EXCLUDED.rec_key_id
+      WHERE company_documents.company_id = EXCLUDED.company_id`,
+      [d.id, d.companyId, d.size, d.mime, ts(d.createdAt), ts(d.updatedAt), buf(f.ciphertext), buf(f.iv), buf(f.tag), f.keyId ?? null, buf(r.ciphertext), buf(r.iv), buf(r.tag), r.keyId ?? null]);
+  }
+  async getDocument(companyId, id) { const r = await this.q('SELECT * FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return this._doc(r.rows[0]); }
+  async listDocuments(companyId) { const r = await this.q('SELECT * FROM company_documents WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => this._doc(x)); }
+  async deleteDocument(companyId, id) { const r = await this.q('DELETE FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return r.rowCount === 1; }
   // audit
   async addAudit(a) { await this.q('INSERT INTO audit_log (company_id, user_id, action, detail, at) VALUES ($1,$2,$3,$4,$5)', [a.companyId || null, a.userId || null, a.action, JSON.stringify(a.detail || {}), ts(a.at)]); }
   async listAudit(companyId, limit = 100) { const r = await this.q('SELECT company_id, user_id, action, detail, at FROM audit_log WHERE company_id=$1 ORDER BY id DESC LIMIT $2', [companyId, limit]); return r.rows.map(x => ({ companyId: x.company_id, userId: x.user_id, action: x.action, detail: x.detail, at: ms(x.at) })); }

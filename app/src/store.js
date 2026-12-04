@@ -114,6 +114,25 @@ export const pendingImports = (id) => api('GET', `${co(id)}/imports`);
 export const pendingImport = (id, importId) => api('GET', `${co(id)}/imports/${encodeURIComponent(importId)}`);
 export const acceptPendingImport = (id, importId) => api('POST', `${co(id)}/imports/${encodeURIComponent(importId)}/accept`, {});
 export const discardPendingImport = (id, importId) => api('DELETE', `${co(id)}/imports/${encodeURIComponent(importId)}`);
+// Uploaded documents (Documents > Import a document), encrypted per company on the server. The file goes up raw, the record as JSON.
+export const docList = (id) => api('GET', `${co(id)}/documents`);
+export const docGet = (id, docId) => api('GET', `${co(id)}/documents/${encodeURIComponent(docId)}`);
+export const docPutRecord = (id, docId, record) => api('PUT', `${co(id)}/documents/${encodeURIComponent(docId)}`, { record });
+export const docDelete = (id, docId) => api('DELETE', `${co(id)}/documents/${encodeURIComponent(docId)}`);
+export async function docPutFile(id, docId, bytes) {
+  let res;
+  try { res = await fetch(API() + `${co(id)}/documents/${encodeURIComponent(docId)}/file`, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/octet-stream' }, body: bytes }); }
+  catch { throw new ApiError(0, 'offline', 'Cannot reach the server. Check your connection.'); }
+  let out = {}; try { out = await res.json(); } catch { /* empty */ }
+  if (!res.ok) throw new ApiError(res.status, out?.error?.code || 'error', out?.error?.message || `Upload failed (${res.status})`);
+  return out;
+}
+export async function docFile(id, docId) {
+  let res;
+  try { res = await fetch(API() + `${co(id)}/documents/${encodeURIComponent(docId)}/file`, { credentials: 'same-origin' }); } catch { throw new ApiError(0, 'offline', 'Cannot reach the server. Check your connection.'); }
+  if (!res.ok) throw new ApiError(res.status, 'error', `Download failed (${res.status})`);
+  return { blob: await res.blob(), filename: (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'document' };
+}
 export const inspectInvite = (token) => api('POST', '/invites/inspect', { token });
 export async function acceptInvite(token) { const r = await api('POST', '/invites/accept', { token }); await refreshCompanies(); await selectCompany(r.company.id); return r.company; }
 export const listSessions = () => api('GET', '/sessions');

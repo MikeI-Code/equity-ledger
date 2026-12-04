@@ -11,6 +11,9 @@ import { REPORTS, REPORT_CATEGORIES, runReport } from './reports.js';
 import { renderBuilder, applyChange, runCustom, toCSV, newDef, saveDef, isBuilderDef } from './reportBuilder.js';
 import { downloadOCF } from './ocf.js';
 import { openOcfImport } from './ocfImportUi.js';
+import { openDocImport, openDocDetails } from './docImportUi.js';
+import { createDocStore } from './docStore.js';
+import { exportableData, maskEin } from './docSensitive.js';
 import { applyDraftToData } from './pendingImport.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm } from './portalAdmin.js';
 import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport } from './store.js';
@@ -363,32 +366,7 @@ function onboardingView() {
 const COUNTRIES = ['United States', 'Canada', 'United Kingdom', 'Singapore', 'India', 'Cayman Islands', 'British Virgin Islands', 'Other'];
 const CURRENCIES = ['USD', 'CAD', 'GBP', 'EUR', 'SGD', 'INR'];
 const ENTITY_TYPES = ['C Corp', 'S Corp', 'LLC', 'Public benefit corporation', 'Private limited company', 'Other'];
-const setupUi = { parsed: null, text: '', ocr: null };
-// Scanned certificate: read the chosen PDF or image in the browser (pdf.js text layer, OCR for image pages) and put
-// the text in the box for review. Nothing is uploaded; the OCR engine and its language data are served from this app.
-function paintOcr() {
-  const el = app.querySelector('[data-ocr-status]'); if (!el) return;
-  const o = setupUi.ocr;
-  el.hidden = !o;
-  if (!o) return;
-  el.innerHTML = `<span>${esc(o.msg)}${o.pct != null ? ` ${o.pct}%` : ''}</span> ${o.pct != null ? `<progress max="100" value="${o.pct}"></progress> ` : ''}${o.busy ? '<button type="button" class="btn small" data-act="setup-ocr-cancel">Cancel</button>' : ''}`;
-}
-async function readCertificateFile(file) {
-  if (!file || setupUi.ocr?.busy) return;
-  const ctl = new AbortController();
-  setupUi.ocr = { busy: true, msg: 'Starting…', pct: null, ctl }; paintOcr();
-  try {
-    const { extractText } = await import('./ocr.js');
-    const { text, pages } = await extractText(file, { signal: ctl.signal, onProgress: (p) => { setupUi.ocr = { ...setupUi.ocr, msg: p.message, pct: p.pct }; paintOcr(); } });
-    const ocrPages = pages.filter(p => p.source === 'ocr').length;
-    setupUi.text = text.trim();
-    setupUi.ocr = { busy: false, msg: text.trim() ? `Done: ${pages.length} page${pages.length === 1 ? '' : 's'} read${ocrPages ? ` (${ocrPages} by text recognition)` : ''}. Check the text below for mistakes, then press Read the certificate.` : 'No text could be read from that file.', pct: null };
-    const ta = app.querySelector('[data-form="setup-parse"] textarea'); if (ta) ta.value = setupUi.text;
-  } catch (e) {
-    setupUi.ocr = { busy: false, msg: e?.name === 'AbortError' ? 'Cancelled.' : 'Could not read that file: ' + (e?.message || e), pct: null };
-  }
-  paintOcr();
-}
+const setupUi = { parsed: null, text: '' };
 function companySetup(step) {
   const steps = SETUP_STEPS.map(([k]) => k);
   const cur = steps.includes(step) ? step : 'company';
@@ -414,7 +392,7 @@ function companySetup(step) {
       <button class="btn primary">Save details</button></form>
     <details class="card inset" ${p ? 'open' : ''}><summary>Fill in from your certificate of incorporation</summary>
       <p class="muted">Paste the text of the certificate, or choose a scanned copy below. The name, state, share classes, authorized shares and par value are read from it; you confirm before anything is saved.</p>
-      <form class="stack" data-form="setup-parse"><label>A scanned copy? Choose a PDF, PNG or JPG and its text is read in your browser. The file is not uploaded anywhere.<input type="file" data-ocr-file accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"></label><div class="muted" data-ocr-status role="status" ${setupUi.ocr ? '' : 'hidden'}></div><textarea name="text" rows="10" required placeholder="The name of this corporation is …">${esc(setupUi.text)}</textarea><button class="btn">Read the certificate</button></form>
+      <form class="stack" data-form="setup-parse"><label>A scanned copy? Choose a PDF, PNG or JPG. Its text is read in your browser, you check what was found, and the original is filed under Documents.<input type="file" data-ocr-file accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"></label><textarea name="text" rows="10" required placeholder="The name of this corporation is …">${esc(setupUi.text)}</textarea><button class="btn">Read the certificate</button></form>
       ${p ? `<div class="scroll"><table><tbody><tr><th>Name</th><td>${esc(p.name) || '<span class="muted">not found</span>'}</td></tr><tr><th>State</th><td>${esc(p.state) || '<span class="muted">not found</span>'}</td></tr><tr><th>Total authorized</th><td>${p.totalAuthorized ? num(p.totalAuthorized) : '<span class="muted">not found</span>'}</td></tr>${p.classes.map(k => `<tr><th>${esc(k.name)}</th><td>${num(k.authorized)} authorized${k.par != null ? `, par ${price(k.par)}` : ''}</td></tr>`).join('')}</tbody></table></div>
         <div class="row"><button class="btn primary" data-act="setup-apply">Use these details</button><button class="btn ghost" data-act="setup-discard">Discard</button></div>` : ''}</details>`;
   } else if (cur === 'admin') {
@@ -1735,6 +1713,7 @@ function documents() {
     <form class="row" data-form="comp-input"><label class="asof">Tax year <input name="year" type="number" min="2000" max="2100" value="${comp.year}"></label>${f3921.length ? '<button type="button" class="btn small" data-act="f3921-csv">All rows (CSV)</button>' : ''}</form>
     ${f3921.length ? `<table><thead><tr><th>Employee</th><th>Grant</th><th>Exercised</th><th class="r">Shares</th><th></th></tr></thead><tbody>${f3921.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.exerciseDate}</td><td class="r">${num(r.shares)}</td><td>${btn('3921', i, 'Employee statement')}</td></tr>`).join('')}</tbody></table>` : `<p class="muted">No ISO exercises in ${comp.year}.</p>`}</section>
   <section class="card scroll"><h2>Your agreements</h2>${saved.length ? `<table><thead><tr><th>Document</th><th>Template</th><th>Created</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${saved.map(d => `<tr><td>${esc(d.title)}</td><td>${esc(TEMPLATES.find(t => t.id === d.templateId)?.name || '')}</td><td>${(d.created || '').slice(0, 10)}</td><td>${sigOf('template', d.id, d.templateId)}</td><td>${btn('saved', d.id)} ${sendBtn('template', d.templateId, d.id)} ${rowMenu(d.title, `${withSig(sendBtn('template', d.templateId, d.id, true), 'template', d.id, d.templateId)}<a class="menu-item" role="menuitem" href="#/template/${d.templateId}?doc=${d.id}">Edit terms</a><div class="menu-sep"></div><button type="button" class="menu-item danger" role="menuitem" data-act="doc-del" data-id="${d.id}">Delete</button>`)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Agreements you create from <a href="#/templates">templates</a> are kept here.</p>'}</section>
+  ${uploadsSection()}
   ${signaturesSection()}`;
 }
 
@@ -1789,7 +1768,7 @@ function entityView() {
   <div class="kpis">${kpi('Good standing', p.goodStanding ? 'Yes' : 'At risk')}${kpi('Registered agent', AGENT_STATUS[p.agent.status])}${kpi('Agent plan renews', p.agent.renewsOn || '—')}${kpi('Incorporation anniversary', p.anniversary || '—')}</div>
   <section class="card"><div class="row between"><h2>Details</h2>${edit === 'details' ? '' : `<a class="btn small" href="#/${withQuery('entity', { edit: 'details' })}">Edit</a>`}</div>
   ${edit === 'details' ? `<form class="grid-form" data-form="entity"><label>Legal name<input name="name" value="${esc(c.name)}" required></label><label>Entity type<select name="entityType">${['C corporation', 'S corporation', 'LLC', 'Public benefit corporation'].map(t => `<option ${(c.entityType || 'C corporation') === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>State of incorporation<input name="state" value="${esc(c.state)}"></label><label>State file number<input name="fileNumber" value="${esc(c.fileNumber || '')}"></label><label>Incorporated<input name="incorporated" type="date" value="${c.incorporated || ''}"></label><label>Federal tax ID (EIN)<input name="ein" value="${esc(c.ein || '')}" placeholder="12-3456789"></label><label>Representative<input name="representative" value="${esc(c.representative || '')}"></label><label>Company phone<input name="phone" value="${esc(c.phone || '')}"></label><label>Company address<input name="address" value="${esc(c.address || '')}"></label><button class="btn primary">Save</button> <a class="btn ghost" href="#/entity">Cancel</a></form>`
-  : `<table class="kv"><tbody>${row('Legal name', c.name)}${row('Entity type', `${c.state ? c.state + ' ' : ''}${c.entityType || 'C corporation'}`)}${row('State file number', c.fileNumber)}${row('Incorporated', c.incorporated)}${row('Federal tax ID (EIN)', c.ein)}${row('Representative', c.representative)}${row('Company phone', c.phone)}${row('Company address', c.address)}</tbody></table>`}</section>
+  : `<table class="kv"><tbody>${row('Legal name', c.name)}${row('Entity type', `${c.state ? c.state + ' ' : ''}${c.entityType || 'C corporation'}`)}${row('State file number', c.fileNumber)}${row('Incorporated', c.incorporated)}${row('Federal tax ID (EIN)', c.ein ? maskEin(c.ein) : '')}${row('Tax classification', c.taxForm)}${row('Representative', c.representative)}${row('Company phone', c.phone)}${row('Company address', c.address)}</tbody></table>`}</section>
   <section class="card"><div class="row between"><h2>Registered agent <span class="tag ${AGENT_TAG[p.agent.status]}">${AGENT_STATUS[p.agent.status]}</span></h2>${edit === 'agent' ? '' : `<a class="btn small" href="#/${withQuery('entity', { edit: 'agent' })}">Manage</a>`}</div>
   <p class="muted">A registered agent with an address in the state of incorporation receives lawsuits and government notices and forwards them to the representative. Without one the company falls out of good standing.${p.agent.renewsOn ? ` The plan renews automatically each year 28 days before the incorporation anniversary; next on ${p.agent.renewsOn}.` : ''}</p>
   ${edit === 'agent' ? `<form class="grid-form" data-form="agent"><label>Agent name<input name="name" value="${esc(a.name || '')}"></label><label>Agent address<input name="address" value="${esc(a.address || '')}"></label><label>Plan paid through<input name="through" type="date" value="${a.through || ''}"></label><button class="btn primary">Save</button> <a class="btn ghost" href="#/entity">Cancel</a></form>`
@@ -1936,7 +1915,7 @@ function settings() {
   <section class="card"><h2>Equity plans</h2><table><thead><tr><th>Plan</th><th class="r">Reserved</th><th class="r">Granted</th><th class="r">Returned</th><th class="r">Available</th></tr></thead><tbody>
   ${st.pools.map(p => `<tr><td>${esc(p.name)}</td><td class="r">${num(p.reservedTotal)}</td><td class="r">${num(p.granted)}</td><td class="r">${num(p.returned)}</td><td class="r">${num(p.available)}</td></tr>`).join('')}</tbody></table>
   ${protectiveNote(st, ['pool'])}<form class="grid-form" data-form="poolinc"><label>Plan<select name="poolId">${data.pools.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><label>Add shares to reserve<input name="shares" type="number" min="1" required></label><label>Board approval date<input name="date" type="date" value="${today()}"></label><button class="btn">Increase reserve</button></form></section>
-  <section class="card"><h2>Data</h2><div class="row"><button class="btn" data-act="export">Export all data (JSON)</button><label class="btn">Import JSON<input type="file" accept="application/json" data-import hidden></label><button class="btn danger" data-act="reset">Delete company data</button></div></section>`;
+  <section class="card"><h2>Data</h2><div class="row"><button class="btn" data-act="export">Export all data (JSON)</button><button class="btn" data-act="export-sensitive" title="The default export leaves the tax ID out">Export including tax ID</button><label class="btn">Import JSON<input type="file" accept="application/json" data-import hidden></label><button class="btn danger" data-act="reset">Delete company data</button></div></section>`;
 }
 
 // Questions an AI assistant connected to cap table records is commonly asked, and where the
@@ -2050,7 +2029,8 @@ app.addEventListener('click', async (ev) => {
   else if (act.startsWith('sec-')) secAction(act.slice(4), b.dataset.id);
   else if (act === 'vt-del') { data.vestingTemplates = vestingTemplates(data).filter(t => t.id !== b.dataset.id); save(); render(); }
   else if (act === 'applyround') applyRound();
-  else if (act === 'export') download('company.json', JSON.stringify(data, null, 2), 'application/json');
+  else if (act === 'export') download('company.json', JSON.stringify(exportableData(data), null, 2), 'application/json');
+  else if (act === 'export-sensitive') { if (await sure('This file will include the company tax ID (EIN). Keep it somewhere private. Continue?')) download('company-with-tax-id.json', JSON.stringify(exportableData(data, { includeSensitive: true }), null, 2), 'application/json'); }
   else if (act === 'reset') { if (await sure(serverMode() ? 'Clear all data in this company? (Earlier versions stay available on the Companies page.)' : 'Delete all company data for this account?')) { clearData(user.email); render(); } }
   else if (act === 'expand') { const id = b.dataset.id; ui.expanded.has(id) ? ui.expanded.delete(id) : ui.expanded.add(id); render(); }
   else if (act === 'expandall') {
@@ -2136,7 +2116,6 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'task-del') { data.tasks = (data.tasks || []).filter(x => x.id !== b.dataset.id); save(); render(); }
   else if (act === 'delview') { data.savedViews = (data.savedViews || []).filter(v => v.id !== b.dataset.id); save(); render(); }
   else if (act === 'setup-discard') { setupUi.parsed = null; render(); }
-  else if (act === 'setup-ocr-cancel') { setupUi.ocr?.ctl?.abort(); }
   else if (act === 'setup-apply') {
     const p = setupUi.parsed; if (!p) return;
     if (p.name) data.company.name = p.name;
@@ -2188,7 +2167,7 @@ app.addEventListener('click', async (ev) => {
 });
 
 app.addEventListener('change', (ev) => {
-  if (ev.target.matches('[data-ocr-file]')) { const f = ev.target.files[0]; ev.target.value = ''; readCertificateFile(f); return; }
+  if (ev.target.matches('[data-ocr-file]')) { const f = ev.target.files[0]; ev.target.value = ''; if (f) startDocImport(f, 'charter'); return; }
   if (ev.target.matches('[data-asof]')) { ui.asOf = ev.target.value || today(); keepFocus(render); }
   if (ev.target.matches('[data-dissolve]')) { const dz = data.company.dissolution || (data.company.dissolution = {}); if (ev.target.checked) dz[ev.target.dataset.dissolve] = today(); else delete dz[ev.target.dataset.dissolve]; save(); render(); }
   if (ev.target.matches('[data-sm-holder]')) { ui.safeModel.holderId = ev.target.value; render(); }
@@ -2285,7 +2264,7 @@ app.addEventListener('submit', async (ev) => {
     case 'ctsearch': location.hash = withQuery(route()[0], { search: d.search.trim(), page: 1 }); return;
     case 'newco': data = emptyCompany(d.name.trim()); data.setupStarted = today(); save(); go('setup/company'); return;
     case 'setup-company': Object.assign(data.company, { name: d.name.trim(), country: d.country, state: d.state.trim(), incorporated: d.incorporated, currency: d.currency, entityType: d.entityType, ein: d.ein.trim(), address: d.address.trim() }); save(); go('setup/admin'); return;
-    case 'setup-parse': setupUi.text = d.text; setupUi.ocr = null; setupUi.parsed =parseCharter(d.text); if (!setupUi.parsed.name && !setupUi.parsed.classes.length) { setupUi.parsed = null; return alert('No company name or share classes were found in that text. Check that it is the certificate of incorporation.'); } break;
+    case 'setup-parse': setupUi.text = d.text; setupUi.parsed =parseCharter(d.text); if (!setupUi.parsed.name && !setupUi.parsed.classes.length) { setupUi.parsed = null; return alert('No company name or share classes were found in that text. Check that it is the certificate of incorporation.'); } break;
     case 'setup-admin': data.company.admin = { name: d.name.trim(), email: d.email.trim(), title: d.title.trim(), phone: d.phone.trim() }; save(); go('setup/signatories'); return;
     case 'setup-sig': (data.company.signatories || (data.company.signatories = [])).push({ name: d.name.trim(), title: d.title.trim(), email: (d.email || '').trim(), signs: [d.certs && 'certificates', d.grants && 'grants', d.consents && 'consents'].filter(Boolean) }); save(); break;
     case 'setup-classedit': { const k = data.classes.find(x => x.id === f.dataset.id); if (!k) return; const st = deriveState(data, '9999-12-31'); const iss = st.certs.filter(x => x.classId === k.id).reduce((a, x) => a + x.shares, 0); if (+d.authorized < iss) return alert(`${num(iss)} shares of ${k.name} are already issued.`); k.authorized = +d.authorized; k.par = d.par === '' ? undefined : +d.par; save(); break; }
@@ -2619,6 +2598,50 @@ function download(name, text, type) {
   toast(`Downloaded ${name}`, 'info');
 }
 
+// ---------------- Document import ----------------
+// Upload a PDF or image, read it in the browser, review the fields and the proposed changes, apply on confirmation, and
+// file the original (encrypted per company on the server, or in IndexedDB in a browser-only account).
+const uploads = { key: null, list: null, error: '' };
+function docCtx() {
+  const cur = serverMode() ? currentCompany() : null;
+  const writable = storeCanWrite();
+  return {
+    getData: () => data, user, canWrite: writable,
+    store: createDocStore({ serverMode: serverMode(), companyId: cur?.id, canWrite: writable, owner: user.email }),
+    applyToData: async (fn) => {
+      const r = fn(data); save(); render();
+      if (serverMode()) { await storeFlush(); if (syncStatus().state !== 'saved') throw new Error('The changes could not be saved to the server yet. Check your connection; they are still open in this window.'); }
+      return r;
+    },
+    onDone: () => { uploads.key = null; render(); },
+  };
+}
+function startDocImport(file, fallbackType = null) { if (!user || !data) return; try { openDocImport(docCtx(), { file, fallbackType }); } catch (e) { toast(e?.message || 'Could not start the import.', 'error'); } }
+async function loadUploads(key) {
+  try { const list = await docCtx().store.list(); if (uploads.key === key) { uploads.list = list; uploads.error = ''; } }
+  catch (e) { if (uploads.key === key) { uploads.list = []; uploads.error = e?.message || 'Could not load the uploaded documents.'; } }
+  if (uploads.key === key && route()[0] === 'documents') render();
+}
+function uploadsSection() {
+  const key = user.email + '|' + (serverMode() ? currentCompany()?.id || '' : 'local');
+  if (uploads.key !== key) { uploads.key = key; uploads.list = null; uploads.error = ''; loadUploads(key); }
+  const list = uploads.list;
+  const body = uploads.error ? `<p class="error" role="alert">${esc(uploads.error)}</p>`
+    : list === null ? '<p class="muted">Loading…</p>'
+    : !list.length ? '<p class="muted">Nothing uploaded yet. Choose Import a document to read an EIN letter, a certificate of incorporation, a consent, a purchase agreement, an 83(b) election or a SAFE.</p>'
+    : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td><button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button></td></tr>`).join('')}</tbody></table>`;
+  return `<section class="card scroll"><div class="row between"><h2>Uploaded documents</h2>${storeCanWrite() ? '<button class="btn small primary" data-docimp="import">Import a document</button>' : ''}</div>
+    <p class="muted">The original is kept with the company, encrypted. Fields are read from it and nothing changes until you review and confirm.</p>${body}</section>`;
+}
+app.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-docimp]'); if (!b || !user || !data) return;
+  const what = b.dataset.docimp;
+  if (what === 'import') { startDocImport(null); return; }
+  const doc = (uploads.list || []).find(x => x.id === b.dataset.id);
+  if (what === 'open' && doc) openDocDetails(docCtx(), doc);
+  else if (what === 'download' && doc) { try { const { saveBlob } = await import('./docStore.js'); const x = await docCtx().store.file(doc.id); saveBlob(x.blob, x.filename || doc.filename); } catch (e) { toast(e?.message || 'Download failed.', 'error'); } }
+});
+
 // A date picked on a graphic or in the key-date menu moves the one as-of dial.
 function setAsOf(date) { const d = date || today(); if (d === ui.asOf) return; ui.asOf = d; render(); toast(d === today() ? 'Reading the table as of today.' : `Reading the table as of ${d}.`); }
 app.addEventListener('asof', (ev) => setAsOf(ev.detail));
@@ -2644,7 +2667,9 @@ function paletteItems() {
     act('Model SAFE dilution', () => go('safemodel'), { keywords: 'cap discount' }),
     act('Send an investor update', () => go('updates')),
     act('Export the ownership table (CSV)', () => downloadCSV(), { keywords: 'download cap table' }),
-    act('Export company data (JSON)', () => download('company.json', JSON.stringify(data, null, 2), 'application/json'), { keywords: 'download backup' }),
+    act('Export company data (JSON)', () => download('company.json', JSON.stringify(exportableData(data), null, 2), 'application/json'), { keywords: 'download backup' }),
+    act('Export company data including tax ID (JSON)', () => download('company-with-tax-id.json', JSON.stringify(exportableData(data, { includeSensitive: true }), null, 2), 'application/json'), { keywords: 'download backup ein' }),
+    act('Import a document (PDF or image)', () => startDocImport(null), { keywords: 'upload scan ein certificate consent safe 83(b) agreement' }),
     act('Export in Open Cap Format (OCF)', () => downloadOCF(data, { asOf: ui.asOf }), { keywords: 'ocf download' }),
     act('Import Open Cap Table (OCF)', () => startOcfImport(), { keywords: 'ocf upload open cap table format zip json' }),
     ...(ui.asOf !== today() ? [act('Read the table as of today', () => setAsOf(today()), { idle: true, keywords: 'as of date reset now' })] : []),
@@ -2678,5 +2703,5 @@ setHotkeys({
   chords: { g: Object.fromEntries(Object.entries(GO_KEYS).map(([p, k]) => [k, () => { if (user && data) go(p); }])) },
 });
 
-installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { portalLoaded = null; ui.expanded.clear(); } });
+installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { portalLoaded = null; ui.expanded.clear(); uploads.key = null; } });
 initStore().then((mode) => { if (mode === 'server') installSyncBar(render); }).finally(render);

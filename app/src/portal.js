@@ -2,6 +2,7 @@
 // company's data into the one holder's view that gets published to the portal server. It reads other
 // people's records to compute ownership percentages, but copies none of their details into the result.
 // Admin-only (it imports model.js); the holder page never loads this file, it only gets the snapshot.
+import { scrubEins } from './docSensitive.js';
 import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTypeOf, AWARD_LABELS, elections83b, fmvAt } from './model.js';
 
 export const SNAPSHOT_VERSION = 1;
@@ -91,5 +92,6 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
 // -> [{holderId, snapshot}] ready for POST /api/portal/publish.
 export function snapshotsForPublish(data, asOf, { holderIds } = {}) {
   const ids = holderIds || data.stakeholders.filter(s => s.email && s.portalInvited).map(s => s.id);
-  return ids.map(id => ({ holderId: id, snapshot: holderSnapshot(data, id, asOf) }));
+  // scrubEins: a last guard, so an EIN typed into free text (a task, a document title) never reaches a holder
+  return ids.map(id => ({ holderId: id, snapshot: scrubEins(holderSnapshot(data, id, asOf)) }));
 }

@@ -57,3 +57,58 @@ The expected figures are worked out from the OCF alone (its quantities, reserves
 class, units outstanding per holder, SAFE money per holder, unused plan reserve and fully diluted shares. They are
 compared with the cap table the ledger derives from the converted records at the file's latest date. Any difference is
 highlighted by holder; a skipped split, for example, shows up as the holder's missing shares.
+
+# Importing a document (PDF or image)
+
+Documents, then Import a document (or the command palette, or the scan box on the setup step). Everything up to the
+final Apply happens in your browser; nothing is saved or changed before then.
+
+1. **Read.** A PDF's text layer is used where it has one; image pages and scanned pages go through the bundled OCR
+   engine. No third-party requests are made. Files up to 25 MB are accepted (PDF, PNG, JPEG).
+2. **Detect the type.** A weighted-signal classifier picks one of: EIN notice (CP 575), EIN verification (147C),
+   registered agent designation or change, certificate of incorporation, certificate of amendment or restatement,
+   Delaware franchise tax report or notice, bylaws, board or stockholder consent, restricted or founder stock purchase
+   agreement, 83(b) election, YC post-money SAFE, or unrecognised. The type can be changed in the drawer, and the
+   fields are re-read.
+3. **Review the fields.** Each field shows its value (editable), a confidence, and the exact sentence it was read from.
+   Low confidence rows are highlighted. A value you edit is marked as yours.
+4. **Review the proposed changes.** Each change is a checkbox. Changes that would alter the ledger are labelled, and
+   differences from what is already recorded are shown as conflicts and are off by default. Consent issuances and
+   grants become draft sets for the normal review; stock purchases and SAFEs become ledger entries only after an extra
+   confirmation. A plan reserve becomes a pool entry. Nothing that is blocked can be selected.
+5. **Apply.** The change is first tried on a copy, then the original and its record are stored, then the selected
+   changes are applied and the record is updated with what was applied.
+
+## What each type proposes
+
+| Type | Proposes |
+| --- | --- |
+| EIN notice, 147C | company EIN, legal name, tax classification (conflict if the EIN differs from the one on record) |
+| Registered agent | agent name and address, effective date (conflict if a different agent is on record) |
+| Certificate of incorporation, amendment | company name and state, share classes with authorized shares and par, filing date, file number, authentication number, incorporator (conflict if authorization or par differ, or fewer shares are authorized than are already issued) |
+| Franchise tax | tax year, amount and due date as a task |
+| Bylaws | board size (fixed, range or by resolution) and fiscal year end (conflict if the seats differ) |
+| Consent | issuance and grant drafts, plan reserve increase, 409A valuation, officers and signatories |
+| Stock purchase agreement | a stock issuance with vesting and repurchase option (flags a duplicate) |
+| 83(b) election | an election record linked to the grant or purchase (flags share or price mismatches). The taxpayer ID is never read |
+| SAFE | a SAFE with amount, valuation cap and discount (the form prints the discount rate as 100 minus the discount, which is allowed for) |
+
+## Where the files are kept
+
+Server mode: the PDF and its record are two separate AES-256-GCM ciphertexts per company, with the company and document
+id bound in as associated data, so a copy moved to another company or document fails to decrypt. Bytes are not part of
+the company JSON. Run `server/migrations/006_documents.sql`. Viewers can read and download; owners and admins can
+upload and delete. Browser-only mode: IndexedDB in this browser, keyed by account.
+A Vercel-style deployment caps request bodies near 4.5 MB, so larger uploads need the bundled server (`serve.mjs` sets
+no body limit on this route beyond the 25 MB check).
+
+## Sensitive data
+
+The EIN is masked by default (Reveal to see it). It is left out of JSON exports unless you pick "Export including tax
+ID", is removed from holder portal snapshots, and is never written to a log.
+
+## Limits
+
+Extraction is pattern-based and written for English documents in the common forms, so poor scans or unusual wording
+produce fewer or lower-confidence fields; always check against the sentence shown. Consent grants carry no vesting
+terms. The 83(b) filing date is taken from the signed date.

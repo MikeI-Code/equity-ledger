@@ -51,6 +51,12 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
 - **Data:** reports, a report builder, CSV export, and Open Cap Table Format (OCF) export and import
   (a `.ocf.zip` or loose JSON, previewed and reconciled before anything is saved; see [IMPORT.md](IMPORT.md)). The OCF
   export is a draft, so validate it against the OCF schema before you rely on it.
+- **Document import:** upload a PDF or image (an EIN letter, certificate of incorporation, registered agent notice,
+  franchise tax notice, bylaws, board or stockholder consent, stock purchase agreement, 83(b) election or SAFE). The
+  text is read in your browser (OCR for scans), the type is detected, fields are extracted with the sentence they came
+  from, and you review and edit them. Proposed changes and conflicts are shown, and nothing is applied until you confirm.
+  The original is filed under Documents (encrypted per company on the server, or in IndexedDB in a browser-only
+  account). The EIN is masked by default and left out of exports and holder portal data; see [IMPORT.md](IMPORT.md).
 - **AI assistant access (MCP):** a Model Context Protocol server lets an assistant on your own machine read a
   company's cap table and stage imports as drafts. It uses personal access tokens scoped to one company, and
   nothing changes until an owner or admin accepts the draft in the app (see [MCP.md](MCP.md)).

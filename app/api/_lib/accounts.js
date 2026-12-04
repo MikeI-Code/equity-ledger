@@ -9,6 +9,7 @@ import { loadKeys, isProduction } from './accounts/datakey.js';
 import * as svc from './accounts/service.js';
 import { AccountError } from './accounts/service.js';
 import * as mcp from './accounts/mcp.js';
+import * as docs from './accounts/documents.js';
 import { limited } from './portal.js';
 
 export const COOKIE = 'account_session';
@@ -57,12 +58,17 @@ export async function handleAccount(req, env = process.env, { store: given, now 
   const path = url.pathname.replace(/^\/api\/account/, '').replace(/\/+$/, '') || '/';
   const m = req.method;
   try {
-    if (m !== 'GET' && m !== 'HEAD') { const c = csrfOk(req, env); if (!c.ok) return err(c.status, c.code, c.message); }
+    // an uploaded document's bytes are sent raw (application/octet-stream), so that one call is checked by Origin and type instead of JSON
+    const fileUpload = m === 'PUT' && /^\/companies\/[^/]+\/documents\/[^/]+\/file$/.test(path);
+    if (m !== 'GET' && m !== 'HEAD') {
+      const c = fileUpload ? (/^application\/octet-stream/i.test(req.headers.get('content-type') || '') ? originCsrfOk(req, env) : { ok: false, status: 415, code: 'unsupported_media_type', message: 'Send the file as application/octet-stream.' }) : csrfOk(req, env);
+      if (!c.ok) return err(c.status, c.code, c.message);
+    }
     const keys = loadKeys(env); // throws 503 in production without DATA_ENCRYPTION_KEY
     const store = given || await createAccountStore(env);
     const ip = clientIp(req);
     const meta = { ip, ua: req.headers.get('user-agent') || '' };
-    const body = await readBody(req);
+    const body = fileUpload ? {} : await readBody(req);
 
     if (path === '/config' && m === 'GET') return json(200, { server: true, signup: await svc.signupStatus(store, env), minPassword: svc.MIN_PASSWORD });
 
@@ -133,6 +139,25 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       if (pm && m === 'GET' && !pm[2]) return json(200, await mcp.getPendingImport(store, keys, auth, id, decodeURIComponent(pm[1])));
       if (pm && m === 'POST' && pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'accept', now));
       if (pm && m === 'DELETE' && !pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'discard', now));
+      // uploaded documents (Documents > Import a document): viewers read, owners and admins write
+      if (sub === '/documents' && m === 'GET') return json(200, await docs.listDocuments(store, keys, auth, id));
+      const dm = sub.match(/^\/documents\/([^/]+)(\/file)?$/);
+      if (dm) {
+        const did = decodeURIComponent(dm[1]);
+        if (!dm[2] && m === 'GET') return json(200, await docs.getDocument(store, keys, auth, id, did));
+        if (!dm[2] && m === 'PUT') return json(200, await docs.putDocumentRecord(store, keys, auth, id, did, body.record, now));
+        if (!dm[2] && m === 'DELETE') return json(200, await docs.deleteDocument(store, auth, id, did, now));
+        if (dm[2] && m === 'GET') {
+          const f = await docs.getDocumentFile(store, keys, auth, id, did);
+          const name = String(f.filename).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'document';
+          return new Response(f.bytes, { status: 200, headers: { 'content-type': f.mime, 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+        }
+        if (dm[2] && m === 'PUT') {
+          const len = +(req.headers.get('content-length') || 0);
+          if (len > docs.MAX_FILE_BYTES) return err(413, 'payload_too_large', 'Files may be at most 25 MB.');
+          return json(200, await docs.putDocumentFile(store, keys, auth, id, did, Buffer.from(await req.arrayBuffer()), now));
+        }
+      }
       const mm = sub.match(/^\/members\/([^/]+)$/);
       if (mm && m === 'PATCH') return json(200, await svc.changeRole(store, auth, id, decodeURIComponent(mm[1]), String(body.role || ''), now));
       if (mm && m === 'DELETE') return json(200, await svc.removeMember(store, auth, id, decodeURIComponent(mm[1]), now));

@@ -780,3 +780,17 @@ td:has(> details.row-menu) { white-space: nowrap; }
 
 /* OCF import preview: reconciliation rows that do not match */
 tr.mismatch td { background: color-mix(in srgb, var(--danger) 9%, transparent); font-weight: 520; }
+
+/* Document import: field table, proposed changes, conflicts */
+.docimp-fields { width: 100%; }
+.docimp-fields td { vertical-align: top; }
+.docimp-fields input:not([type="checkbox"]) { width: 100%; min-width: 9em; }
+.docimp-fields tr.docimp-low td { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.docimp-snip { font-size: var(--fs-sm); color: var(--text-2); max-width: 34em; overflow-wrap: anywhere; }
+.docimp-snip q { quotes: "\201C" "\201D"; }
+.docimp-masked { font-family: var(--font-mono); letter-spacing: .04em; }
+.docimp-items { list-style: none; margin: 0 0 var(--s3); padding: 0; display: grid; gap: var(--s2); }
+.docimp-items li { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s2) var(--s3); background: var(--surface-2); }
+.docimp-items li.docimp-conflict { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.docimp-why { color: var(--danger); font-size: var(--fs-sm); margin-top: var(--s1); }
+.docimp-text { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); min-height: 12em; }
