@@ -1747,6 +1747,7 @@ export function normalizeData(data) {
   if (!data) return data;
   if (!Array.isArray(data.vestingTemplates)) data.vestingTemplates = DEFAULT_VESTING_TEMPLATES.map(t => ({ ...t }));
   if (!Array.isArray(data.elections83b)) data.elections83b = [];
+  if (!Array.isArray(data.decisions)) data.decisions = []; // the decision record (decisions.js); older files have none
   if (!Array.isArray(data.securityColumns)) data.securityColumns = [...DEFAULT_SEC_COLUMNS];
   migrateDataRooms(data);
   return data;

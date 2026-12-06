@@ -13,6 +13,7 @@
 // asks for an explicit confirmation before applying, the same way the OCF importer does. A consent's stock issuances and
 // option grants never touch the ledger at all: they become draft issuance sets, reviewed and approved on Issue equity.
 import { deriveState, uid, normalizeData } from './model.js';
+import { recordDecision } from './decisions.js';
 
 export const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const SUFFIX = /\s(?:inc|incorporated|corp|corporation|llc|co|company|ltd|pbc)$/;
@@ -240,7 +241,7 @@ export class NotConfirmedError extends Error { constructor() { super('Nothing wa
 
 // Applies the selected items to `data` (mutates it). Returns { applied: [{id, kind, label, detail}], ledgerEntryIds, draftIds }.
 // Without { confirmed: true } it throws before changing anything.
-export function applyChanges(data, proposal, { selected = [], confirmed = false, by = '', filename = '', docId = '', now = new Date().toISOString() } = {}) {
+export function applyChanges(data, proposal, { selected = [], confirmed = false, by = '', filename = '', docId = '', source = '', now = new Date().toISOString() } = {}) {
   if (confirmed !== true) throw new NotConfirmedError();
   const pick = new Set(selected);
   const chosen = proposal.items.filter((i) => pick.has(i.id));
@@ -311,5 +312,6 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
     done(i);
   }
   if (applied.length) (data.imports || (data.imports = [])).push({ id: uid('imp'), at: now, by, format: 'document', files: [filename], mapped: applied.length, skipped: proposal.items.length - applied.length, mismatches: chosen.filter((i) => i.conflict).length });
+  if (applied.length) recordDecision(data, { actor: by, action: 'accepted', source: source || 'scan', at: now, summary: `Applied ${applied.length} change${applied.length === 1 ? '' : 's'} from ${filename || 'a document'}: ${applied.slice(0, 3).map((a) => a.label).join('; ')}${applied.length > 3 ? '…' : ''}`, ledgerIds: ledgerEntryIds, docIds: [docId] });
   return { applied, ledgerEntryIds, draftIds };
 }

@@ -721,6 +721,30 @@ svg.journey rect.bar:hover { opacity: .75; }
 .sign-actions { margin-bottom: 0; }
 td:has(> details.row-menu) { white-space: nowrap; }
 
+/* Split pane: a list with the selected record beside it. The selected row carries the index line; the divider is a
+   keyboard-operable separator (pane.js). Under 768px the pane is the drawer, so none of this shows. */
+.split { --pane-w: 360px; display: flex; align-items: flex-start; }
+.split-list { flex: 1 1 0; min-width: 0; }
+.split-handle { flex: none; position: relative; align-self: stretch; width: 9px; margin: 0 var(--s2); cursor: col-resize; touch-action: none; }
+.split-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: var(--line); transition: background-color var(--t-fast); }
+.split-handle:hover::before, .split-handle.drag::before { background: var(--line-strong); }
+.split-handle:focus-visible { outline: none; }
+.split-handle:focus-visible::before { left: 3px; width: 3px; background: var(--accent); }
+.split-pane { flex: none; width: min(var(--pane-w), 55%); position: sticky; top: calc(var(--top-h) + var(--s4)); max-height: calc(100vh - var(--top-h) - var(--s5)); overflow: auto; border-top: 1px solid var(--line); padding-top: var(--s4); }
+.split-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding-bottom: var(--s3); margin-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+.split-head h2 { margin: 0; font-size: var(--fs-lg); min-width: 0; overflow-wrap: anywhere; }
+tbody tr[data-sel] { cursor: pointer; }
+tbody tr[data-sel]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 0; }
+tbody tr[data-sel][aria-current="true"] > td { background: var(--surface); }
+tbody tr[data-sel][aria-current="true"] > td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.pane-body h3 { font: 500 10px/1 var(--font-mono); font-stretch: 85%; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: var(--s5) 0 var(--s2); }
+.pane-body table.kv th { font-weight: 500; color: var(--muted); }
+.pane-list { list-style: none; margin: 0; padding: 0; }
+.pane-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); padding: var(--s2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.pane-list li small { flex-basis: 100%; }
+.pane-foot { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s5) 0 0; }
+@media (max-width: 768px) { .split-handle, .split-pane { display: none; } }
+
 /* ---------- 13. Responsive and print ---------- */
 @media (max-width: 1180px) {
   .grid2 { grid-template-columns: minmax(0, 1fr); }

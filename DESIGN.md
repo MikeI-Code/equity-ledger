@@ -110,3 +110,5 @@ template would use cards, coloured status pills and a pie chart.
 | `app/src/viz.js` | The gauge, position bar and strata chart (SVG strings, no library) |
 | `app/src/ui.js` | Rail, theme, dialogs, drawers, toasts, command palette, shortcuts |
 | `app/src/main.js` | The shell and the views |
+| `app/src/pane.js` | The master/detail split pane: draggable divider, `?sel=` selection, drawer under 768px |
+| `app/src/decisions.js` | The decision record (`data.decisions`): who accepted, rejected or issued what |

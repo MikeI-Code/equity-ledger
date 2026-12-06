@@ -145,7 +145,7 @@ async function applySelected(S, ctx, importId, docIds) {
   const ok = await confirmDialog(sel.length ? `Apply ${sel.length} change${sel.length === 1 ? '' : 's'} and file ${S.files.length} document${S.files.length === 1 ? '' : 's'}?` : `File ${S.files.length} document${S.files.length === 1 ? '' : 's'}?`, {
     text: (ledger.length ? `${ledger.length} ledger entr${ledger.length === 1 ? 'y' : 'ies'} (${ledger.map((i) => i.label).join('; ')}) change the cap table now. ` : '') + (conflicts.length ? `${conflicts.length} selected change${conflicts.length === 1 ? ' conflicts' : 's conflict'} with what is on record and will replace it. ` : '') + 'You can review everything again from the ledger afterwards.', confirmLabel: 'Apply' });
   if (!ok) return false;
-  const opts = { selected: sel, confirmed: true, by: ctx.user.email, docId: importId || 'formation-import', filename: 'formation import' };
+  const opts = { selected: sel, confirmed: true, by: ctx.user.email, docId: importId || 'formation-import', filename: 'formation import', source: 'formation' };
   if (sel.length) applyChanges(JSON.parse(JSON.stringify(ctx.getData())), S.proposal, opts); // dry run on a copy: a change that cannot apply stops here
   await ctx.applyToData((data) => {
     const r = sel.length ? applyChanges(data, S.proposal, opts) : { applied: [] };
@@ -221,7 +221,7 @@ function mountReview(layer, root, S, ctx, { staged = null } = {}) {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.matches('[data-fi-discard]')) {
       if (!(await confirmDialog('Discard this import?', { text: 'The staged record and its documents are deleted. Nothing was applied.', confirmLabel: 'Discard', danger: true }))) return;
-      try { await staged.discard(); closeOverlays(); toast('Import discarded.'); ctx.onDone?.(); } catch (e) { err(e?.message || 'Could not discard.'); }
+      try { await staged.discard(); ctx.reject?.({ source: 'formation', summary: 'Discarded a staged formation import' }); closeOverlays(); toast('Import discarded.'); ctx.onDone?.(); } catch (e) { err(e?.message || 'Could not discard.'); }
       return;
     }
     if (!b.matches('[data-fi-apply]') || S.busy) return;
