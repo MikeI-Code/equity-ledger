@@ -27,6 +27,8 @@ import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switche
 import { newSecret, otpauthUri } from './totp.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
+import { splitHtml, installPane, showPaneDrawer, isNarrow } from './pane.js';
+import { recordDecision, decisionsFor, allDecisions, filterDecisions, decisionDay, actorOf, DECISION_SOURCES, DECISION_ACTIONS, SOURCE_LABEL, ACTION_LABEL } from './decisions.js';
 import { valuationPage, handleValuationAct, handleValuationForm, onFormChange as valuationFormChange, resetValuationUi } from './valuationUi.js';
 import { packagesPage, handlePackagesAct, handlePackagesForm, onPackagesChange, resetPackagesUi } from './packagesUi.js';
 import { buildCatalog, resolveItems } from './packageSources.js';
@@ -70,7 +72,7 @@ function query() { return new URLSearchParams(location.hash.split('?')[1] || '')
 function go(path) { location.hash = '#/' + path; }
 let nextAfterLogin = null;
 
-function render() { const was = beforeRender(app); renderView(); afterRender(app, was); refreshStatusDrawer(); if (serverMode() && user) ensureSync(); }
+function render() { const was = beforeRender(app); paneNarrow = null; renderView(); afterRender(app, was); syncPaneDrawer(); refreshStatusDrawer(); if (serverMode() && user) ensureSync(); }
 function renderView() {
   user = currentUser();
   const [page, arg] = route();
@@ -86,7 +88,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { dashboard, captable, employees, issue: issueEquity, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, slips: slipsView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView };
+  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, slips: slipsView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -195,7 +197,7 @@ const NAV_GROUPS = [
   ['Equity', [['issue', 'Issue equity'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Data room']]],
   ['Modeling', [['safemodel', 'Model SAFEs'], ['round', 'Model a round'], ['waterfall', 'Exit payout'], ['sale', 'Sale & acceleration'], ['scenarios', 'Scenarios'], ['valuation', 'Valuation']]],
-  ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['consents', 'Consents'], ['board', 'Board of directors']]],
+  ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['consents', 'Consents'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
   ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
   ['Company', [['entity', 'Company profile'], ['settings', 'Share classes & plans'], ['setup', 'Company setup'], ['companies', 'Companies'], ['security', 'Security'], ['how', 'How it works']]],
 ];
@@ -273,7 +275,7 @@ function holderSignatures(holderId, safes) {
 function signaturesSection() {
   const list = sortNewest(sigEnvs()), info = syncInfo();
   const live = serverMode() ? (info.configured ? (info.error ? `<span class="muted">Live updates paused: ${esc(info.error)}</span>` : info.running ? '<span class="muted">Live</span>' : '') : '<span class="muted">SignuDoc is not set up for this server.</span>') : '<button type="button" class="btn small" data-sg="refresh">Refresh</button>';
-  return `<section class="card scroll"><div class="head"><h2>Signatures</h2>${live}</div>${ui.esignMsg ? `<p class="muted">${esc(ui.esignMsg)}</p>` : ''}${list.length ? `<table><thead><tr><th>Document</th><th>Status</th><th>Signers</th><th>Updated</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(e => `<tr><td>${esc(e.title)}</td><td>${envPill(e)}</td><td>${(e.signers || []).map(s => `${esc(s.name || s.email)} ${signPill(s.status === 'notified' && s.viewedAt ? 'viewed' : s.status, signerLabel(s))}`).join('<br>')}</td><td>${esc(whenText(e.updatedAt))}</td><td>${rowMenu(e.title, menuFor(e))}</td></tr>`).join('')}</tbody></table>` : sigLoading() ? '<p class="muted">Loading…</p>' : '<p class="muted">Documents you send for signature are tracked here, with the signed PDF and its certificate once everyone has signed.</p>'}</section>`;
+  return `<section class="card scroll"><div class="head"><h2>Signatures</h2>${live}</div>${ui.esignMsg ? `<p class="muted">${esc(ui.esignMsg)}</p>` : ''}${list.length ? `<table><thead><tr><th>Document</th><th>Status</th><th>Signers</th><th>Updated</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(e => `<tr${selAttrs(e.id)}><td>${esc(e.title)}</td><td>${envPill(e)}</td><td>${(e.signers || []).map(s => `${esc(s.name || s.email)} ${signPill(s.status === 'notified' && s.viewedAt ? 'viewed' : s.status, signerLabel(s))}`).join('<br>')}</td><td>${esc(whenText(e.updatedAt))}</td><td>${rowMenu(e.title, menuFor(e))}</td></tr>`).join('')}</tbody></table>` : sigLoading() ? '<p class="muted">Loading…</p>' : '<p class="muted">Documents you send for signature are tracked here, with the signed PDF and its certificate once everyone has signed.</p>'}</section>`;
 }
 const signSendBtn = (kind, doc, id, embedded) => `<button type="button" class="${embedded ? 'menu-item' : 'btn small primary'}" ${embedded ? 'role="menuitem" data-delivery="embedded"' : ''} data-act="sign-send" data-kind="${kind}" data-doc="${doc}" data-id="${id}">${embedded ? 'Sign here, on this screen' : 'Send for signature'}</button>`;
 
@@ -988,7 +990,7 @@ const kpi = (l, v) => `<div class="kpi"><span>${l}</span><b>${v}</b></div>`;
 
 // Sorting, search and paging live in the address (?ordering=-fd&page=1&page_size=50&search=),
 // the same way the by-stakeholder table keeps them, so a view can be bookmarked.
-const TABLE_DEFAULTS = { employees: { ordering: 'name', page_size: '15' } };
+const TABLE_DEFAULTS = { employees: { ordering: 'name', page_size: '15' }, decisions: { ordering: '-at', page_size: '25' } };
 function tableQuery(rows, keyOf) {
   const q = query(); const def = TABLE_DEFAULTS[route()[0]] || {};
   const search = (q.get('search') || '').trim().toLowerCase();
@@ -1008,6 +1010,7 @@ function tableQuery(rows, keyOf) {
 function withQuery(base, changes) {
   const q = query();
   for (const [k, v] of Object.entries(changes)) q.set(k, v);
+  if (!q.get('sel')) q.delete('sel'); // no selection: no ?sel= in the address
   const def = TABLE_DEFAULTS[base] || {};
   for (const k of ['ordering', 'page', 'page_size', 'search']) if (!q.has(k)) q.set(k, k === 'page' ? '1' : k === 'page_size' ? (def.page_size || '50') : k === 'ordering' ? (def.ordering || '') : '');
   return '#/' + base + '?' + q.toString();
@@ -1190,7 +1193,7 @@ function stakeholders() {
   const relNow = query().get('relationship') || '';
   const nm = (id) => esc(data.stakeholders.find(s => s.id === id)?.name);
   return `<div class="head"><h1>Stakeholders</h1><div class="row"><button class="btn" data-act="sh-csv">Download list (CSV)</button></div></div>
-  ${review.length ? `<details class="card health warn" open><summary>Review: ${review.length} item${review.length === 1 ? '' : 's'} need attention</summary><ul class="issues">${review.map(i => `<li class="warning"><b>${i.kind === 'duplicate' ? 'duplicate' : 'missing'}</b> ${esc(i.reason)}: ${i.ids.map(id => `<a href="#/stakeholder/${id}">${nm(id)}</a>`).join(', ')}
+  ${splitView('stakeholders', `${review.length ? `<details class="card health warn" open><summary>Review: ${review.length} item${review.length === 1 ? '' : 's'} need attention</summary><ul class="issues">${review.map(i => `<li class="warning"><b>${i.kind === 'duplicate' ? 'duplicate' : 'missing'}</b> ${esc(i.reason)}: ${i.ids.map(id => `<a href="#/stakeholder/${id}">${nm(id)}</a>`).join(', ')}
     ${i.kind === 'duplicate' ? i.ids.slice(1).map(id => ` <button class="btn small" data-act="sh-merge" data-keep="${i.ids[0]}" data-drop="${id}">Merge ${nm(id)} into ${nm(i.ids[0])}</button>`).join('') : ''}</li>`).join('')}</ul>
     <p class="muted">Merging moves every certificate, grant, SAFE and draft row to the record you keep and fills in its blank details.</p></details>` : ''}
   <details class="card" ${data.stakeholders.length ? '' : 'open'}><summary>Add a stakeholder</summary><form class="grid-form" data-form="stakeholder">${stakeholderFields({ type: 'individual', relationship: 'employee' })}<button class="btn primary">Add</button></form></details>
@@ -1198,9 +1201,9 @@ function stakeholders() {
   <form class="card" data-form="sh-bulk"><div class="row"><label class="asof">With selected <select name="action" aria-label="Bulk action"><option value="relationship">Set relationship to…</option><option value="costCenter">Set cost center to…</option><option value="invite">Mark as invited</option><option value="delete">Delete (only records with no holdings or history)</option></select></label>
     <label class="asof"><span class="sr">Value</span><input name="value" placeholder="New value" list="rel-list" aria-label="New value"></label><datalist id="rel-list">${RELATIONSHIPS.map(r => `<option value="${r}">`).join('')}</datalist><button class="btn">Apply</button></div>
   <div class="scroll"><table><thead><tr><th class="exp"><input type="checkbox" data-selectall aria-label="Select all on this page"></th>${sortHead(base, 'name', 'Name', t.ordering, '')}${sortHead(base, 'email', 'Email', t.ordering, '')}${sortHead(base, 'relationship', 'Relationship', t.ordering, '')}${sortHead(base, 'costCenter', 'Cost center', t.ordering, '')}${sortHead(base, 'access', 'Access', t.ordering, '')}${sortHead(base, 'shares', 'Shares', t.ordering)}${sortHead(base, 'options', 'Options', t.ordering)}${sortHead(base, 'pctFD', '% fully diluted', t.ordering)}</tr></thead><tbody>
-  ${t.list.map(r => `<tr><td class="exp"><input type="checkbox" name="ids" value="${r.s.id}" aria-label="Select ${esc(r.s.name)}"></td><td><a href="#/stakeholder/${r.s.id}">${esc(r.s.name)}</a></td><td>${esc(r.s.email) || '—'}</td><td>${esc(r.s.relationship)}</td><td>${esc(r.s.costCenter) || '—'}</td><td><span class="tag ${r.access.code === 'invited' ? 'issued' : r.access.code === 'ready' ? 'approved' : 'draft'}">${esc(r.access.label)}</span></td><td class="r">${num(r.shares)}</td><td class="r">${num(r.options)}</td><td class="r">${pct(r.pctFD)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No stakeholders match.</td></tr>'}
+  ${t.list.map(r => `<tr${selAttrs(r.s.id)}><td class="exp"><input type="checkbox" name="ids" value="${r.s.id}" aria-label="Select ${esc(r.s.name)}"></td><td><a href="#/stakeholder/${r.s.id}">${esc(r.s.name)}</a></td><td>${esc(r.s.email) || '—'}</td><td>${esc(r.s.relationship)}</td><td>${esc(r.s.costCenter) || '—'}</td><td><span class="tag ${r.access.code === 'invited' ? 'issued' : r.access.code === 'ready' ? 'approved' : 'draft'}">${esc(r.access.label)}</span></td><td class="r">${num(r.shares)}</td><td class="r">${num(r.options)}</td><td class="r">${pct(r.pctFD)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No stakeholders match.</td></tr>'}
   </tbody></table></div>${pagerHtml(base, t)}</form>
-  <p class="muted">Access shows whether a person could be given a holder login: they need an email and something to see. This app records invitations; it doesn't send email.</p>`;
+  <p class="muted">Access shows whether a person could be given a holder login: they need an email and something to see. This app records invitations; it doesn't send email.</p>`)}`;
 }
 
 function stakeholder(id) {
@@ -1530,14 +1533,121 @@ function txDetail(t) {
     default: return '';
   }
 }
-function ledgerTable(list) {
-  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr><td>${t.date}</td><td>${TX[t.type] || t.type}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+function ledgerTable(list, { select = false } = {}) {
+  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function ledger() {
   const list = [...data.ledger].sort((a, b) => b.date.localeCompare(a.date));
   return `<div class="head"><h1>Transaction ledger</h1><button class="btn" data-act="undo" ${list.length ? '' : 'disabled'}>Undo last recorded</button></div>
   <p class="muted">Every number in this app is calculated from this list. Nothing is overwritten: changes are new entries, and "as of" dates replay the list up to that day.</p>
-  <section class="card">${ledgerTable(list)}</section>`;
+  ${splitView('ledger', `<section class="card">${ledgerTable(list, { select: true })}</section>`)}`;
+}
+
+// ---------------- Detail pane and decisions ----------------
+// A row on the ledger, stakeholders, documents and decisions pages opens its record beside the list (pane.js). The
+// selection is ?sel=<id> in the address; under 768px the same content opens in the drawer.
+let paneNarrow = null; // { pane, key } for the narrow-screen drawer, opened by syncPaneDrawer() once the page is drawn
+const selId = () => query().get('sel') || '';
+const selAttrs = (id) => ` data-sel="${esc(id)}" tabindex="0"${selId() === id ? ' aria-current="true"' : ''}`;
+const selectRow = (id) => { location.hash = withQuery(route()[0], { sel: id }); };
+const closePane = () => { location.hash = withQuery(route()[0], { sel: '' }); };
+function splitView(page, list) {
+  const id = selId(); const pane = id ? paneFor(page, id) : null;
+  if (pane && isNarrow()) { paneNarrow = { pane, key: page + ':' + id }; return list; }
+  return splitHtml({ list, pane });
+}
+function syncPaneDrawer() { showPaneDrawer(paneNarrow?.pane || null, paneNarrow?.key || '', closePane); }
+installPane({ select: selectRow, close: closePane, selected: () => !!selId() });
+
+const paneFor = (page, id) => ({ ledger: txPane, stakeholders: holderPane, documents: docPane, decisions: decisionPane })[page]?.(id) || null;
+const paneBody = (...parts) => `<div class="pane-body">${parts.filter(Boolean).join('')}</div>`;
+const paneKv = (rows) => `<table class="kv"><tbody>${rows.filter(Boolean).map(([k, v, fig]) => `<tr><th scope="row">${k}</th><td${fig ? ' class="r"' : ''}>${v}</td></tr>`).join('')}</tbody></table>`;
+const paneList = (h, items) => items.length ? `<h3>${h}</h3><ul class="pane-list">${items.map(i => `<li>${i}</li>`).join('')}</ul>` : '';
+const paneLinks = (links) => `<p class="pane-foot">${links.map(([href, label]) => `<a class="btn small" href="${href}">${label}</a>`).join(' ')}</p>`;
+const DEC_TAG = { accepted: 'ok', rejected: 'bad', issued: 'info' };
+const decTag = (a) => `<span class="tag ${DEC_TAG[a] || ''}">${esc(ACTION_LABEL[a] || a)}</span>`.replace('class="tag "', 'class="tag"');
+// "Decided by X on date" for every decision that names a record.
+const decidedBy = (list) => paneList('Decision', list.map(d => `Decided by <b>${esc(d.actor)}</b> on <span class="fig">${esc(decisionDay(d))}</span> ${decTag(d.action)}<small class="muted">${esc(SOURCE_LABEL[d.source] || d.source)}${d.summary ? ': ' + esc(d.summary) : ''}</small>`));
+
+function txPane(id) {
+  const t = data.ledger.find(x => x.id === id); if (!t) return null;
+  const cls = t.classId && data.classes.find(c => c.id === t.classId);
+  const docs = [];
+  if (t.type === 'safe') { const e = sigFor('safe', t.id); docs.push(`${esc(t.label || 'SAFE')} ${envPill(e) || ''}`); }
+  for (const l of (data.signedLinks || []).filter(x => x.kind === 'ledger' && x.refId === t.id)) {
+    const e = sigEnvs().find(x => x.id === l.envelopeId), r = (uploads.signed || []).find(x => x.id === l.importId);
+    docs.push(`${esc(e?.title || r?.title || r?.filename || 'Signed document')} ${e ? envPill(e) : '<span class="tag signed">Signed</span>'}`);
+  }
+  if (t.importedFrom) { const u = (uploads.list || []).find(x => x.id === t.importedFrom); docs.push(`${u ? esc(u.filename) : 'Imported document'} <span class="muted">filed with the import</span>`); }
+  return { title: `${TX[t.type] || t.type} · ${t.date}`, html: paneBody(
+    paneKv([['Date', t.date], ['Event', esc(TX[t.type] || t.type)], ['Detail', txDetail(t) || '—'], t.holderId && ['Holder', `<a href="#/stakeholder/${esc(t.holderId)}">${holderName(t.holderId)}</a>`],
+      cls && ['Class', esc(cls.name)], t.shares != null && ['Shares', num(t.shares), true], t.price != null && ['Price', price(t.price), true], t.note && ['Note', esc(t.note)],
+      t.recorded && ['Recorded', esc(String(t.recorded).slice(0, 10)) + (t.by ? ' by ' + esc(t.by) : '')]]),
+    paneList('Signed documents', docs), docs.length ? '' : '<h3>Signed documents</h3><p class="muted">None linked to this entry.</p>',
+    decidedBy(decisionsFor(data, { ledgerId: id })),
+    paneLinks([...(t.holderId ? [[`#/stakeholder/${esc(t.holderId)}`, 'Open stakeholder']] : []), ['#/documents', 'Open documents']])) };
+}
+function holderPane(id) {
+  const s = data.stakeholders.find(x => x.id === id); if (!s) return null;
+  const st = deriveState(data, ui.asOf); const r = capTable(data, st).rows.find(x => x.holderId === id) || { shares: 0, options: 0, pctFD: 0 };
+  const access = accessStatus(data, st, s);
+  return { title: s.name, html: paneBody(
+    paneKv([['Relationship', esc(s.relationship) || '—'], ['Type', esc(s.type)], s.title && ['Job title', esc(s.title)], ['Email', esc(s.email) || '—'], s.costCenter && ['Cost center', esc(s.costCenter)],
+      ['Access', `<span class="tag ${access.code === 'invited' ? 'issued' : access.code === 'ready' ? 'approved' : 'draft'}">${esc(access.label)}</span>`],
+      ['Shares', num(r.shares), true], ['Options', num(r.options), true], ['Fully diluted', pct(r.pctFD), true]]),
+    paneList('Signed documents', holderEnvs(id, st.safes).slice(0, 8).map(e => `${esc(e.title)} ${envPill(e)}<small class="muted">${esc(whenText(e.updatedAt))}</small>`)),
+    paneLinks([[`#/stakeholder/${esc(id)}`, 'Open full page']])) };
+}
+function docPane(id) {
+  const d = (data.documents || []).find(x => x.id === id);
+  if (d) {
+    const tpl = TEMPLATES.find(t => t.id === d.templateId);
+    return { title: d.title, html: paneBody(
+      paneKv([['Template', esc(tpl?.name || '—')], d.values?.party && ['Other party', holderName(d.values.party)], ['Created', esc((d.created || '').slice(0, 10)) || '—'], ['Signature', sigCell('template', d.id, d.templateId)]]),
+      decidedBy(decisionsFor(data, { docId: id })),
+      `<p class="pane-foot"><button type="button" class="btn small" data-act="doc" data-kind="saved" data-id="${esc(id)}">Open</button> <a class="btn small" href="#/template/${esc(d.templateId)}?doc=${esc(d.id)}">Open full page</a></p>`) };
+  }
+  const u = (uploads.list || []).find(x => x.id === id);
+  if (u) return { title: u.filename, html: paneBody(
+    paneKv([['Type', esc(u.typeLabel || u.type)], ['Uploaded', esc(new Date(u.uploadedAt).toISOString().slice(0, 10)) + (u.uploadedBy ? ' by ' + esc(u.uploadedBy) : '')], ['Applied', u.applied?.length ? esc(u.applied.map(a => a.label).join('; ')) : 'Filed only']]),
+    decidedBy(decisionsFor(data, { docId: id })),
+    `<p class="pane-foot"><button type="button" class="btn small" data-docimp="open" data-id="${esc(id)}">Details</button> <a class="btn small" href="#/documents">Open full page</a></p>`) };
+  const e = sigEnvs().find(x => x.id === id);
+  if (e) return { title: e.title, html: paneBody(
+    paneKv([['Status', envPill(e)], ['Signers', (e.signers || []).map(sg => `${esc(sg.name || sg.email)} ${signPill(sg.status === 'notified' && sg.viewedAt ? 'viewed' : sg.status)}`).join('<br>') || '—'], ['Updated', esc(whenText(e.updatedAt))]]),
+    paneLinks([['#/documents', 'Open full page']])) };
+  return null;
+}
+function decisionPane(id) {
+  const d = (data.decisions || []).find(x => x.id === id); if (!d) return null;
+  const tx = (d.ledgerIds || []).map(i => data.ledger.find(t => t.id === i)).filter(Boolean);
+  const docs = (d.docIds || []).map(i => {
+    const a = (data.documents || []).find(x => x.id === i), u = (uploads.list || []).find(x => x.id === i), set = drafts().find(x => x.id === i);
+    return a ? `<a href="#/documents?sel=${esc(i)}">${esc(a.title)}</a>` : u ? `<a href="#/documents?sel=${esc(i)}">${esc(u.filename)}</a>` : set ? `<a href="#/draft/${esc(i)}">${esc(set.name)}</a>` : `<span class="muted">${esc(i)}</span>`;
+  });
+  return { title: `${ACTION_LABEL[d.action] || d.action} · ${SOURCE_LABEL[d.source] || d.source}`, html: paneBody(
+    paneKv([['When', `<span class="fig">${esc(decisionDay(d))}</span> ${esc(new Date(d.at).toTimeString().slice(0, 5))}`], ['Decided by', esc(d.actor)], ['Kind', esc(d.kind)], ['Action', decTag(d.action)], ['Source', esc(SOURCE_LABEL[d.source] || d.source)], ['Summary', esc(d.summary) || '—']]),
+    paneList('Ledger entries', tx.map(t => `<a href="#/ledger?sel=${esc(t.id)}">${esc(TX[t.type] || t.type)} · ${esc(t.date)}</a>`)),
+    paneList('Documents', docs),
+    paneLinks([['#/ledger', 'Open ledger']])) };
+}
+function decisionsView() {
+  const q = query(); const f = { source: q.get('source') || '', action: q.get('action') || '', from: q.get('from') || '', to: q.get('to') || '' };
+  const base = 'decisions';
+  const t = tableQuery(filterDecisions(allDecisions(data), f), (r, k) => k === 'name' ? `${r.summary} ${r.actor} ${r.source}` : k === 'source' ? (SOURCE_LABEL[r.source] || r.source) : (r[k] ?? ''));
+  const filtered = f.source || f.action || f.from || f.to || t.search;
+  const list = `<form class="row searchbar" data-form="dec-filter" role="search" aria-label="Filter decisions">
+    <input name="search" type="search" placeholder="Search decisions" value="${esc(t.search)}" aria-label="Search decisions">
+    <label class="asof">Source <select name="source" aria-label="Source"><option value="">All sources</option>${DECISION_SOURCES.map(x => `<option value="${x}" ${x === f.source ? 'selected' : ''}>${esc(SOURCE_LABEL[x])}</option>`).join('')}</select></label>
+    <label class="asof">Action <select name="action" aria-label="Action"><option value="">All actions</option>${DECISION_ACTIONS.map(x => `<option value="${x}" ${x === f.action ? 'selected' : ''}>${esc(ACTION_LABEL[x])}</option>`).join('')}</select></label>
+    <label class="asof">From <input type="date" name="from" value="${esc(f.from)}"></label><label class="asof">To <input type="date" name="to" value="${esc(f.to)}"></label>
+    <button class="btn">Filter</button>${filtered ? '<a class="btn ghost" href="#/decisions">Clear</a>' : ''}</form>
+  <section class="card"><div class="scroll"><table><thead><tr>${sortHead(base, 'at', 'When', t.ordering, '')}${sortHead(base, 'actor', 'Decided by', t.ordering, '')}${sortHead(base, 'kind', 'Kind', t.ordering, '')}${sortHead(base, 'action', 'Action', t.ordering, '')}${sortHead(base, 'source', 'Source', t.ordering, '')}<th>Summary</th></tr></thead><tbody>
+  ${t.list.map(d => `<tr${selAttrs(d.id)}><td><span class="fig">${esc(decisionDay(d))}</span></td><td>${esc(d.actor)}</td><td><span class="tag">${esc(d.kind)}</span></td><td>${decTag(d.action)}</td><td>${esc(SOURCE_LABEL[d.source] || d.source)}</td><td class="wrap">${esc(d.summary)}</td></tr>`).join('') || `<tr><td colspan="6" class="muted">${filtered ? 'No decisions match.' : 'No decisions recorded yet. Accepting or rejecting an import, or issuing a draft set, adds one here.'}</td></tr>`}
+  </tbody></table></div>${pagerHtml(base, t)}</section>`;
+  return `<div class="head"><h1>Decisions</h1></div>
+  <p class="muted">Who accepted or rejected each import and who issued each draft set, and when. Entries are only ever added; they are included when you export the company data.</p>
+  ${splitView('decisions', list)}`;
 }
 
 function round() {
@@ -1731,7 +1841,7 @@ function documents() {
   const sendBtn = signSendBtn;
   return `<div class="head"><h1>Documents</h1>${asOfBar()}</div>
   <p class="muted">Every document is generated from your records when you open it, so it always matches the ledger. Each opens in a new tab ready to print or save as PDF. They're drafts for your lawyer to review.</p>
-  <section class="card"><h2>Company records</h2><ul class="steps">
+  ${splitView('documents', `<section class="card"><h2>Company records</h2><ul class="steps">
     <li><b>Certificate of incumbency</b><span class="muted">Officers, directors and stockholders of record as of ${ui.asOf}. Banks and counterparties often ask for this.</span><span>${btn('incumbency', '')}</span></li>
     <li><b>Annual stockholder meeting minutes</b><span class="muted">Pre-filled with the year's equity activity for ratification.</span><form class="row" data-form="doc-minutes"><label class="asof">Year <input name="year" type="number" min="2000" max="2100" value="${docState.minutesYear}"></label><button class="btn small">Open</button></form></li>
     <li><b>Spreadsheets</b><span class="muted">Ownership table, stakeholder list and the full transaction ledger.</span><span class="row"><button class="btn small" data-act="csv">Ownership (CSV)</button><button class="btn small" data-act="sh-csv">Stakeholders (CSV)</button><button class="btn small" data-act="ledger-csv">Ledger (CSV)</button></span></li>
@@ -1743,9 +1853,9 @@ function documents() {
   <section class="card scroll"><h2>Form 3921 statements</h2>
     <form class="row" data-form="comp-input"><label class="asof">Tax year <input name="year" type="number" min="2000" max="2100" value="${comp.year}"></label>${f3921.length ? '<button type="button" class="btn small" data-act="f3921-csv">All rows (CSV)</button>' : ''}</form>
     ${f3921.length ? `<table><thead><tr><th>Employee</th><th>Grant</th><th>Exercised</th><th class="r">Shares</th><th></th></tr></thead><tbody>${f3921.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.exerciseDate}</td><td class="r">${num(r.shares)}</td><td>${btn('3921', i, 'Employee statement')}</td></tr>`).join('')}</tbody></table>` : `<p class="muted">No ISO exercises in ${comp.year}.</p>`}</section>
-  <section class="card scroll"><h2>Your agreements</h2>${saved.length ? `<table><thead><tr><th>Document</th><th>Template</th><th>Created</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${saved.map(d => `<tr><td>${esc(d.title)}</td><td>${esc(TEMPLATES.find(t => t.id === d.templateId)?.name || '')}</td><td>${(d.created || '').slice(0, 10)}</td><td>${sigOf('template', d.id, d.templateId)}</td><td>${btn('saved', d.id)} ${sendBtn('template', d.templateId, d.id)} ${rowMenu(d.title, `${withSig(sendBtn('template', d.templateId, d.id, true), 'template', d.id, d.templateId)}<a class="menu-item" role="menuitem" href="#/template/${d.templateId}?doc=${d.id}">Edit terms</a><div class="menu-sep"></div><button type="button" class="menu-item danger" role="menuitem" data-act="doc-del" data-id="${d.id}">Delete</button>`)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Agreements you create from <a href="#/templates">templates</a> are kept here.</p>'}</section>
+  <section class="card scroll"><h2>Your agreements</h2>${saved.length ? `<table><thead><tr><th>Document</th><th>Template</th><th>Created</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${saved.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.title)}</td><td>${esc(TEMPLATES.find(t => t.id === d.templateId)?.name || '')}</td><td>${(d.created || '').slice(0, 10)}</td><td>${sigOf('template', d.id, d.templateId)}</td><td>${btn('saved', d.id)} ${sendBtn('template', d.templateId, d.id)} ${rowMenu(d.title, `${withSig(sendBtn('template', d.templateId, d.id, true), 'template', d.id, d.templateId)}<a class="menu-item" role="menuitem" href="#/template/${d.templateId}?doc=${d.id}">Edit terms</a><div class="menu-sep"></div><button type="button" class="menu-item danger" role="menuitem" data-act="doc-del" data-id="${d.id}">Delete</button>`)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Agreements you create from <a href="#/templates">templates</a> are kept here.</p>'}</section>
   ${uploadsSection()}
-  ${signaturesSection()}`;
+  ${signaturesSection()}`)}`;
 }
 
 // Agreement templates: a catalogue by category; each fills the company and a stakeholder in.
@@ -2287,6 +2397,7 @@ app.addEventListener('submit', async (ev) => {
       return;
     case 'sm-add': ui.safeModel.safes.push({ id: uid('hyp'), name: d.name, label: d.name, amount: +d.amount, cap: +d.cap || 0, discount: (+d.discount || 0) / 100 }); break;
     case 'sm-terms': return;
+    case 'dec-filter': location.hash = withQuery('decisions', { source: d.source || '', action: d.action || '', from: d.from || '', to: d.to || '', search: (d.search || '').trim(), page: 1 }); return;
     case 'ctsearch': location.hash = withQuery(route()[0], { search: d.search.trim(), page: 1 }); return;
     case 'newco': data = emptyCompany(d.name.trim()); data.setupStarted = today(); save(); go('setup/company'); return;
     case 'setup-company': Object.assign(data.company, { name: d.name.trim(), country: d.country, state: d.state.trim(), incorporated: d.incorporated, currency: d.currency, entityType: d.entityType, ein: d.ein.trim(), address: d.address.trim() }); save(); go('setup/admin'); return;
@@ -2512,8 +2623,11 @@ app.addEventListener('submit', async (ev) => {
       const fmvChecks = s.kind === 'options' ? s.rows.map(r => checkGrantStrike(data, { date: d.date, strike: +r.strike || 0, awardType: r.optionType || 'ISO', overrideReason: d.fmvOverride })) : [];
       const blocked = fmvChecks.find(c => !c.ok); if (blocked) { app.querySelector('[name="fmvOverride"]')?.focus(); return alert(blocked.message); }
       if (!await sure(`Issue ${s.rows.length} row${s.rows.length === 1 ? '' : 's'} to the ledger on ${d.date}?`)) return;
-      draftSetEntries(data, s, d.date).forEach((e, i) => data.ledger.push({ id: uid('tx'), recorded: new Date().toISOString(), by: user.email, ...e, ...(fmvChecks[i]?.override ? { fmvOverride: { ...fmvChecks[i].override, by: user.email, at: new Date().toISOString() } } : {}) }));
-      s.status = 'issued'; s.issuedOn = d.date; s.updated = new Date().toISOString(); save(); break;
+      const issuedIds = [];
+      draftSetEntries(data, s, d.date).forEach((e, i) => data.ledger.push({ id: (issuedIds[i] = uid('tx')), recorded: new Date().toISOString(), by: user.email, ...e, ...(fmvChecks[i]?.override ? { fmvOverride: { ...fmvChecks[i].override, by: user.email, at: new Date().toISOString() } } : {}) }));
+      s.status = 'issued'; s.issuedOn = d.date; s.updated = new Date().toISOString();
+      recordDecision(data, { actor: actorOf(user), action: 'issued', source: 'draft-set', summary: `Issued ${s.name}: ${s.rows.length} row${s.rows.length === 1 ? '' : 's'} to the ledger on ${d.date}`, ledgerIds: issuedIds, docIds: [s.id] });
+      save(); break;
     }
     case 'company': Object.assign(data.company, d); save(); break;
     case 'cls': data.classes.push({ id: uid('cls'), name: d.name, kind: d.kind, prefix: d.prefix || undefined, authorized: +d.authorized, issuePrice: +d.issuePrice, liqPref: +d.liqPref, participating: !!d.participating, participationCap: +d.participationCap, seniority: +d.seniority, conversionRatio: +d.conversionRatio || 1, par: +d.par || 0, proRata: d.kind === 'preferred' && !!d.proRata, infoRights: d.kind === 'preferred' && !!d.infoRights, majorInvestorMin: +d.majorInvestorMin || 0 }); save(); break;
@@ -2669,6 +2783,11 @@ function genHtml(kind, id) {
   return null;
 }
 function openDoc(kind, id) { const g = genHtml(kind, id); if (g) showHtml(g.html, g.title); }
+// A rejected import leaves no ledger change, so its decision is written here; accepted ones are written where the data changes.
+function logRejection({ source, summary }) {
+  if (!user || !data) return;
+  try { recordDecision(data, { actor: actorOf(user), action: 'rejected', source, summary }); save(); } catch { /* read-only: the record is a convenience, the discard already happened */ }
+}
 // Import from Open Cap Table Format. A new company is the default; adding to this one needs an explicit choice.
 function startOcfImport(pending = null) {
   if (!user || !data) return;
@@ -2683,6 +2802,7 @@ function startOcfImport(pending = null) {
       return syncStatus().state === 'saved';
     },
     download: (name, text) => download(name, text, 'application/json'),
+    reject: logRejection,
   }, pending);
 }
 // Pending imports (staged by an AI assistant): open one in the same drawer; accepting applies it like a file import.
@@ -2712,7 +2832,7 @@ function signedCtx() {
   return {
     getData: d.getData, user, canWrite: writable, serverMode: serverMode(), companyId: cur?.id,
     store: createSignedStore({ serverMode: serverMode(), companyId: cur?.id, canWrite: writable, owner: user.email }),
-    applyToData: d.applyToData, onDone: () => { uploads.key = null; refreshPendingImports(); render(); },
+    applyToData: d.applyToData, onDone: () => { uploads.key = null; refreshPendingImports(); render(); }, reject: logRejection,
   };
 }
 // Formation provider import (FORMATION-IMPORT.md): the record and its document set.
@@ -2724,7 +2844,7 @@ function formationCtx() {
     stage: (body) => formationStage(cur.id, body),
     accept: async (id, body) => { await acceptPendingImport(cur.id, id, body); refreshPendingImports(); },
     discard: async (id) => { await discardPendingImport(cur.id, id); refreshPendingImports(); },
-    onDone: () => { uploads.key = null; refreshPendingImports?.(); render(); },
+    onDone: () => { uploads.key = null; refreshPendingImports?.(); render(); }, reject: logRejection,
   };
 }
 const startFormationImport = () => { if (!user || !data) return; try { openFormationImport(formationCtx()); } catch (e) { toast(e?.message || 'Could not start the import.', 'error'); } };
@@ -2757,7 +2877,7 @@ function uploadsSection() {
   const body = uploads.error ? `<p class="error" role="alert">${esc(uploads.error)}</p>`
     : list === null ? '<p class="muted">Loading…</p>'
     : !list.length ? '<p class="muted">Nothing uploaded yet. Choose Import a document to read an EIN letter, a certificate of incorporation, a consent, a purchase agreement, an 83(b) election or a SAFE.</p>'
-    : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td><button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button></td></tr>`).join('')}</tbody></table>`;
+    : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td><button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button></td></tr>`).join('')}</tbody></table>`;
   return `<section class="card scroll"><div class="row between"><h2>Uploaded documents</h2>${storeCanWrite() ? '<span><button class="btn small" data-docimp="formation">Import a formation record</button> <button class="btn small primary" data-docimp="import">Import a document</button></span>' : ''}</div>
     <p class="muted">The original is kept with the company, encrypted. Fields are read from it and nothing changes until you review and confirm.</p>${body}</section>
   ${signedImportsSection({ canWrite: storeCanWrite() }, uploads.signed, uploads.signedError)}`;
@@ -2823,7 +2943,7 @@ function paletteItems() {
   for (const m of milestoneDates(data).slice(0, 30)) items.push({ title: `As of ${m.date}`, group: 'Key dates', hint: m.label, keywords: 'date history ' + m.label, run: () => setAsOf(m.date) });
   return items;
 }
-const GO_KEYS = { dashboard: 'o', captable: 'c', stakeholders: 's', grants: 'g', certificates: 'e', safes: 'a', ledger: 'l', documents: 'd', reports: 'r', raise: 'f', round: 'm', settings: 'x', valuation: 'v' };
+const GO_KEYS = { dashboard: 'o', captable: 'c', stakeholders: 's', grants: 'g', certificates: 'e', safes: 'a', ledger: 'l', documents: 'd', decisions: 'i', reports: 'r', raise: 'f', round: 'm', settings: 'x', valuation: 'v' };
 function showHelp() {
   const label = (p) => NAV.find(n => n[0] === p)[1];
   openHelp([
@@ -2831,10 +2951,12 @@ function showHelp() {
     ['Go to', Object.entries(GO_KEYS).map(([p, k]) => [`G then ${k.toUpperCase()}`, label(p)])],
     ['On the scale', [['← →', 'Step from holder to holder'], ['Home End', 'First and last position'], ['Enter', 'Open the holder']]],
     ['In lists and menus', [['↑ ↓', 'Move'], ['Enter', 'Choose'], ['Tab', 'Next control']]],
+    ['Detail pane', [['Enter', 'Open the focused row beside the list'], ['↑ ↓', 'Walk the rows while a pane is open'], ['← → on the divider', 'Resize (Shift for larger steps)'], ['Esc', 'Close the pane']]],
   ]);
 }
 setHotkeys({
   palette: () => { if (user) openPalette({ items: paletteItems }); },
+  closePane: () => { if (user && selId() && !isNarrow()) { app.querySelector(`.content [data-sel="${CSS.escape(selId())}"]`)?.focus(); closePane(); } },
   keys: { '/': () => { if (user) openPalette({ items: paletteItems }); }, '?': () => { if (user) showHelp(); }, t: toggleTheme, '[': toggleRail },
   chords: { g: Object.fromEntries(Object.entries(GO_KEYS).map(([p, k]) => [k, () => { if (user && data) go(p); }])) },
 });

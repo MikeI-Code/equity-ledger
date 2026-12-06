@@ -8,6 +8,7 @@
 // Nothing here writes anywhere: callers decide what to do with the result.
 import { deriveState, capTable, normalizeData, uid } from './model.js';
 import { parseOCF, ocfToLedger, normDate, draftData } from './ocfImport.js';
+import { recordDecision } from './decisions.js';
 
 export class StagedImportError extends Error {
   constructor(errors) { super(errors.slice(0, 5).join(' ') + (errors.length > 5 ? ` (and ${errors.length - 5} more)` : '')); this.name = 'StagedImportError'; this.errors = errors; }
@@ -292,5 +293,6 @@ export function applyDraftToData(data, draft, meta, { by = '', format = 'ocf' } 
   const now = new Date().toISOString();
   for (const e of draft.entries) data.ledger.push({ recorded: now, by, ...e });
   (data.imports || (data.imports = [])).push({ id: uid('imp'), at: now, by, format, files: meta.files, mapped: meta.report.mapped, skipped: meta.report.skipped.length, mismatches: meta.report.reconciliation.mismatches });
+  recordDecision(data, { actor: by, action: 'accepted', source: 'ocf', at: now, summary: `Imported ${(meta.files || []).join(', ') || 'an Open Cap Table file'}: ${draft.entries.length} ledger entr${draft.entries.length === 1 ? 'y' : 'ies'}, ${draft.stakeholders.length} stakeholder${draft.stakeholders.length === 1 ? '' : 's'}${format === 'assistant' ? ' (staged by an assistant)' : ''}`, ledgerIds: draft.entries.map((e) => e.id) });
   return data;
 }
