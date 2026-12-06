@@ -32,7 +32,13 @@ export function showPaneDrawer(pane, key, onClose) {
   const d = openDrawer({ title: pane.title, html: pane.html, sticky: true });
   replacing = false;
   d.dataset.pane = '1'; drawerKey = key; drawerHtml = pane.html;
-  d._dismiss = () => { drawerKey = ''; if (!replacing) onClose(); };
+  d._dismiss = () => {
+    const was = drawerKey; drawerKey = '';
+    if (replacing) return;
+    onClose();
+    // the redraw drops the drawer's opener, so put focus back on the row that was open
+    setTimeout(() => [...document.querySelectorAll('.content [data-sel]')].find(r => r.dataset.sel === was.slice(was.indexOf(':') + 1))?.focus({ preventScroll: true }), 80);
+  };
 }
 
 export function installPane({ select, close, selected }) {
@@ -54,7 +60,8 @@ export function installPane({ select, close, selected }) {
         const next = rows[rows.indexOf(row) + (ev.key === 'ArrowDown' ? 1 : -1)];
         ev.preventDefault();
         if (!next) return;
-        if (selected()) select(next.dataset.sel); else next.focus(); // with a pane open the arrows walk the records
+        next.focus(); // focus first, so it survives the redraw a new selection causes
+        if (selected()) select(next.dataset.sel); // with a pane open the arrows walk the records
       }
       return;
     }
