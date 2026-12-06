@@ -1,4 +1,5 @@
 import { todayLocal, addMonths } from './model.js';
+import { priceDigits } from './fmt.js';
 // Printable documents built from the ledger. Each function returns a complete HTML page
 // that the browser opens in a new tab, ready to print or save as PDF.
 // These are working drafts for review by the company's lawyer, not legal advice.
@@ -7,7 +8,7 @@ import { renderYcSafe, ycSafeKind } from './forms/ycSafe.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const n = (x) => Math.round(x).toLocaleString('en-US');
-const usd = (x, d = 2) => '$' + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: Math.max(d, 4) });
+const usd = (x, d = 2) => '$' + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: Math.max(d, 4, d >= 4 ? priceDigits(x) : 0) });
 const name = (data, id) => esc(data.stakeholders.find(s => s.id === id)?.name || 'Unknown');
 const today = () => todayLocal();
 

@@ -1,8 +1,9 @@
+import { priceDigits } from './fmt.js';
 // Holder portal, page rendering. Pure functions from the holder's own snapshot to HTML strings, so they
 // run in Node tests too. Imports nothing from the admin code.
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (n) => Math.round(n).toLocaleString('en-US');
-const money = (n, d = 2) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: Math.max(d, 4) });
+const money = (n, d = 2) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: Math.max(d, priceDigits(n)) });
 const pct = (x) => (x * 100).toFixed(x > 0 && x < 0.0001 ? 4 : 2) + '%';
 import { gauge, vizKey } from './viz.js';
 const kpi = (label, value) => `<div class="kpi"><span>${esc(label)}</span><b>${value}</b></div>`;

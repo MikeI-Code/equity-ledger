@@ -1,3 +1,4 @@
+import { priceDigits } from './fmt.js';
 // Agreement templates. Each one asks for a few terms, fills in the company and the other party
 // from the records, and returns a printable first draft. The wording is plain and generic, written
 // for this app; every draft should be reviewed by a lawyer before anyone signs it.
@@ -5,7 +6,7 @@ import { page } from './docs.js';
 import { SERIES_SEED_TEMPLATES } from './forms/seriesSeed.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const usd = (x) => '$' + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const usd = (x) => '$' + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: priceDigits(x) });
 const n = (x) => Math.round(+x || 0).toLocaleString('en-US');
 const sig = (a, b) => `<div class="sig"><div>${a}</div><div>${b}</div></div>`;
 
