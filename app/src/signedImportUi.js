@@ -9,6 +9,9 @@ import { openDrawer, closeOverlays, toast, confirmDialog } from './ui.js';
 import { analyzeDocument, DOC_TYPES } from './docTypes.js';
 import { proposeChanges, applyChanges, defaultSelection } from './docApply.js';
 import { proposalHtml } from './docImportUi.js';
+import { conflictsFromProposal, resolutionList, unresolved } from './conflicts.js';
+import { chooseConflict, confirmUnresolved, refocus } from './conflictsUi.js';
+const cfCtx = (e) => ({ current: { label: 'On record' }, incoming: { label: e.analysis?.envelope?.title || e.analysis?.files?.signed?.name || 'Signed document', date: e.analysis?.envelope?.completedAt ? new Date(e.analysis.envelope.completedAt).toISOString().slice(0, 10) : '' }, fields: e.analysis?.fields || {} });
 import { readZipEntries } from './ocfImport.js';
 import { saveBlob } from './docStore.js';
 import { analyzeEnvelope, groupFiles, buildRecord, reconcileOne, summarize, sourceKey, originOf, recordLinks, stakeholderLinks, isVerified, VERIFY, VERIFY_LABEL, VERIFY_HELP, CATEGORY, MAX_FILE_BYTES, SignedImportError } from './signedImport.js';
@@ -83,7 +86,7 @@ function detailHtml(S, e) {
     ${signerRows(env)}
     ${linkLine.length ? `<p><label class="check"><input type="checkbox" data-sgi-link="${esc(e.key)}" ${e.linkOn ? 'checked' : ''}> Link this document to what already exists</label></p><ul class="docimp-items">${linkLine.map((l) => `<li>${l}</li>`).join('')}</ul>` : ''}
     <h3>${esc(DOC_TYPES[e.type] || 'Document')} <span class="muted">(read by the document import classifier)</span></h3>
-    ${S.mode === 'stage' ? `<p class="muted">${e.proposal.items.filter((i) => !i.checkOnly).length} change${e.proposal.items.length === 1 ? '' : 's'} can be proposed. You choose them when you review this import; nothing is applied now.</p>` : `<div data-sgi-props="${esc(e.key)}">${proposalHtml(e.proposal, e.selected, e.analysis.warnings || [])}</div>`}
+    ${S.mode === 'stage' ? `<p class="muted">${e.proposal.items.filter((i) => !i.checkOnly).length} change${e.proposal.items.length === 1 ? '' : 's'} can be proposed. You choose them when you review this import; nothing is applied now.</p>` : `<div data-sgi-props="${esc(e.key)}">${proposalHtml(e.proposal, e.selected, e.analysis.warnings || [], { resolved: (e.resolved ||= new Map()), ctx: cfCtx(e) })}</div>`}
   </div>`;
 }
 function tableHtml(S) {
@@ -123,7 +126,8 @@ function applyEntries(data, entries, by) {
     const filename = e.analysis.files.signed.name;
     const proposal = proposeChanges(e.type, e.fields, data, { filename });
     const sel = proposal.items.filter((i) => e.selected.has(i.id) && !i.same && !i.blocked && !i.checkOnly).map((i) => i.id);
-    const res = sel.length ? applyChanges(data, proposal, { selected: sel, confirmed: true, by, filename, docId: e.id, source: 'signed' }) : { applied: [], ledgerEntryIds: [] };
+    const cs = conflictsFromProposal(proposal, cfCtx(e));
+    const res = sel.length || cs.length ? applyChanges(data, proposal, { selected: sel, confirmed: true, by, filename, docId: e.id, source: 'signed', resolutions: resolutionList(cs, e.resolved) }) : { applied: [], ledgerEntryIds: [] };
     if (e.linkOn) recordLinks(data, { importId: e.id, envelopeId: e.analysis.envelope.id, stakeholders: stakeholderLinks(data, e.analysis.envelope.signers).map((l) => l.stakeholderId), ledger: [...e.recon.links.ledger.map((l) => l.txId), ...res.ledgerEntryIds], by });
     lines.push(...res.applied);
   }
@@ -151,6 +155,7 @@ function mountReview(ctx, layer, root, S) {
     const t = ev.target, k = t.dataset?.sgiInc ?? t.dataset?.sgiLink;
     if (t.matches('[data-sgi-inc]')) { entry(k).include = t.checked; paint(); }
     else if (t.matches('[data-sgi-link]')) entry(k).linkOn = t.checked;
+    else if (t.matches('[data-cf-item]')) { const e = entry(t.closest('[data-sgi-props]')?.dataset.sgiProps); if (e) { chooseConflict(t, (e.resolved ||= new Map()), (id, on) => { if (on) e.selected.add(id); else e.selected.delete(id); }); const back = refocus(t); paint(); back(); } }
     else if (t.matches('[data-di-item]')) { const e = entry(t.closest('[data-sgi-props]')?.dataset.sgiProps); if (e) { if (t.checked) e.selected.add(t.dataset.diItem); else e.selected.delete(t.dataset.diItem); root.querySelector('[data-sgi-go]').textContent = actionsLabel(S); } }
   });
   const actionsLabel = (S2) => { const tmp = document.createElement('div'); tmp.innerHTML = actionsHtml(S2); return tmp.querySelector('[data-sgi-go]').textContent; };
@@ -166,6 +171,7 @@ function mountReview(ctx, layer, root, S) {
     err('');
     const inc = S.entries.filter((e) => e.include);
     if (!inc.length || S.busy) return;
+    if (!(await confirmUnresolved(inc.flatMap((e) => conflictsFromProposal(e.proposal, cfCtx(e)).filter((c) => !e.resolved?.has(c.id))), new Map()))) return;
     if (!(await confirmRisky(S))) return;
     S.busy = true; b.disabled = true;
     try {

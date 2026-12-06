@@ -19,6 +19,8 @@
 import { deriveState, fundingRounds, PACKET_DOCS } from './model.js';
 import { TEMPLATES } from './templates.js';
 import { parseDocRef } from './signhelp.js';
+import { csvText } from './packages.js';
+import { allDecisions, decisionRows, resolvedConflicts } from './decisions.js';
 
 export const roundKey = (r) => `${r.kind}|${r.date}|${r.name}`;
 export const roundOptions = (data) => fundingRounds(data).map(r => ({ key: roundKey(r), label: `${r.name} (${r.date})` }));
@@ -96,6 +98,10 @@ export function buildCatalog(ctx) {
   add({ ref: 'rep:ledger', source: 'report', group: 'Reports', title: 'Transaction ledger', ext: 'csv', mime: 'text/csv', load: () => ctx.csv('ledger') });
   add({ ref: 'rep:stakeholders', source: 'report', group: 'Reports', title: 'Stakeholder list', ext: 'csv', mime: 'text/csv', load: () => ctx.csv('stakeholders') });
   add({ ref: 'ocf:export', source: 'ocf', group: 'Reports', title: 'Open Cap Table (OCF) export', ext: 'json', mime: 'application/json', load: () => ctx.ocf() });
+
+  // ---- the decision record and the conflicts that were settled: files like any other, so each gets its SHA-256 in the manifest
+  if (allDecisions(data).length) add({ ref: 'rec:decisions', source: 'report', group: 'Decision record', title: 'Decision record (who accepted, rejected or issued what)', ext: 'csv', mime: 'text/csv', load: () => csvText(decisionRows(data)) });
+  if (resolvedConflicts(data).length) add({ ref: 'rec:conflicts', source: 'report', group: 'Decision record', title: 'Resolved import conflicts (values by source, evidence, choice)', ext: 'json', mime: 'application/json', load: () => JSON.stringify(resolvedConflicts(data).map((d) => ({ id: d.id, at: d.at, actor: d.actor, source: d.source, summary: d.summary, ledgerIds: d.ledgerIds, docIds: d.docIds, resolution: d.resolution })), null, 2) });
 
   // ---- valuation draft reports
   for (const r of data.valuationRuns || []) add({ ref: 'val:' + r.id, source: 'valuation', group: 'Valuation reports', title: `Valuation draft report - ${r.label || r.asOf}`, date: dateOf(r.createdAt) || r.asOf || ctx.today, load: html('val', r.id) });
