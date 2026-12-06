@@ -14,6 +14,7 @@
 // option grants never touch the ledger at all: they become draft issuance sets, reviewed and approved on Issue equity.
 import { deriveState, uid, normalizeData } from './model.js';
 import { recordDecision } from './decisions.js';
+import { resolutionRecord } from './conflicts.js';
 
 export const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const SUFFIX = /\s(?:inc|incorporated|corp|corporation|llc|co|company|ltd|pbc)$/;
@@ -241,7 +242,7 @@ export class NotConfirmedError extends Error { constructor() { super('Nothing wa
 
 // Applies the selected items to `data` (mutates it). Returns { applied: [{id, kind, label, detail}], ledgerEntryIds, draftIds }.
 // Without { confirmed: true } it throws before changing anything.
-export function applyChanges(data, proposal, { selected = [], confirmed = false, by = '', filename = '', docId = '', source = '', now = new Date().toISOString() } = {}) {
+export function applyChanges(data, proposal, { selected = [], confirmed = false, by = '', filename = '', docId = '', source = '', resolutions = [], now = new Date().toISOString() } = {}) {
   if (confirmed !== true) throw new NotConfirmedError();
   const pick = new Set(selected);
   const chosen = proposal.items.filter((i) => pick.has(i.id));
@@ -258,7 +259,7 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
   // a ledger entry for a class that is not in the company must come with the chosen item that creates it
   const newClasses = new Set(chosen.filter((i) => i.kind === 'class' && i.op.op === 'addClass').map((i) => i.op.cls.id));
   for (const i of chosen) { const cid = i.kind === 'ledger' && i.op.entry?.classId; if (cid && !(data.classes || []).some((c) => c.id === cid) && !newClasses.has(cid)) throw new Error(`"${i.label}" needs its share class: select the item that creates the class too.`); }
-  const applied = [], ledgerEntryIds = [], draftIds = [];
+  const applied = [], ledgerEntryIds = [], draftIds = [], txByItem = {};
   normalizeData(data);
   const holderIds = new Map(); // normalized name -> id
   const holderId = (name) => holderIds.get(norm(name)) || findHolder(data, name)?.id;
@@ -295,7 +296,7 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
     if (e.holderName) { e.holderId = holderId(e.holderName); delete e.holderName; }
     if (e.planName) { const p = poolFor(e.planName); e.poolId = p?.id; delete e.planName; }
     const tx = { id: uid('tx'), recorded: now, by, ...e, ...(docId ? { importedFrom: docId } : {}) };
-    data.ledger.push(tx); ledgerEntryIds.push(tx.id); done(i);
+    data.ledger.push(tx); ledgerEntryIds.push(tx.id); txByItem[i.id] = tx.id; done(i);
   }
   for (const i of byKind('election')) {
     const o = i.op; const recs = data.elections83b;
@@ -312,6 +313,13 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
     done(i);
   }
   if (applied.length) (data.imports || (data.imports = [])).push({ id: uid('imp'), at: now, by, format: 'document', files: [filename], mapped: applied.length, skipped: proposal.items.length - applied.length, mismatches: chosen.filter((i) => i.conflict).length });
-  if (applied.length) recordDecision(data, { actor: by, action: 'accepted', source: source || 'scan', at: now, summary: `Applied ${applied.length} change${applied.length === 1 ? '' : 's'} from ${filename || 'a document'}: ${applied.slice(0, 3).map((a) => a.label).join('; ')}${applied.length > 3 ? '…' : ''}`, ledgerIds: ledgerEntryIds, docIds: [docId] });
+  if (applied.length) recordDecision(data, { actor: by, action: 'accepted', source: source || 'scan', at: now, summary: `Applied ${applied.length} change${applied.length === 1 ? '' : 's'} from ${filename || 'a document'}: ${applied.slice(0, 3).map((a) => a.label).join('; ')}${applied.length > 3 ? 'â€¦' : ''}`, ledgerIds: ledgerEntryIds, docIds: [docId] });
+  // Each settled conflict is a decision of its own: which source won, with the values and the evidence that were on screen.
+  // Choosing the current value changes nothing, so it is recorded here and not in `applied`.
+  for (const r of resolutions) {
+    const rec = resolutionRecord(r), c = r.conflict;
+    recordDecision(data, { actor: by, action: 'resolved', source: source || 'scan', at: now, resolution: rec, ledgerIds: txByItem[c.itemId] ? [txByItem[c.itemId]] : [], docIds: [docId],
+      summary: `${c.field}: ${rec.kept ? 'kept' : 'used'} ${rec.chosenLabel}${rec.explicit ? '' : ' (not decided, current value kept)'}` });
+  }
   return { applied, ledgerEntryIds, draftIds };
 }

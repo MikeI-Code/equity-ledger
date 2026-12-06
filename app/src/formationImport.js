@@ -480,7 +480,8 @@ export function proposeFormation(record, data, { overrides = {}, filename = '', 
         const accConflict = accDiffers && curAcc && curAcc.acceleration !== 'none' ? `The ledger has: ${describeAcceleration(curAcc)}. The purchase agreement has: ${accText}.` : null;
         const row = { name: f.name, shares: f.shares, ledger: acc && cur ? `${curText}; ${describeAcceleration(curAcc)}` : curText, record: acc ? recFull : recText, status: 'matched' };
         const accelOnly = () => items.push(makeItem('ledger', 'vest:' + f.key, { label: `Record acceleration terms for ${f.name}'s ${count(f.shares)} shares (issued ${ex.date})`, detail: `ledger: ${describeAcceleration(curAcc)} / agreement: ${accText}.${accQuote} Added as a new ledger entry that sets the terms; the original entry is not changed.`, ledger: true,
-          op: { op: 'addLedger', entry: { type: 'vesting_amend', date: ex.date, certId: ex.id, ...accelFields(acc.terms), note: `${tag}: acceleration terms from the purchase agreement` } }, conflict: accConflict }));
+          op: { op: 'addLedger', entry: { type: 'vesting_amend', date: ex.date, certId: ex.id, ...accelFields(acc.terms), note: `${tag}: acceleration terms from the purchase agreement` } }, conflict: accConflict,
+          field: `${f.name}: acceleration`, values: [{ source: 'ledger', label: 'Ledger', date: ex.date, value: curAcc ? describeAcceleration(curAcc) : 'none', current: true }, { source: 'agreement', label: 'Purchase agreement', date: incorporated || '', value: accText }], evidence: { excerpt: acc.clause, source: 'Purchase agreement' } }));
         if (!fv) {
           row.status = cur ? 'ledger-only' : 'matched'; reconciliation.push(row);
           if (acc && cur && accDiffers) { row.status = accConflict ? 'conflict' : 'update'; accelOnly(); }
@@ -495,7 +496,8 @@ export function proposeFormation(record, data, { overrides = {}, filename = '', 
         row.status = cur ? 'conflict' : 'update'; reconciliation.push(row);
         items.push(makeItem('ledger', 'vest:' + f.key, { label: `Record vesting terms for ${f.name}'s ${count(f.shares)} shares (issued ${ex.date})`, detail: `ledger: ${curText} / record: ${recText}. Added as a new ledger entry that sets the terms; the original entry is not changed, and no second issuance is created.${accQuote}`, ledger: true,
           op: { op: 'addLedger', entry: { type: 'vesting_amend', date: ex.date, certId: ex.id, restricted: { ...fv.restricted, ...(acc ? accelFields(acc.terms) : {}) }, note: `${tag}: vesting terms` } },
-          conflict: cur ? `The ledger has ${curText}; the record says ${recText}.${accConflict ? ' ' + accConflict : ''}` : accConflict }));
+          conflict: cur ? `The ledger has ${curText}; the record says ${recText}.${accConflict ? ' ' + accConflict : ''}` : accConflict,
+          field: `${f.name}: vesting`, values: [{ source: 'ledger', label: 'Ledger', date: ex.date, value: curText + (acc && cur ? `; ${describeAcceleration(curAcc)}` : ''), current: true }, { source: 'formation', label: 'Formation record', date: incorporated || '', value: recFull }], evidence: acc ? { excerpt: acc.clause, source: 'Purchase agreement' } : null }));
         continue;
       }
       if (acc && !fv) warnings.push(`${f.name}: the purchase agreement has acceleration terms, but the record gives no vesting, so they are not proposed.`);
