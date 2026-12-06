@@ -28,6 +28,7 @@ import { newSecret, otpauthUri } from './totp.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
 import { splitHtml, installPane, showPaneDrawer, isNarrow } from './pane.js';
+import { conflictHtml } from './conflictsUi.js';
 import { recordDecision, decisionsFor, allDecisions, filterDecisions, decisionDay, actorOf, DECISION_SOURCES, DECISION_ACTIONS, SOURCE_LABEL, ACTION_LABEL } from './decisions.js';
 import { valuationPage, handleValuationAct, handleValuationForm, onFormChange as valuationFormChange, resetValuationUi } from './valuationUi.js';
 import { packagesPage, handlePackagesAct, handlePackagesForm, onPackagesChange, resetPackagesUi } from './packagesUi.js';
@@ -1564,10 +1565,12 @@ const paneBody = (...parts) => `<div class="pane-body">${parts.filter(Boolean).j
 const paneKv = (rows) => `<table class="kv"><tbody>${rows.filter(Boolean).map(([k, v, fig]) => `<tr><th scope="row">${k}</th><td${fig ? ' class="r"' : ''}>${v}</td></tr>`).join('')}</tbody></table>`;
 const paneList = (h, items) => items.length ? `<h3>${h}</h3><ul class="pane-list">${items.map(i => `<li>${i}</li>`).join('')}</ul>` : '';
 const paneLinks = (links) => `<p class="pane-foot">${links.map(([href, label]) => `<a class="btn small" href="${href}">${label}</a>`).join(' ')}</p>`;
-const DEC_TAG = { accepted: 'ok', rejected: 'bad', issued: 'info' };
+const DEC_TAG = { accepted: 'ok', rejected: 'bad', issued: 'info', resolved: 'info' };
+// A settled import conflict, drawn as the same columns the review showed, read-only, with the chosen source marked.
+const conflictOf = (d) => d.resolution ? conflictHtml({ id: d.resolution.conflictId, field: d.resolution.field, values: d.resolution.values, evidence: d.resolution.evidence, message: '' }, { choice: d.resolution.chosen, readOnly: true }) : '';
 const decTag = (a) => `<span class="tag ${DEC_TAG[a] || ''}">${esc(ACTION_LABEL[a] || a)}</span>`.replace('class="tag "', 'class="tag"');
 // "Decided by X on date" for every decision that names a record.
-const decidedBy = (list) => paneList('Decision', list.map(d => `Decided by <b>${esc(d.actor)}</b> on <span class="fig">${esc(decisionDay(d))}</span> ${decTag(d.action)}<small class="muted">${esc(SOURCE_LABEL[d.source] || d.source)}${d.summary ? ': ' + esc(d.summary) : ''}</small>`));
+const decidedBy = (list) => paneList('Decision', list.map(d => `Decided by <b>${esc(d.actor)}</b> on <span class="fig">${esc(decisionDay(d))}</span> ${decTag(d.action)}<small class="muted">${esc(SOURCE_LABEL[d.source] || d.source)}${d.summary ? ': ' + esc(d.summary) : ''}</small>${conflictOf(d)}`));
 
 function txPane(id) {
   const t = data.ledger.find(x => x.id === id); if (!t) return null;
@@ -1627,6 +1630,7 @@ function decisionPane(id) {
   });
   return { title: `${ACTION_LABEL[d.action] || d.action} · ${SOURCE_LABEL[d.source] || d.source}`, html: paneBody(
     paneKv([['When', `<span class="fig">${esc(decisionDay(d))}</span> ${esc(new Date(d.at).toTimeString().slice(0, 5))}`], ['Decided by', esc(d.actor)], ['Kind', esc(d.kind)], ['Action', decTag(d.action)], ['Source', esc(SOURCE_LABEL[d.source] || d.source)], ['Summary', esc(d.summary) || '—']]),
+    d.resolution ? `<h3>Conflict</h3>${conflictOf(d)}` : '',
     paneList('Ledger entries', tx.map(t => `<a href="#/ledger?sel=${esc(t.id)}">${esc(TX[t.type] || t.type)} · ${esc(t.date)}</a>`)),
     paneList('Documents', docs),
     paneLinks([['#/ledger', 'Open ledger']])) };
@@ -1636,7 +1640,7 @@ function decisionsView() {
   const base = 'decisions';
   const t = tableQuery(filterDecisions(allDecisions(data), f), (r, k) => k === 'name' ? `${r.summary} ${r.actor} ${r.source}` : k === 'source' ? (SOURCE_LABEL[r.source] || r.source) : (r[k] ?? ''));
   const filtered = f.source || f.action || f.from || f.to || t.search;
-  const list = `<form class="row searchbar" data-form="dec-filter" role="search" aria-label="Filter decisions">
+  const list = `<form class="row searchbar decfilter" data-form="dec-filter" role="search" aria-label="Filter decisions">
     <input name="search" type="search" placeholder="Search decisions" value="${esc(t.search)}" aria-label="Search decisions">
     <label class="asof">Source <select name="source" aria-label="Source"><option value="">All sources</option>${DECISION_SOURCES.map(x => `<option value="${x}" ${x === f.source ? 'selected' : ''}>${esc(SOURCE_LABEL[x])}</option>`).join('')}</select></label>
     <label class="asof">Action <select name="action" aria-label="Action"><option value="">All actions</option>${DECISION_ACTIONS.map(x => `<option value="${x}" ${x === f.action ? 'selected' : ''}>${esc(ACTION_LABEL[x])}</option>`).join('')}</select></label>
@@ -2853,7 +2857,7 @@ function docCtx() {
   const cur = serverMode() ? currentCompany() : null;
   const writable = storeCanWrite();
   return {
-    getData: () => data, user, canWrite: writable,
+    getData: () => data, user, canWrite: writable, reject: logRejection,
     store: createDocStore({ serverMode: serverMode(), companyId: cur?.id, canWrite: writable, owner: user.email }),
     applyToData: async (fn) => {
       const r = fn(data); save(); render();

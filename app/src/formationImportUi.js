@@ -10,6 +10,9 @@
 import { openDrawer, closeOverlays, toast, confirmDialog } from './ui.js';
 import { applyChanges } from './docApply.js';
 import { proposalHtml } from './docImportUi.js';
+import { conflictsFromProposal, resolutionList } from './conflicts.js';
+import { chooseConflict, confirmUnresolved, refocus } from './conflictsUi.js';
+const cfCtx = (S) => ({ current: { label: 'Ledger' }, incoming: { label: 'Formation record', date: S.proposal?.incorporated || '' } });
 import { DOC_TYPES } from './docTypes.js';
 import { newDocId } from './docStore.js';
 import * as F from './formationImport.js';
@@ -140,15 +143,17 @@ const checklistHtml = (S) => {
 // ---------------------------------------------------------------------------------------------- applying
 async function applySelected(S, ctx, importId, docIds) {
   const sel = [...selectedIds(S)];
+  const conflictList = conflictsFromProposal(S.proposal, cfCtx(S));
+  if (!(await confirmUnresolved(conflictList, S.resolved))) return false;
   const items = S.proposal.items.filter((i) => sel.includes(i.id));
   const ledger = items.filter((i) => i.ledger), conflicts = items.filter((i) => i.conflict);
   const ok = await confirmDialog(sel.length ? `Apply ${sel.length} change${sel.length === 1 ? '' : 's'} and file ${S.files.length} document${S.files.length === 1 ? '' : 's'}?` : `File ${S.files.length} document${S.files.length === 1 ? '' : 's'}?`, {
     text: (ledger.length ? `${ledger.length} ledger entr${ledger.length === 1 ? 'y' : 'ies'} (${ledger.map((i) => i.label).join('; ')}) change the cap table now. ` : '') + (conflicts.length ? `${conflicts.length} selected change${conflicts.length === 1 ? ' conflicts' : 's conflict'} with what is on record and will replace it. ` : '') + 'You can review everything again from the ledger afterwards.', confirmLabel: 'Apply' });
   if (!ok) return false;
-  const opts = { selected: sel, confirmed: true, by: ctx.user.email, docId: importId || 'formation-import', filename: 'formation import', source: 'formation' };
-  if (sel.length) applyChanges(JSON.parse(JSON.stringify(ctx.getData())), S.proposal, opts); // dry run on a copy: a change that cannot apply stops here
+  const opts = { selected: sel, confirmed: true, by: ctx.user.email, docId: importId || 'formation-import', filename: 'formation import', source: 'formation', resolutions: resolutionList(conflictList, S.resolved) };
+  if (sel.length || conflictList.length) applyChanges(JSON.parse(JSON.stringify(ctx.getData())), S.proposal, opts); // dry run on a copy: a change that cannot apply stops here
   await ctx.applyToData((data) => {
-    const r = sel.length ? applyChanges(data, S.proposal, opts) : { applied: [] };
+    const r = sel.length || conflictList.length ? applyChanges(data, S.proposal, opts) : { applied: [] };
     S.files.forEach((f, i) => { const docId = docIds[i]; if (!docId) return; const l = F.resolveDocLinks(data, S.record, { founderKey: checkFiles(S.record, [f], [S.matches[i]])[0].founderKey }); F.recordFormationLinks(data, { importId, docId, stakeholders: l.stakeholders, ledger: l.ledger, by: ctx.user.email }); });
     return r;
   });
@@ -167,7 +172,7 @@ function mountReview(layer, root, S, ctx, { staged = null } = {}) {
     S.links = S.files.map((f, i) => { const k = checkFiles(S.record, [f], [S.matches[i]])[0]; const l = F.resolveDocLinks(ctx.getData(), S.record, { founderKey: k.founderKey }); const h = (ctx.getData().stakeholders || []).find((x) => x.id === l.stakeholders[0]); return h ? h.name + (l.ledger.length ? ' and their issuance' : '') : 'Not linked yet (the stakeholder is created when you apply)'; });
     const n = selectedIds(S).size;
     root.innerHTML = `${S.head || ''}<p class="muted">${esc(PRIVACY)}</p>${recordHtml(S)}${reconcileHtml(S)}${docsHtml(S, canEdit)}${staged ? addDocsHtml(S) : ''}
-      <section class="card"><h2>What would change</h2><p class="muted">Nothing changes until you press the button below. Ledger entries and conflicts ask again. Founder shares are listed with a price of $0 because the record has no price: check them against the purchase agreements.</p><div data-fi-proposal>${proposalHtml(S.proposal, selectedIds(S), S.record.warnings || [])}</div></section>
+      <section class="card"><h2>What would change</h2><p class="muted">Nothing changes until you press the button below. Ledger entries and conflicts ask again. Founder shares are listed with a price of $0 because the record has no price: check them against the purchase agreements.</p><div data-fi-proposal>${proposalHtml(S.proposal, selectedIds(S), S.record.warnings || [], { resolved: S.resolved, ctx: cfCtx(S) })}</div></section>
       ${checklistHtml(S)}
       <div class="row"><button type="button" class="btn primary" data-fi-apply>${n ? `Apply ${n} change${n === 1 ? '' : 's'} and file the documents` : 'File the documents'}</button>${staged ? '<button type="button" class="btn danger ghost" data-fi-discard>Discard this import</button>' : ''}<button type="button" class="btn" data-ui="close">Cancel</button></div><p class="error" data-fi-err role="alert"></p>`;
   };
@@ -176,6 +181,7 @@ function mountReview(layer, root, S, ctx, { staged = null } = {}) {
   paint();
   layer.addEventListener('change', (ev) => {
     const t = ev.target;
+    if (chooseConflict(t, S.resolved, (id, on) => S.touched.set(id, on))) { const back = refocus(t); paint(); back(); return; }
     if (t.matches('[data-di-item]')) { S.touched.set(t.dataset.diItem, t.checked); paint(); return; }
     if (t.matches('[data-fi-inc]')) { S.overrides.incorporated = /^\d{4}-\d{2}-\d{2}$/.test(t.value) ? t.value : undefined; reprop(); return; }
     if (t.matches('[data-fi-pool]')) { const v = String(t.value).replace(/[,\s]/g, ''); S.overrides.poolShares = /^\d+$/.test(v) ? Number(v) : undefined; reprop(); return; }
@@ -279,7 +285,7 @@ export function openFormationImport(ctx) {
   if (!ctx.canWrite) { toast('You have view-only access to this company, so you cannot import a formation record.', 'error'); return null; }
   const layer = openDrawer({ title: 'Import a formation record', wide: true, sticky: true, html: '<div data-fi-root></div>' });
   const root = layer.querySelector('[data-fi-root]');
-  const S = { picked: [], recordText: '', ocr: false, busy: false, overrides: {}, touched: new Map() };
+  const S = { picked: [], recordText: '', ocr: false, busy: false, overrides: {}, touched: new Map(), resolved: new Map() };
   const err = (m) => { const e = root.querySelector('[data-fi-err]'); if (e) e.textContent = m || ''; };
   const start = () => {
     root.innerHTML = `<p class="muted">Import the export from a company formation service: the record (JSON) and the document set. The record becomes proposals for the company profile, officers and directors, founder shares with vesting, and an option pool you confirm. Existing founder issuances are not duplicated: the record's vesting terms are proposed as an update. Documents are matched to the record, read, cross-checked and filed. ${esc(PRIVACY)}</p>
@@ -343,7 +349,7 @@ export async function openFormationReview(ctx, pending) {
   const root = layer.querySelector('[data-fi-root]');
   try {
     const record = F.recordFromPayload(pending.payload); record.warnings = [];
-    const S = { record, files: [], duplicates: [], skipped: [], matches: [], overrides: {}, touched: new Map(), busy: false, staged: true };
+    const S = { record, files: [], duplicates: [], skipped: [], matches: [], overrides: {}, touched: new Map(), resolved: new Map(), busy: false, staged: true };
     for (const d of pending.payload.docs || []) {
       let rec = {}; try { rec = await ctx.store.get(d.docId); } catch { /* the file may be gone: shown as missing */ }
       S.files.push({ docId: d.docId, name: d.name || rec.filename || 'document', path: d.path || rec.formation?.path || d.name, paths: rec.formation?.paths || [d.path], sources: rec.formation?.sources || [], mime: rec.mime || '', size: rec.size || 0, sha256: d.sha256 || rec.sha256 || '', text: rec.text || '', type: d.type || rec.type || 'unknown', fields: rec.fields || {}, hasText: !!(rec.text || '').trim(), cls: { type: d.type || rec.type || 'unknown', fields: rec.fields || {}, hasText: !!(rec.text || '').trim(), nameKind: '', namePerson: '', confidence: 1 } });

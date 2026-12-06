@@ -7,6 +7,8 @@
 //   openDocDetails(ctx, summary)                   what a stored document holds and what was applied from it
 //
 // The EIN is masked until "Reveal" is pressed. Nothing is logged.
+import { conflictsFromProposal, resolutionList } from './conflicts.js';
+import { conflictViewerHtml, chooseConflict, confirmUnresolved, refocus } from './conflictsUi.js';
 import { openDrawer, closeOverlays, toast, confirmDialog } from './ui.js';
 import { analyzeDocument, DOC_TYPES, TYPE_IDS, LOW_CONFIDENCE, fieldLabel, fieldKind, EXPECTED_FIELDS } from './docTypes.js';
 import { proposeChanges, applyChanges, defaultSelection } from './docApply.js';
@@ -53,17 +55,22 @@ function parseTyped(name, raw, checked) {
   return s;
 }
 
-export function proposalHtml(proposal, selected, extraWarnings) {
+// opts.resolved (a Map of conflict id -> chosen source) turns on the conflict viewer: the changes that disagree with what is on
+// record are shown there, side by side with a choice, instead of as ticked rows. opts.ctx names the sources (conflicts.js).
+export function proposalHtml(proposal, selected, extraWarnings, opts = {}) {
   const warns = [...extraWarnings, ...proposal.warnings];
+  const viewer = !!opts.resolved;
+  const conflicts = viewer ? conflictsFromProposal(proposal, opts.ctx || {}) : [];
+  const inViewer = new Set(conflicts.map((c) => c.id));
   const groups = {};
-  for (const it of proposal.items) (groups[it.kind] ||= []).push(it);
+  for (const it of proposal.items) if (!inViewer.has(it.id)) (groups[it.kind] ||= []).push(it);
   const body = Object.entries(groups).map(([k, list]) => `<h3>${esc(KIND_TITLE[k] || k)}</h3><ul class="docimp-items">${list.map((it) => {
     const off = it.blocked || it.checkOnly || it.same;
     return `<li class="${it.conflict ? 'docimp-conflict' : ''}"><label class="check"><input type="checkbox" data-di-item="${esc(it.id)}" ${selected.has(it.id) && !off ? 'checked' : ''} ${off ? 'disabled' : ''}> <b>${esc(it.label)}</b></label>
       ${it.ledger ? ' <span class="tag warn">changes the ledger</span>' : ''}${it.kind === 'draft' ? ' <span class="tag">draft only</span>' : ''}${it.same ? ' <span class="tag ok">already on record</span>' : ''}${it.conflict ? ' <span class="tag bad">conflict</span>' : ''}${it.blocked ? ' <span class="tag bad">cannot apply</span>' : ''}
       ${it.detail ? `<div class="muted">${esc(maskEinsInText(it.detail))}</div>` : ''}${it.conflict ? `<div class="docimp-why">${esc(maskEinsInText(it.conflict))}</div>` : ''}${it.blocked ? `<div class="docimp-why">${esc(it.blocked)}</div>` : ''}</li>`;
   }).join('')}</ul>`).join('');
-  return `${warns.length ? `<ul class="issues">${warns.map((w) => `<li class="warning"><b>note</b> ${esc(w)}</li>`).join('')}</ul>` : ''}${body || '<p class="muted">Nothing can be applied from this document. You can still file it with its text.</p>'}`;
+  return `${warns.length ? `<ul class="issues">${warns.map((w) => `<li class="warning"><b>note</b> ${esc(w)}</li>`).join('')}</ul>` : ''}${conflictViewerHtml(conflicts, opts.resolved)}${body || (conflicts.length ? '' : '<p class="muted">Nothing can be applied from this document. You can still file it with its text.</p>')}`;
 }
 
 // ---------------------------------------------------------------------------------------------- the import drawer
@@ -72,8 +79,10 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
   const layer = openDrawer({ title: 'Import a document', wide: true, sticky: true, html: `<div data-di-root></div>` });
   const root = layer.querySelector('[data-di-root]');
   const ctl = new AbortController();
-  layer._dismiss = () => ctl.abort();
-  const S = { file: null, bytes: null, text: '', pages: [], analysis: null, type: 'unknown', fv: {}, order: [], revealed: new Set(), touched: new Map(), proposal: null, busy: false };
+  // Closing the review without applying it is a rejection, and so is declining the apply confirmation; each is logged once.
+  layer._dismiss = () => { ctl.abort(); if (S.proposal && !S.done) rejected('Closed the review of ' + (S.file?.name || 'a document') + ' without applying it'); };
+  const rejected = (summary) => { if (S.rejLogged) return; S.rejLogged = true; ctx.reject?.({ source: 'scan', summary }); };
+  const S = { resolved: new Map(), conflicts: [], file: null, bytes: null, text: '', pages: [], analysis: null, type: 'unknown', fv: {}, order: [], revealed: new Set(), touched: new Map(), proposal: null, busy: false };
   const err = (m) => { const e = root.querySelector('[data-di-err]'); if (e) e.textContent = m || ''; };
 
   const chooseHtml = () => `<p class="muted">Choose a PDF or an image of a document: an IRS EIN notice or letter, a registered agent change, a certificate of incorporation or amendment, a Delaware franchise tax notice, bylaws, a board or stockholder consent, a stock purchase agreement, an 83(b) election, or a YC post-money SAFE. Its text is read in this browser; you review what was found before anything is changed. The original is kept with the company, up to 25 MB.</p>
@@ -104,14 +113,16 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
   }
   function analyse(forced) {
     S.analysis = analyzeDocument(S.text, forced);
-    S.type = S.analysis.type; S.forced = !!forced; S.fv = toFv(S.analysis.fields, S.type); S.order = orderFor(S.type, S.fv); S.touched = new Map();
+    S.type = S.analysis.type; S.forced = !!forced; S.fv = toFv(S.analysis.fields, S.type); S.order = orderFor(S.type, S.fv); S.touched = new Map(); S.resolved = new Map();
   }
   const valuesForProposal = () => { const o = {}; for (const [n, f] of Object.entries(S.fv)) if (f.value !== undefined && f.value !== null && f.value !== '') o[n] = { value: f.value }; return o; };
   const selectedIds = () => new Set(S.proposal.items.filter((i) => (S.touched.has(i.id) ? S.touched.get(i.id) : i.defaultOn) && !i.same && !i.blocked && !i.checkOnly).map((i) => i.id));
+  const cfCtx = () => ({ current: { label: 'On record' }, incoming: { label: S.file?.name || 'Document', date: new Date().toISOString().slice(0, 10) }, fields: S.fv });
   function repropose() {
     S.proposal = proposeChanges(S.type, valuesForProposal(), ctx.getData(), { filename: S.file.name });
+    S.conflicts = conflictsFromProposal(S.proposal, cfCtx());
     const sel = selectedIds();
-    root.querySelector('[data-di-proposal]').innerHTML = proposalHtml(S.proposal, sel, S.analysis.warnings);
+    root.querySelector('[data-di-proposal]').innerHTML = proposalHtml(S.proposal, sel, S.analysis.warnings, { resolved: S.resolved, ctx: cfCtx() });
     paintActions();
   }
   function paintActions() {
@@ -136,12 +147,13 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
     const sel = [...selectedIds()];
     const items = S.proposal.items.filter((i) => sel.includes(i.id));
     const ledger = items.filter((i) => i.ledger), conflicts = items.filter((i) => i.conflict);
+    if (!(await confirmUnresolved(S.conflicts, S.resolved))) return;
     if (ledger.length) {
       const ok = await confirmDialog(`Add ${ledger.length} ledger entr${ledger.length === 1 ? 'y' : 'ies'}?`, { text: ledger.map((i) => i.label).join('; ') + '. These change the cap table now.' + (conflicts.length ? ` ${conflicts.length} selected change${conflicts.length === 1 ? ' conflicts' : 's conflict'} with what is on record and will replace it.` : ''), confirmLabel: 'Add to the ledger' });
-      if (!ok) return;
+      if (!ok) { rejected('Declined to apply ' + sel.length + ' change' + (sel.length === 1 ? '' : 's') + ' from ' + S.file.name); return; }
     } else if (conflicts.length) {
       const ok = await confirmDialog(`Replace ${conflicts.length} value${conflicts.length === 1 ? '' : 's'} on record?`, { text: conflicts.map((i) => i.label).join('; ') + '. The document disagrees with what is on record; the document wins if you continue.', confirmLabel: 'Replace' });
-      if (!ok) return;
+      if (!ok) { rejected('Declined to replace ' + conflicts.length + ' value' + (conflicts.length === 1 ? '' : 's') + ' on record from ' + S.file.name); return; }
     }
     S.busy = true; const btn = root.querySelector('[data-di-apply]'); if (btn) btn.disabled = true; err('');
     const id = newDocId();
@@ -150,15 +162,16 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
     const record = { id, filename: S.file.name, mime: S.file.type || '', type: S.type, typeLabel: DOC_TYPES[S.type], uploadedAt: Date.now(), uploadedBy: ctx.user.email, sha256: await sha256Hex(S.bytes), text: S.analysis.text, fields, snippets, applied: [], status: 'filed' };
     try {
       // 1. a dry run on a copy, so a change that cannot be applied stops here, before anything is saved
-      if (sel.length) applyChanges(JSON.parse(JSON.stringify(ctx.getData())), S.proposal, { selected: sel, confirmed: true, by: ctx.user.email, filename: S.file.name, docId: id });
+      if (sel.length || S.conflicts.length) applyChanges(JSON.parse(JSON.stringify(ctx.getData())), S.proposal, { selected: sel, confirmed: true, by: ctx.user.email, filename: S.file.name, docId: id, resolutions: resolutionList(S.conflicts, S.resolved) });
       // 2. the original and its record are stored first: if that fails, nothing is applied
       await ctx.store.put(record, S.bytes);
     } catch (e) { S.busy = false; if (btn) btn.disabled = false; return err(e?.message || 'The document could not be saved.'); }
     let result = { applied: [] };
     try {
-      if (sel.length) result = await ctx.applyToData((data) => applyChanges(data, S.proposal, { selected: sel, confirmed: true, by: ctx.user.email, filename: S.file.name, docId: id }));
+      if (sel.length || S.conflicts.length) result = await ctx.applyToData((data) => applyChanges(data, S.proposal, { selected: sel, confirmed: true, by: ctx.user.email, filename: S.file.name, docId: id, resolutions: resolutionList(S.conflicts, S.resolved) }));
     } catch (e) { S.busy = false; if (btn) btn.disabled = false; toast('The document was filed, but the changes were not applied: ' + (e?.message || e), 'error'); return err('The document was filed, but the changes were not applied: ' + (e?.message || e)); }
     try { await ctx.store.updateRecord({ ...record, applied: result.applied, status: result.applied.length ? 'applied' : 'filed' }); } catch { toast('The changes were applied, but the list of what was applied could not be saved with the document.', 'error'); }
+    S.done = true;
     closeOverlays();
     toast(result.applied.length ? `Filed ${S.file.name} and applied ${result.applied.length} change${result.applied.length === 1 ? '' : 's'}.` : `Filed ${S.file.name}.`);
     ctx.onDone?.();
@@ -168,6 +181,7 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
     const t = ev.target;
     if (t.matches('[data-di-file]')) { const f = t.files[0]; t.value = ''; if (f) read(f); return; }
     if (t.matches('[data-di-type]')) { analyse(t.value); review(); return; }
+    if (chooseConflict(t, S.resolved, (id, on) => S.touched.set(id, on))) { const back = refocus(t); repropose(); back(); return; }
     if (t.matches('[data-di-item]')) { S.touched.set(t.dataset.diItem, t.checked); paintActions(); return; }
   });
   layer.addEventListener('input', (ev) => {
