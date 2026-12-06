@@ -123,7 +123,7 @@ function applyEntries(data, entries, by) {
     const filename = e.analysis.files.signed.name;
     const proposal = proposeChanges(e.type, e.fields, data, { filename });
     const sel = proposal.items.filter((i) => e.selected.has(i.id) && !i.same && !i.blocked && !i.checkOnly).map((i) => i.id);
-    const res = sel.length ? applyChanges(data, proposal, { selected: sel, confirmed: true, by, filename, docId: e.id }) : { applied: [], ledgerEntryIds: [] };
+    const res = sel.length ? applyChanges(data, proposal, { selected: sel, confirmed: true, by, filename, docId: e.id, source: 'signed' }) : { applied: [], ledgerEntryIds: [] };
     if (e.linkOn) recordLinks(data, { importId: e.id, envelopeId: e.analysis.envelope.id, stakeholders: stakeholderLinks(data, e.analysis.envelope.signers).map((l) => l.stakeholderId), ledger: [...e.recon.links.ledger.map((l) => l.txId), ...res.ledgerEntryIds], by });
     lines.push(...res.applied);
   }
@@ -159,7 +159,7 @@ function mountReview(ctx, layer, root, S) {
     if (b.dataset.sgiOpen) { const k = b.dataset.sgiOpen; if (S.open.has(k)) S.open.delete(k); else S.open.add(k); paint(); return; }
     if (b.matches('[data-sgi-discard]')) {
       if (!(await confirmDialog('Discard this pending import?', { text: 'The staged originals are deleted and nothing is added to the company.', confirmLabel: 'Discard', danger: true }))) return;
-      try { await S.pending.discard(); closeOverlays(); toast('Pending import discarded.'); ctx.onDone?.(); } catch (e) { err(e?.message || 'Could not discard.'); }
+      try { await S.pending.discard(); ctx.reject?.({ source: 'signed', summary: `Discarded a pending signed import of ${S.entries.length} envelope${S.entries.length === 1 ? '' : 's'}` }); closeOverlays(); toast('Pending import discarded.'); ctx.onDone?.(); } catch (e) { err(e?.message || 'Could not discard.'); }
       return;
     }
     if (!b.matches('[data-sgi-go]')) return;

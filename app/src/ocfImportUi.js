@@ -92,7 +92,7 @@ export function openOcfImport(ctx, pending = null) {
   body.addEventListener('click', async (ev) => {
     const dis = ev.target.closest('[data-ocf-discard]');
     if (dis && pending) {
-      if (await confirmDialog('Discard this pending import?', { text: 'It is deleted and nothing is added to any company.', confirmLabel: 'Discard', danger: true })) { try { await pending.discard(); closeOverlays(); toast('Pending import discarded.'); } catch (e) { err(e.message); } }
+      if (await confirmDialog('Discard this pending import?', { text: 'It is deleted and nothing is added to any company.', confirmLabel: 'Discard', danger: true })) { try { await pending.discard(); ctx.reject?.({ source: 'ocf', summary: `Discarded a pending import staged by ${pending.by || 'an assistant'}` }); closeOverlays(); toast('Pending import discarded.'); } catch (e) { err(e.message); } }
       return;
     }
     const go = ev.target.closest('[data-ocf-go]'); if (!go) return;

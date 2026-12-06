@@ -241,7 +241,7 @@ export function enhance(root) {
 // render and put back after it when they are still on the same page.
 const pagePath = () => location.hash.split('?')[0];
 export function beforeRender(root) {
-  return { path: pagePath(), focus: document.activeElement, side: root.querySelector('.rail-scroll')?.scrollTop || 0, wraps: [...root.querySelectorAll('.content .table-wrap')].map(w => [w.scrollTop, w.scrollLeft]) };
+  return { path: pagePath(), focus: document.activeElement, row: document.activeElement?.closest?.('.content [data-sel]')?.dataset.sel || '', side: root.querySelector('.rail-scroll')?.scrollTop || 0, wraps: [...root.querySelectorAll('.content .table-wrap')].map(w => [w.scrollTop, w.scrollLeft]) };
 }
 export function afterRender(root, was) {
   enhance(root);
@@ -249,6 +249,8 @@ export function afterRender(root, was) {
   const same = was && was.path === pagePath();
   if (same) root.querySelectorAll('.content .table-wrap').forEach((w, i) => { const p = was.wraps[i]; if (p) { w.scrollTop = p[0]; w.scrollLeft = p[1]; } });
   else { if (was) window.scrollTo(0, 0); root.querySelector('.content')?.classList.add('enter'); } // the entrance plays on arrival only, never on a redraw
+  // a list row with focus (the one just selected, or walked to with the arrows) keeps it through the redraw
+  if (same && was.row && (!document.activeElement || document.activeElement === document.body)) [...root.querySelectorAll('.content [data-sel]')].find(r => r.dataset.sel === was.row)?.focus({ preventScroll: true });
   if (sticky) { if (same && root.querySelector('.content')) { root.appendChild(sticky); if (sticky.contains(was.focus)) was.focus.focus(); } else sticky = null; }
 }
 
@@ -295,7 +297,8 @@ export function installUi() {
       const pop = document.querySelector('details.pop[open]');
       if (pop) { pop.removeAttribute('open'); pop.querySelector('summary')?.focus(); return; }
       if (overlayOpen()) { closeLayer(topLayer()); return; }
-      const side = document.querySelector('.side.open'); if (side) { side.classList.remove('open'); document.querySelector('[data-act="menu"]')?.focus(); }
+      const side = document.querySelector('.side.open'); if (side) { side.classList.remove('open'); document.querySelector('[data-act="menu"]')?.focus(); return; }
+      if (document.querySelector('.split-pane') && !typing(ev.target)) hot?.closePane?.(); // the detail pane beside a list
       return;
     }
     // Keep Tab inside the topmost dialog.
