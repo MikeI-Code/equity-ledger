@@ -4,20 +4,22 @@
 //   recordDecision(data, o)          appends one entry (creates data.decisions when an older file has none) and returns it
 //   decisionsFor(data, { ledgerId, docId })  entries that name one ledger entry or document, newest first
 //   filterDecisions(list, filter)    by source, action and an inclusive date range (YYYY-MM-DD)
+//   resolvedConflicts(data)          the 'resolved' entries with their side-by-side values (for packages)
+//   decisionRows(data)               the whole record as rows for a spreadsheet
 //   actorOf(user)                    the name to record for the signed-in person ('local' without one)
 // Backward compatible: files saved before this existed have no array, and every helper treats that as empty.
 import { uid } from './model.js';
 
 export const DECISION_KINDS = ['human', 'rule', 'system'];
-export const DECISION_ACTIONS = ['accepted', 'rejected', 'issued'];
+export const DECISION_ACTIONS = ['accepted', 'rejected', 'issued', 'resolved'];
 export const DECISION_SOURCES = ['ocf', 'formation', 'signed', 'scan', 'draft-set', 'manual'];
 export const SOURCE_LABEL = { ocf: 'OCF import', formation: 'Formation import', signed: 'Signed documents', scan: 'Scanned document', 'draft-set': 'Draft set', manual: 'Manual' };
-export const ACTION_LABEL = { accepted: 'Accepted', rejected: 'Rejected', issued: 'Issued' };
+export const ACTION_LABEL = { accepted: 'Accepted', rejected: 'Rejected', issued: 'Issued', resolved: 'Resolved' };
 
 export const actorOf = (user) => String(user?.name || user?.email || '').trim() || 'local';
 const ids = (list) => [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string' && x))];
 
-export function recordDecision(data, { actor, kind = 'human', action, source = 'manual', summary = '', ledgerIds = [], docIds = [], at } = {}) {
+export function recordDecision(data, { actor, kind = 'human', action, source = 'manual', summary = '', ledgerIds = [], docIds = [], at, resolution = null } = {}) {
   if (!data) return null;
   if (!action) throw new Error('A decision needs an action.');
   const entry = {
@@ -25,6 +27,7 @@ export function recordDecision(data, { actor, kind = 'human', action, source = '
     kind: DECISION_KINDS.includes(kind) ? kind : 'system', action: String(action), source: DECISION_SOURCES.includes(source) ? source : 'manual',
     summary: String(summary || ''), ledgerIds: ids(ledgerIds), docIds: ids(docIds),
   };
+  if (resolution && typeof resolution === 'object') entry.resolution = JSON.parse(JSON.stringify(resolution)); // an import conflict that was settled (conflicts.js)
   if (!Array.isArray(data.decisions)) data.decisions = [];
   data.decisions.push(entry);
   return entry;
@@ -44,4 +47,12 @@ export function decisionDay(d) {
 }
 export function filterDecisions(list, { source = '', action = '', from = '', to = '' } = {}) {
   return list.filter((d) => (!source || d.source === source) && (!action || d.action === action) && (!from || decisionDay(d) >= from) && (!to || decisionDay(d) <= to));
+}
+
+export const resolvedConflicts = (data) => allDecisions(data).filter((d) => d.action === 'resolved' && d.resolution);
+// Oldest first, one row per decision, the way a reviewer reads a log.
+export function decisionRows(data) {
+  const head = ['When', 'Decided by', 'Kind', 'Action', 'Source', 'Summary', 'Chosen', 'Ledger entries', 'Documents'];
+  const rows = [...allDecisions(data)].reverse().map((d) => [d.at, d.actor, d.kind, ACTION_LABEL[d.action] || d.action, SOURCE_LABEL[d.source] || d.source, d.summary, d.resolution ? `${d.resolution.field}: ${d.resolution.chosenLabel}` : '', (d.ledgerIds || []).join(' '), (d.docIds || []).join(' ')]);
+  return [head, ...rows];
 }
