@@ -55,6 +55,15 @@ function readForm(f) {
   inp.hybrid = { weightPwerm: val('weightPwerm', prev.hybrid.weightPwerm, pcv) };
   inp.dlom = { method: el('dlomMethod') ? el('dlomMethod').value : prev.dlom.method, manualPct: val('dlomManual', prev.dlom.manualPct, (x) => pctIn(nn(x) || 0)) };
   if (el('esApproach')) inp.earlyStage = { approach: el('esApproach').value, netAssets: Number.isFinite(nn(el('netAssets').value)) ? nn(el('netAssets').value) : null, capitalInvested: Number.isFinite(nn(el('capitalInvested').value)) ? nn(el('capitalInvested').value) : null };
+  if (el('navAssets') || el('a0_type')) {
+    const rows = [];
+    for (let i = 0; el(`a${i}_type`); i++) {
+      const inc = el(`a${i}_inc`) ? el(`a${i}_inc`).value : 'default';
+      rows.push({ type: el(`a${i}_type`).value, description: el(`a${i}_desc`).value, amount: nn(el(`a${i}_amt`).value), include: inc === 'include' ? true : inc === 'exclude' ? false : undefined,
+        ...(el(`a${i}_filed`) ? { filedDate: el(`a${i}_filed`).value, nonprovisionalFiled: !!(el(`a${i}_np`) && el(`a${i}_np`).checked) } : {}) });
+    }
+    inp.assetApproach = { totalAssets: el('navAssets') ? (Number.isFinite(nn(el('navAssets').value)) ? nn(el('navAssets').value) : null) : prev.assetApproach.totalAssets, totalLiabilities: el('navLiab') ? (Number.isFinite(nn(el('navLiab').value)) ? nn(el('navLiab').value) : null) : prev.assetApproach.totalLiabilities, schedule: rows };
+  }
   if (el('mulOn')) {
     const cc = { multiple: null, dcf: null };
     if (el('mulOn').checked) cc.multiple = { metric: el('mulMetric').value, metricValue: nn(el('mulValue').value), multiple: nn(el('mulMultiple').value), netDebt: nn(el('mulDebt').value) || 0 };
@@ -68,7 +77,7 @@ function readForm(f) {
 export function onFormChange(ctx, form) {
   const before = vs.inputs.asOf;
   vs.inputs = readForm(form);
-  if (vs.inputs.asOf !== before) { const st = deriveState(ctx.data, vs.inputs.asOf); const keep = { ...V.defaultInputs(ctx.data, st, vs.inputs.asOf), term: vs.inputs.term, volatility: vs.inputs.volatility, riskFree: vs.inputs.riskFree, dlom: vs.inputs.dlom, method: vs.inputs.method }; vs.inputs = keep; }
+  if (vs.inputs.asOf !== before) { const st = deriveState(ctx.data, vs.inputs.asOf); const keep = { ...V.defaultInputs(ctx.data, st, vs.inputs.asOf), term: vs.inputs.term, volatility: vs.inputs.volatility, riskFree: vs.inputs.riskFree, dlom: vs.inputs.dlom, method: vs.inputs.method, assetApproach: vs.inputs.assetApproach, earlyStage: vs.inputs.earlyStage }; vs.inputs = keep; }
   compute(ctx);
 }
 const field = (label, input, help = '') => `<label>${label}${help ? ` <span class="muted">${help}</span>` : ''}${input}</label>`;
@@ -82,6 +91,7 @@ function methodCards(ctx) {
     'opm-forward': 'You enter the total equity value; the model splits it across classes and options with the same breakpoints.',
     pwerm: 'Value in a few exit scenarios (sale, IPO, wind-down), discounted back and weighted by how likely you think each is.',
     hybrid: 'A weighted mix of PWERM and the OPM backsolve, common when an exit is likely but not certain.',
+    'asset-approach': 'For companies with no revenue yet: total assets less total liabilities is the equity value, which is then split across the securities (or divided by the fully diluted common shares if there is only common stock).',
     'early-stage': 'For companies with only common stock and no priced round. Shows a cost or asset indication and what is needed to do more.',
   };
   return `<div class="val-methods" role="radiogroup" aria-label="Method">${av.map(m => `<label class="val-method${vs.inputs.method === m.id ? ' on' : ''}${m.ok ? '' : ' off'}"><input type="radio" name="method" value="${m.id}" ${vs.inputs.method === m.id ? 'checked' : ''} ${m.ok ? '' : 'disabled'}><b>${esc(m.name)}</b><span>${esc(m.ok ? blurb[m.id] : m.why)}</span></label>`).join('')}</div>`;
@@ -94,6 +104,27 @@ function scenarioRows(inp) {
   <td class="r"><input name="s${i}_prob" type="number" step="any" value="${V.roundTo(s.probability * 100, 4)}" aria-label="Scenario ${i + 1} probability"></td><td class="r"><input name="s${i}_years" type="number" step="any" value="${s.years}" aria-label="Scenario ${i + 1} years"></td><td class="r"><input name="s${i}_exit" type="number" step="any" value="${s.exitValue}" aria-label="Scenario ${i + 1} exit value"></td>
   <td><button type="button" class="btn ghost small" data-act="val-scn-del" data-i="${i}" ${rows.length < 2 ? 'disabled' : ''}>Remove</button></td></tr>`).join('')}
   </tbody><tfoot><tr><td colspan="2"><button type="button" class="btn small" data-act="val-scn-add">Add a scenario</button></td><td class="r ${Math.abs(total - 1) > 1e-6 ? 'neg' : ''}">${V.roundTo(total * 100, 4)}% ${Math.abs(total - 1) > 1e-6 ? '(must be 100%)' : ''}</td><td colspan="3"></td></tr></tfoot></table></div>`;
+}
+function assetInputsHtml(ctx, inp) {
+  const a = inp.assetApproach, sched = a.schedule || [];
+  const R = (() => { try { return V.resolveAssetSchedule(sched, inp.asOf); } catch { return null; } })();
+  const typeOpts = (cur) => Object.entries(V.ASSET_LINE_TYPES).map(([k, t]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(t.label)}</option>`).join('');
+  const rows = sched.map((l, i) => {
+    const t = V.ASSET_LINE_TYPES[l.type] || V.ASSET_LINE_TYPES['other-asset'], r = R && R.rows[i];
+    const inc = l.include === true ? 'include' : l.include === false ? 'exclude' : 'default';
+    const def = r ? (r.defaultIncluded ? 'included' : 'excluded') : (t.include ? 'included' : 'excluded');
+    return `<tr><td><select name="a${i}_type" aria-label="Line ${i + 1} type">${typeOpts(l.type)}</select></td>
+    <td><input name="a${i}_desc" value="${esc(l.description || '')}" aria-label="Line ${i + 1} description">${l.type === 'provisional-patent' ? `<br><small class="muted">Filed</small> <input name="a${i}_filed" type="date" value="${esc(l.filedDate || '')}" aria-label="Line ${i + 1} filing date"> <label class="check"><input type="checkbox" name="a${i}_np" ${l.nonprovisionalFiled ? 'checked' : ''}> nonprovisional filed</label>` : ''}<br><small class="muted">${esc(r ? r.note : t.note)}</small></td>
+    <td class="r"><input name="a${i}_amt" type="number" step="any" min="0" value="${l.amount == null || Number.isNaN(l.amount) ? '' : l.amount}" aria-label="Line ${i + 1} amount" title="${esc(t.amountHelp)}"></td>
+    <td><select name="a${i}_inc" aria-label="Line ${i + 1} treatment"><option value="default" ${inc === 'default' ? 'selected' : ''}>Default (${def})</option><option value="include" ${inc === 'include' ? 'selected' : ''}>Include</option><option value="exclude" ${inc === 'exclude' ? 'selected' : ''}>Exclude</option></select></td>
+    <td><button type="button" class="btn ghost small" data-act="val-asset-del" data-i="${i}">Remove</button></td></tr>`;
+  }).join('');
+  return `<h3>Asset approach: net asset value</h3><div class="notice">Equity value is total assets minus total liabilities, at fair value from your books. ${sched.length ? 'The schedule below replaces the two totals.' : 'Enter two totals, or list line items in the schedule.'}</div>
+  <div class="grid-form">${sched.length ? '' : field('Total assets ($)', numIn('navAssets', a.totalAssets), 'at fair value') + field('Total liabilities ($)', numIn('navLiab', a.totalLiabilities), 'everything the company owes')}</div>
+  <details class="val-cc" ${sched.length ? 'open' : ''}><summary>Asset schedule (optional): list assets and liabilities line by line</summary>
+  <p class="muted">${esc(V.ASSET_SCHEDULE_NOTE)}</p>
+  ${sched.length ? `<div class="scroll"><table class="val-scn"><thead><tr><th>Type</th><th>Description and note</th><th class="r">Amount ($)</th><th>Treatment</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${R ? `<p>Included assets ${money(R.totalAssets)} less included liabilities ${money(R.totalLiabilities)} = <b>${money(R.totalAssets - R.totalLiabilities)}</b></p>${R.warnings.map(w => `<p class="notice" role="alert">${esc(w)}</p>`).join('')}` : ''}` : ''}
+  <div class="row">${Object.entries(V.ASSET_LINE_TYPES).map(([k, t]) => `<button type="button" class="btn small" data-act="val-asset-add" data-type="${k}">Add: ${esc(t.label)}</button>`).join(' ')}</div></details>`;
 }
 function inputsHtml(ctx) {
   const inp = vs.inputs, m = inp.method, st = deriveState(ctx.data, inp.asOf);
@@ -125,6 +156,7 @@ function inputsHtml(ctx) {
     ${field('Capital invested ($)', numIn('capitalInvested', inp.earlyStage.capitalInvested), `leave blank to use what the records show (${money(es.approaches[1].equityValue)})`)}</div>
     <p><b>What is needed to do more than this:</b></p><ul>${es.needed.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`);
   }
+  if (m === 'asset-approach') parts.push(assetInputsHtml(ctx, inp));
   parts.push(`<h3>Marketability discount</h3><div class="grid-form">
     ${field('Model', `<select name="dlomMethod">${Object.entries(V.DLOM_METHODS).map(([k, l]) => `<option value="${k}" ${inp.dlom.method === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, m === 'early-stage' ? 'optional here; the asset and cost approaches are usually not discounted' : 'both models are shown in the results')}
     ${inp.dlom.method === 'manual' || m === 'early-stage' ? field('Discount % (when you enter one)', numIn('dlomManual', V.roundTo((inp.dlom.manualPct || 0) * 100, 4), 'min="0" max="99"')) : ''}</div>`);
@@ -205,6 +237,7 @@ function resultsHtml(ctx) {
     out.push(`<h3>PWERM</h3>${pwermBars(r.pwerm)}<div class="scroll"><table><thead><tr><th>Scenario</th><th class="r">Probability</th><th class="r">Years</th><th class="r">Exit value</th><th class="r">Common / share at exit</th><th class="r">Present value</th><th class="r">Weighted</th></tr></thead><tbody>${r.pwerm.rows.map(x => `<tr><td>${esc(x.name)}</td><td class="r">${pc(x.probability, 1)}</td><td class="r">${x.years}</td><td class="r">${money(x.exitValue)}</td><td class="r">${ps(x.commonPer)}</td><td class="r">${ps(x.pv)}</td><td class="r">${ps(x.weighted)}</td></tr>`).join('')}<tr><th colspan="6">Probability-weighted value per common share</th><td class="r"><b>${ps(r.pwerm.marketable)}</b></td></tr></tbody></table></div>`);
     if (r.hybrid) out.push(`<p>Hybrid: ${pc(r.hybrid.weightPwerm, 0)} × ${ps(r.hybrid.pwermValue)} (PWERM) + ${pc(r.hybrid.weightOpm, 0)} × ${ps(r.hybrid.opmValue)} (OPM) = <b>${ps(r.hybrid.marketable)}</b> before the discount.</p>`);
   }
+  if (r.assetApproach) { const n = r.assetApproach; out.push(`<h3>Asset approach: net asset value</h3><div class="scroll"><table><tbody><tr><td>Total assets${n.schedule ? ' (included lines)' : ''}</td><td class="r">${money(n.totalAssets)}</td></tr><tr><td>Total liabilities${n.schedule ? ' (included lines)' : ''}</td><td class="r">${money(n.totalLiabilities)}</td></tr><tr><th>Equity value (net asset value)</th><td class="r"><b>${money(n.equityValue)}</b></td></tr>${n.allocation === 'common-only' ? `<tr><td>Common shares fully diluted</td><td class="r">${num(n.fullyDilutedCommon)}</td></tr><tr><th>Value per common share before discount</th><td class="r"><b>${ps(n.commonPerShare)}</b></td></tr>` : ''}</tbody></table></div>${n.schedule ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Description</th><th class="r">Amount</th><th>Treatment</th><th>Note</th></tr></thead><tbody>${n.schedule.map(l => `<tr><td>${esc(l.typeLabel)}</td><td>${esc(l.description)}</td><td class="r">${money(l.amount)}</td><td>${l.included ? 'Included' : 'Excluded'}${l.overridden ? ' (changed from the default)' : ''}</td><td>${esc(l.note)}</td></tr>`).join('')}</tbody></table></div><p class="muted">${esc(V.ASSET_SCHEDULE_NOTE)}</p>` : ''}`); }
   if (r.earlyStage) out.push(`<h3>Early-stage indications</h3><div class="scroll"><table><thead><tr><th>Approach</th><th class="r">Equity value</th><th class="r">Per share</th><th>Note</th></tr></thead><tbody>${r.earlyStage.approaches.map(a => `<tr><td>${esc(a.name)}${a.id === r.earlyStage.approach ? ' <span class="tag issued">used</span>' : ''}</td><td class="r">${a.equityValue == null ? '—' : money(a.equityValue)}</td><td class="r">${a.perShare == null ? '—' : ps(a.perShare)}</td><td>${esc(a.note)}</td></tr>`).join('')}</tbody></table></div>`);
   out.push(`<h3>Marketability discount</h3>${dlomBars(r.dlom)}`);
   if (r.crossChecks) out.push(`<h3>Cross-checks</h3><div class="scroll"><table><thead><tr><th>Check</th><th class="r">Enterprise value</th><th class="r">Equity value</th><th class="r">vs. this run</th></tr></thead><tbody>${r.crossChecks.multiple ? `<tr><td>${r.crossChecks.multiple.metric === 'ebitda' ? 'EBITDA' : 'Revenue'} multiple: ${money(r.crossChecks.multiple.metricValue)} × ${r.crossChecks.multiple.multiple}</td><td class="r">${money(r.crossChecks.multiple.enterpriseValue)}</td><td class="r">${money(r.crossChecks.multiple.equityValue)}</td><td class="r">${r.crossChecks.multiple.vsModel == null ? '—' : r.crossChecks.multiple.vsModel + '×'}</td></tr>` : ''}${r.crossChecks.dcf ? `<tr><td>Discounted cash flow, ${r.crossChecks.dcf.years} years (${pc(r.crossChecks.dcf.terminalShare, 0)} of its value is terminal)</td><td class="r">${money(r.crossChecks.dcf.enterpriseValue)}</td><td class="r">${money(r.crossChecks.dcf.equityValue)}</td><td class="r">${r.crossChecks.dcf.vsModel == null ? '—' : r.crossChecks.dcf.vsModel + '×'}</td></tr>` : ''}</tbody></table></div>`);
@@ -224,7 +257,43 @@ export function fmvTable(data, asOf, { removable = true, holderless = true } = {
   const hist = [...(data.fmvs || [])].sort((a, b) => b.date.localeCompare(a.date));
   if (!hist.length) return '<p class="muted">No values are recorded yet.</p>';
   const cur = fmvAt(data, asOf);
-  return `<div class="scroll"><table><thead><tr><th>Valuation date</th><th class="r">Value per common share</th><th>What it is</th><th>Detail</th><th>Current until</th>${removable ? '<th></th>' : ''}</tr></thead><tbody>${hist.map(f => `<tr><td>${esc(f.date)}${cur && cur.id === f.id && cur.valid ? ' <span class="tag issued">in effect</span>' : ''}</td><td class="r">${ps(f.value)}</td><td>${f.type === 'independent' ? '<span class="tag issued">409A independent appraisal</span>' : esc(V.fmvTypeLabel(f))}</td><td>${esc(V.fmvDetail(f).replace(/; current for 12 months, until .*/, '') || '')}${f.source && !f.type ? esc(f.source) : ''}${f.note ? `<br><small class="muted">${esc(f.note)}</small>` : ''}</td><td>${esc(fmvExpiry(f))}</td>${removable ? `<td><button class="btn ghost small" data-act="fmv-del" data-id="${f.id}">Remove</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  return `<div class="scroll"><table><thead><tr><th>Valuation date</th><th class="r">Value per common share</th><th>What it is</th><th>Detail</th><th>Current until</th>${removable ? '<th></th>' : ''}</tr></thead><tbody>${hist.map(f => `<tr><td>${esc(f.date)}${cur && cur.id === f.id && cur.valid ? ' <span class="tag issued">in effect</span>' : ''}</td><td class="r">${ps(f.value)}</td><td>${f.type === 'independent' ? '<span class="tag issued">409A independent appraisal</span>' : esc(V.fmvTypeLabel(f))}</td><td>${esc(V.fmvDetail(f, data).replace(/; current for \d+ months?, until .*/, '') || '')}${f.source && !f.type ? esc(f.source) : ''}${f.note ? `<br><small class="muted">${esc(f.note)}</small>` : ''}</td><td>${esc(fmvExpiry(f, data))}</td>${removable ? `<td><button class="btn ghost small" data-act="fmv-del" data-id="${f.id}">Remove</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+}
+
+const GUIDANCE = [
+  'Common stock is not worth a fixed percentage of the preferred price. Common has fewer rights than preferred, so it is usually worth less, but how much less depends on the company: its stage, its preferences, its outlook and how soon an exit is expected.',
+  'Aiming for the lowest possible value does not remove risk, it moves it. If the value is later found to be too low, the tax cost lands on the employees who hold the options, not on the company.',
+  'A strike price above the value in effect is fine. A strike price below the value in effect is the problem.',
+  'Use the forecast the board actually uses to run the business. A forecast made only for the valuation, or one that differs from the board\'s, can undermine the result.',
+];
+function guidanceHtml() {
+  return `<details class="card val-guide"><summary><b>Plain-English guidance</b></summary><ul>${GUIDANCE.map(g => `<li>${esc(g)}</li>`).join('')}</ul></details>`;
+}
+function ipoCard(ctx) {
+  const s = ctx.data.valuationSettings || {}, on = !!s.ipoApproaching, mo = V.valuationRefreshMonths(ctx.data);
+  return `<section class="card"><h2>Approaching an IPO or sale</h2><p class="muted">If you are approaching an IPO or sale, values should be refreshed more often. Board and internal values then stop being current after the interval you choose. An independent appraisal stays current for 12 months, but the alerts recommend a refresh at the shorter interval.</p>
+  <form class="grid-form" data-form="val-ipo"><label class="check"><input type="checkbox" name="approaching" ${on ? 'checked' : ''}> The company is approaching an IPO or sale</label>
+  <label>Refresh a value every <select name="months">${V.REFRESH_INTERVALS.map(n => `<option value="${n}" ${(s.refreshMonths || 12) === n ? 'selected' : ''}>${n === 12 ? '12 months (default)' : n + ' month' + (n === 1 ? '' : 's')}</option>`).join('')}</select></label><button class="btn">Save</button></form>
+  ${on ? `<p>Currently refreshing every <b>${mo} month${mo === 1 ? '' : 's'}</b>.</p>` : ''}</section>`;
+}
+function eventsCard(ctx) {
+  const ev = [...(ctx.data.valuationEvents || [])].sort((a, b) => b.date.localeCompare(a.date));
+  return `<section class="card"><h2>Events that can make a value out of date</h2><p class="muted">A priced round, a large SAFE or a big revenue change are picked up automatically. Record other events here. One dated after the value in effect raises an alert.</p>
+  <form class="grid-form" data-form="val-event"><label>Event<select name="type">${Object.entries(V.EVENT_TYPES).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label><label>Date<input name="date" type="date" value="${ctx.today()}" required></label><label>Short note<input name="note" required placeholder="What happened"></label><button class="btn">Record event</button></form>
+  ${ev.length ? `<ul class="issues">${ev.map(e => `<li>${esc(e.date)} · ${esc(V.eventLabel(e))}: ${esc(e.note)} <button class="btn ghost small" data-act="val-event-del" data-id="${e.id}">Remove</button></li>`).join('')}</ul>` : ''}</section>`;
+}
+function packageCard(ctx) {
+  const k = ctx.data.valuationSettings?.package || {}, ans = typeof k.forecastConfirmed === 'boolean' ? (k.forecastConfirmed ? 'yes' : 'no') : '';
+  const events = k.significantEvents == null ? V.defaultSignificantEvents(ctx.data, ctx.asOf) : k.significantEvents;
+  return `<section class="card"><h2>Appraiser package questions</h2><p class="muted">The forecast question must be answered before a package can be prepared. The rest are optional. They are saved with the company and appear in the package and the draft report.</p>
+  <form class="stack" data-form="val-package-info"><fieldset class="val-types"><legend>${esc(V.FORECAST_STATEMENT)}</legend>
+  <label class="check"><input type="radio" name="forecast" value="yes" ${ans === 'yes' ? 'checked' : ''}> Yes</label><label class="check"><input type="radio" name="forecast" value="no" ${ans === 'no' ? 'checked' : ''}> No</label></fieldset>
+  ${ans === 'no' ? `<p class="notice" role="alert"><b>Warning.</b> ${esc(V.FORECAST_WARNING)}</p>` : ''}
+  <label>Options expected to be granted in the next 12 months <span class="muted">(number, optional)</span><input name="options12" type="number" min="0" step="1" value="${k.optionsNext12Months ?? ''}"></label>
+  <label>Comparable public companies <span class="muted">(names or tickers, separated by commas or new lines; ${esc(V.COMPARABLES_NOTE)})</span><textarea name="comparables" rows="2">${esc(V.splitList(k.comparables).join(', '))}</textarea></label>
+  <label>Expected timing of a sale or IPO <span class="muted">(optional, for example "2028 to 2029")</span><input name="timing" value="${esc(k.saleOrIpoTiming || '')}"></label>
+  <label>Significant events since the last valuation <span class="muted">(filled in from the events above; edit if needed)</span><textarea name="events" rows="3">${esc(events)}</textarea></label>
+  <div class="row"><button class="btn primary">Save answers</button></div></form></section>`;
 }
 
 export function valuationPage(ctx) {
@@ -235,6 +304,7 @@ export function valuationPage(ctx) {
   return `<div class="head"><h1>Valuation</h1>${ctx.asOfBar()}</div>
   <p class="notice val-banner"><b>${V.DRAFT_BANNER}.</b> This workbench prepares planning estimates of common stock value and a data package for an independent appraiser. Nothing here is a 409A valuation or a safe-harbor determination. <a href="#/compliance">Recorded values</a> · <a href="#/grants">Grants</a></p>
   ${alerts.length ? `<ul class="issues">${alerts.filter(a => a.level !== 'info' || a.kind.startsWith('fmv') || a.kind.startsWith('material')).map(a => `<li class="${a.level}">${esc(a.text)}</li>`).join('')}</ul>` : ''}
+  ${guidanceHtml()}
   <form data-form="val-inputs" autocomplete="off">
   <section class="card"><h2>1. Choose a method</h2>${methodCards(ctx)}</section>
   <section class="card"><h2>2. Inputs</h2>${inputsHtml(ctx)}</section>
@@ -248,6 +318,9 @@ export function valuationPage(ctx) {
   </section></form>
   <section class="card"><h2>Saved runs</h2>${runsHtml(ctx)}</section>
   <section class="card"><h2>Recorded fair market values</h2><p class="muted">Only a value recorded as an <b>independent appraisal</b> is shown as a 409A, with the appraiser's report date and a 12-month expiry from that date. Board determinations and internal estimates are recorded as exactly that and are never called a 409A valuation. Grants are checked against the value in effect on their grant date.</p>${fmvTable(ctx.data, ctx.asOf)}</section>
+  ${ipoCard(ctx)}
+  ${eventsCard(ctx)}
+  ${packageCard(ctx)}
   <section class="card"><h2>Track revenue <span class="muted">(optional)</span></h2><p class="muted">Dated revenue figures let the workbench flag a large change since the last recorded value, which can make a value stale.</p>
     <form class="grid-form" data-form="val-revenue"><label>As of<input name="date" type="date" value="${ctx.today()}" required></label><label>Annual revenue ($)<input name="amount" type="number" step="any" min="0" required></label><button class="btn">Add figure</button></form>
     ${rev.length ? `<ul class="issues">${rev.map((x, i) => `<li>${esc(x.date)} · ${money(x.amount)} <button class="btn ghost small" data-act="val-rev-del" data-i="${ctx.data.valuationSettings.revenue.indexOf(x)}">Remove</button></li>`).join('')}</ul>` : ''}</section>`;
@@ -266,6 +339,7 @@ function saveCurrent(ctx) {
 }
 function downloadPackage(ctx, run) {
   const st = deriveState(ctx.data, run.asOf);
+  try { V.packageQuestions(ctx.data, run.asOf, ctx.data.valuationSettings?.package || {}); } catch (e) { ctx.toast(e.message, 'error'); return; }
   const files = V.appraiserPackage(ctx.data, st, run, { includeEin: vs.includeEin, generatedOn: ctx.today() });
   ctx.downloadBytes(`appraiser-package-${slug(ctx.data.company.name)}-${run.asOf}.zip`, zipStore(files, ctx.today()), 'application/zip');
 }
@@ -297,6 +371,9 @@ export async function handleValuationAct(act, el, ctx) {
   else if (act === 'val-run-report') { const run = find(el.dataset.id); if (run) ctx.showHtml(valuationReportHtml(ctx.data, run, { preparedOn: ctx.today() }), 'valuation-draft-report'); }
   else if (act === 'val-run-package') { const run = find(el.dataset.id); if (run) downloadPackage(ctx, run); }
   else if (act === 'val-del') { const run = find(el.dataset.id); if (run && await ctx.sure('Delete this saved run? Any value already recorded from it stays on record.')) { ctx.data.valuationRuns = ctx.data.valuationRuns.filter(r => r.id !== run.id); if (vs.savedId === run.id) vs.savedId = null; ctx.save(); ctx.render(); } }
+  else if (act === 'val-asset-add') { const sc = vs.inputs.assetApproach.schedule || (vs.inputs.assetApproach.schedule = []); const t = el.dataset.type; sc.push({ type: t, description: '', amount: 0, ...(t === 'provisional-patent' ? { filedDate: ctx.today(), nonprovisionalFiled: false } : {}) }); compute(ctx); ctx.render(); }
+  else if (act === 'val-asset-del') { vs.inputs.assetApproach.schedule.splice(+el.dataset.i, 1); compute(ctx); ctx.render(); }
+  else if (act === 'val-event-del') { V.removeValuationEvent(ctx.data, el.dataset.id); ctx.save(); ctx.render(); }
   else if (act === 'val-rev-del') { ctx.data.valuationSettings.revenue.splice(+el.dataset.i, 1); ctx.save(); ctx.render(); }
   else return false;
   return true;
@@ -308,6 +385,20 @@ export function handleValuationForm(kind, d, f, ctx, err) {
     try { V.recordRunAsFmv(ctx.data, run, { type: d.type, value: d.value, date: d.date, appraiser: d.appraiser, reportDate: d.reportDate, note: d.note, id: uid('fmv'), by: ctx.user.email, recordedAt: new Date().toISOString() }); }
     catch (e) { err(e instanceof V.ValuationError ? e.message : 'Could not record the value.'); return true; }
     ctx.save(); ctx.closeOverlays(); ctx.toast(`Recorded as: ${V.fmvTypeLabel(ctx.data.fmvs[ctx.data.fmvs.length - 1])}.`, 'info'); ctx.render(); return true;
+  }
+  if (kind === 'val-event') {
+    try { V.recordValuationEvent(ctx.data, { type: d.type, date: d.date, note: d.note, id: uid('vev'), by: ctx.user.email, recordedAt: new Date().toISOString() }); }
+    catch (e) { ctx.toast(e instanceof V.ValuationError ? e.message : 'Could not record the event.', 'error'); return true; }
+    ctx.save(); ctx.toast('Event recorded.', 'info'); ctx.render(); return true;
+  }
+  if (kind === 'val-ipo') {
+    try { V.setIpoSetting(ctx.data, { approaching: d.approaching === 'on', months: +d.months }); } catch (e) { ctx.toast(e.message, 'error'); return true; }
+    ctx.save(); ctx.toast('Saved.', 'info'); ctx.render(); return true;
+  }
+  if (kind === 'val-package-info') {
+    const s = ctx.data.valuationSettings || (ctx.data.valuationSettings = {});
+    s.package = { forecastConfirmed: d.forecast === 'yes' ? true : d.forecast === 'no' ? false : null, optionsNext12Months: d.options12 === '' || d.options12 == null ? null : +d.options12, comparables: V.splitList(d.comparables), saleOrIpoTiming: String(d.timing || '').trim(), significantEvents: String(d.events || '').trim() === V.defaultSignificantEvents(ctx.data, ctx.asOf).trim() ? null : String(d.events || '') };
+    ctx.save(); ctx.toast(s.package.forecastConfirmed === null ? 'Saved. Answer the forecast question before preparing a package.' : 'Answers saved.', 'info'); ctx.render(); return true;
   }
   if (kind === 'val-revenue') {
     const s = ctx.data.valuationSettings || (ctx.data.valuationSettings = {}); (s.revenue || (s.revenue = [])).push({ date: d.date, amount: +d.amount }); s.revenue.sort((a, b) => a.date.localeCompare(b.date)); ctx.save(); ctx.render(); return true;
