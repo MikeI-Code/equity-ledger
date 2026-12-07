@@ -10,7 +10,8 @@
 //   * Rounding happens once, when results are finalised: dollars to cents, per-share values to 4 decimals, rates and
 //     fractions to 6 decimals, years to 4 decimals; halves round away from zero (with a 1e-9 guard against binary
 //     representation error). Intermediate maths is never rounded.
-import { blackScholesCall, normCdf, waterfall, fmvAt, fmvExpiry } from './model.js';
+import { blackScholesCall, normCdf, waterfall, fmvAt, fmvExpiry, valuationRefreshMonths, REFRESH_INTERVALS, addMonths } from './model.js';
+export { REFRESH_INTERVALS, valuationRefreshMonths };
 
 export const DRAFT_BANNER = 'DRAFT ESTIMATE, NOT A 409A VALUATION';
 export const ENGINE_VERSION = 1;
@@ -387,6 +388,7 @@ export const METHODS = {
   pwerm: 'Probability-weighted expected return (PWERM)',
   hybrid: 'Hybrid: PWERM and OPM weighted',
   'early-stage': 'Early stage, no priced round (asset or cost approach)',
+  'asset-approach': 'Asset approach: net asset value (pre-revenue companies)',
 };
 export function availableMethods(data, state, asOf) {
   const round = latestPricedRound(data, asOf);
@@ -396,6 +398,52 @@ export function availableMethods(data, state, asOf) {
     if (id === 'early-stage' && round) { ok = false; why = 'Only for companies with no priced round; this one has one, so use a market-based method.'; }
     return { id, name, ok, why };
   });
+}
+// Asset approach (net asset value): equity value = total assets - total liabilities, both at fair value from the books.
+// Common-only company: the equity value is divided by common shares fully diluted (common outstanding plus options and
+// warrants outstanding). With preferred stock or SAFEs the same allocation as the option-pricing method is used.
+// Optional asset schedule: line items instead of one total. Each line has a type, a description, an amount and an include flag
+// whose default depends on the type. These are draft treatments for the appraiser and the company's accountant to confirm.
+export const ASSET_LINE_TYPES = {
+  'provisional-patent': { label: 'Provisional patent application', side: 'asset', include: true, amountHelp: 'cost to file: drafting, filing fees and inventor time', note: 'Carried at the cost to file. A provisional application lapses 12 months after filing unless a nonprovisional application is filed.' },
+  'cloud-credits': { label: 'Cloud credits', side: 'asset', include: false, amountHelp: 'face value of the credits', note: 'Credits lower future spending (runway); they cannot be sold and lapse if unused, so they are usually left out of asset value.' },
+  'free-software': { label: 'Free software licenses or startup program subscriptions', side: 'asset', include: false, amountHelp: 'retail value of the subscriptions', note: 'Usually a service that lowers spending, not an owned asset.' },
+  'other-asset': { label: 'Other asset (cash, receivables, equipment)', side: 'asset', include: true, amountHelp: 'fair value', note: 'Included at fair value.' },
+  liability: { label: 'Liability', side: 'liability', include: true, amountHelp: 'amount owed', note: 'Included at the amount owed.' },
+};
+export const ASSET_SCHEDULE_NOTE = 'These treatments are drafts for the appraiser and the company\'s accountant to confirm.';
+export function resolveAssetSchedule(lines, asOf) {
+  const warnings = [];
+  const rows = (lines || []).map((l, i) => {
+    const t = ASSET_LINE_TYPES[l && l.type];
+    need(t, `Asset line ${i + 1}: choose a type.`, 'nav_line_type');
+    need(isNum(l.amount) && l.amount >= 0, `Asset line ${i + 1} (${t.label}): enter an amount of zero or more.`, 'nav_line_amount');
+    let defaultIncluded = t.include, note = t.note, lapseDate = null, lapsed = false;
+    if (l.type === 'provisional-patent') {
+      need(isYmd(l.filedDate), `Asset line ${i + 1} (${t.label}): enter the filing date (YYYY-MM-DD).`, 'nav_line_filed');
+      lapseDate = addMonthsYmd(l.filedDate, 12);
+      lapsed = asOf > lapseDate && !l.nonprovisionalFiled;
+      if (lapsed) { defaultIncluded = false; note = `Filed ${l.filedDate}; lapsed on ${lapseDate} with no nonprovisional application filed, so it is excluded by default.`; warnings.push(`The provisional patent application "${l.description || 'unnamed'}" lapsed on ${lapseDate} with no nonprovisional filed, so it is excluded from asset value unless you include it.`); }
+      else note = `Filed ${l.filedDate}; ${l.nonprovisionalFiled ? 'a nonprovisional application has been filed' : `lapses on ${lapseDate} unless a nonprovisional application is filed`}. Carried at the cost to file.`;
+    }
+    const overridden = typeof l.include === 'boolean' && l.include !== defaultIncluded;
+    const included = typeof l.include === 'boolean' ? l.include : defaultIncluded;
+    return { type: l.type, typeLabel: t.label, side: t.side, description: String(l.description || '').trim(), amount: l.amount, included, defaultIncluded, overridden, note, lapseDate, lapsed, filedDate: l.filedDate || null, nonprovisionalFiled: !!l.nonprovisionalFiled };
+  });
+  const sum = (side) => rows.filter(r => r.side === side && r.included).reduce((a, r) => a + r.amount, 0);
+  return { rows, totalAssets: sum('asset'), totalLiabilities: sum('liability'), warnings };
+}
+export function assetApproach(S, { totalAssets, totalLiabilities, schedule } = {}, asOf = '') {
+  let sched = null;
+  if (Array.isArray(schedule) && schedule.length) { sched = resolveAssetSchedule(schedule, asOf); totalAssets = sched.totalAssets; totalLiabilities = sched.totalLiabilities; }
+  need(isNum(totalAssets) && totalAssets >= 0, 'Enter total assets (zero or more) to use the asset approach.', 'nav_assets');
+  need(isNum(totalLiabilities) && totalLiabilities >= 0, 'Enter total liabilities (zero or more) to use the asset approach.', 'nav_liabilities');
+  const equityValue = totalAssets - totalLiabilities;
+  need(equityValue > 0, 'Total assets must be more than total liabilities: the asset approach needs a positive net asset value.', 'nav_equity');
+  need(S.commonShares > 0, 'No common stock is outstanding, so there is nothing to divide the net asset value by.', 'nav_shares');
+  const commonOnly = !S.classes.length;
+  const fullyDilutedCommon = S.commonShares + S.optionShares;
+  return { totalAssets, totalLiabilities, equityValue, schedule: sched ? sched.rows : null, scheduleWarnings: sched ? sched.warnings : [], allocation: commonOnly ? 'common-only' : 'opm', fullyDilutedCommon, commonPerShare: commonOnly ? equityValue / fullyDilutedCommon : null };
 }
 export function defaultInputs(data, state, asOf) {
   const round = latestPricedRound(data, asOf);
@@ -411,6 +459,7 @@ export function defaultInputs(data, state, asOf) {
     hybrid: { weightPwerm: 0.5 },
     dlom: { method: 'average', manualPct: 0 },
     earlyStage: { approach: 'net-assets', netAssets: null, capitalInvested: null },
+    assetApproach: { totalAssets: null, totalLiabilities: null, schedule: [] },
     crossChecks: { multiple: null, dcf: null },
   };
 }
@@ -418,7 +467,7 @@ export function defaultInputs(data, state, asOf) {
 function marketOf(inp) { return { term: inp.term, volatility: inp.volatility, riskFree: inp.riskFree }; }
 export function resolveInputs(data, state, raw) {
   const d = defaultInputs(data, state, raw.asOf);
-  const inp = { ...d, ...raw, backsolve: { ...d.backsolve, ...(raw.backsolve || {}) }, pwerm: { ...d.pwerm, ...(raw.pwerm || {}) }, hybrid: { ...d.hybrid, ...(raw.hybrid || {}) }, dlom: { ...d.dlom, ...(raw.dlom || {}) }, earlyStage: { ...d.earlyStage, ...(raw.earlyStage || {}) }, crossChecks: { ...d.crossChecks, ...(raw.crossChecks || {}) } };
+  const inp = { ...d, ...raw, backsolve: { ...d.backsolve, ...(raw.backsolve || {}) }, pwerm: { ...d.pwerm, ...(raw.pwerm || {}) }, hybrid: { ...d.hybrid, ...(raw.hybrid || {}) }, dlom: { ...d.dlom, ...(raw.dlom || {}) }, earlyStage: { ...d.earlyStage, ...(raw.earlyStage || {}) }, assetApproach: { ...d.assetApproach, ...(raw.assetApproach || {}) }, crossChecks: { ...d.crossChecks, ...(raw.crossChecks || {}) } };
   parseYmd(inp.asOf);
   need(METHODS[inp.method], 'Choose a valuation method.', 'method');
   return inp;
@@ -427,6 +476,16 @@ export function resolveInputs(data, state, raw) {
 function marketableFor(data, state, S, inp, mkt, cache) {
   const m = inp.method; const out = {};
   const needOpm = m === 'opm-backsolve' || m === 'opm-forward' || m === 'hybrid';
+  if (m === 'asset-approach') {
+    const nav = assetApproach(S, inp.assetApproach, inp.asOf);
+    out.nav = nav;
+    if (nav.allocation === 'opm') {
+      const a = opmAllocate(S, nav.equityValue, mkt);
+      out.opm = { equityValue: nav.equityValue, allocation: a, backsolve: null, commonPerShare: a.common.perShare };
+      out.marketable = a.common.perShare;
+    } else out.marketable = nav.commonPerShare;
+    return out;
+  }
   if (needOpm) {
     if (m === 'opm-forward') {
       const a = opmAllocate(S, inp.equityValue, mkt);
@@ -469,6 +528,13 @@ export function runValuation(data, state, rawInputs) {
     if (r.pwerm) res.pwerm = r.pwerm;
     if (r.hybrid) res.hybrid = r.hybrid;
     marketable = r.marketable;
+    if (r.nav) {
+      equityValue = r.nav.equityValue;
+      res.assetApproach = { totalAssets: r.nav.totalAssets, totalLiabilities: r.nav.totalLiabilities, equityValue: r.nav.equityValue, allocation: r.nav.allocation, fullyDilutedCommon: r.nav.fullyDilutedCommon, commonPerShare: r.nav.commonPerShare, schedule: r.nav.schedule };
+      warnings.push(...r.nav.scheduleWarnings);
+      if (hasPricedRound(data, inp.asOf)) warnings.push('This company has a priced round; a net asset value alone is rarely a good basis for common stock value. Consider a market-based method.');
+      if (r.nav.allocation === 'common-only' && S.optionShares) warnings.push('Options and warrants are counted in the share count at no exercise cost, which is conservative (a lower value per share).');
+    }
     res.dlom = dl(inp.volatility, inp.term);
     // volatility x term sensitivity of the concluded (after-DLOM) value per common share
     const vols = inp.sensitivity?.vols || [-0.2, -0.1, 0, 0.1, 0.2].map(x => roundTo(inp.volatility + x, 6)).filter(v => v > 0.05);
@@ -520,6 +586,7 @@ function finalize(res) {
   res.marketablePerShare = ps(res.marketablePerShare);
   res.finalPerShare = ps(res.finalPerShare);
   if (res.equityValue != null) res.equityValue = usd(res.equityValue);
+  if (res.assetApproach) { const n = res.assetApproach; res.assetApproach = { ...n, totalAssets: usd(n.totalAssets), totalLiabilities: usd(n.totalLiabilities), equityValue: usd(n.equityValue), schedule: n.schedule && n.schedule.map(l => ({ ...l, amount: usd(l.amount) })), fullyDilutedCommon: n.fullyDilutedCommon, commonPerShare: n.commonPerShare == null ? null : ps(n.commonPerShare) }; }
   if (res.earlyStage) res.earlyStage = { ...res.earlyStage, equityValue: res.earlyStage.equityValue == null ? null : usd(res.earlyStage.equityValue), perShare: res.earlyStage.perShare == null ? null : ps(res.earlyStage.perShare), approaches: res.earlyStage.approaches.map(a => ({ ...a, equityValue: a.equityValue == null ? null : usd(a.equityValue), perShare: a.perShare == null ? null : ps(a.perShare) })) };
   if (res.sensitivity) res.sensitivity = { ...res.sensitivity, values: res.sensitivity.values.map(r => r.map(v => (v == null ? null : ps(v)))) };
   if (res.crossChecks) for (const c of Object.values(res.crossChecks)) { for (const k of ['enterpriseValue', 'equityValue', 'pvSum', 'pvTerminal', 'terminalValue']) if (k in c) c[k] = usd(c[k]); if ('vsModel' in c) c.vsModel = roundTo(c.vsModel, 4); if (c.pvFlows) c.pvFlows = c.pvFlows.map(usd); if ('terminalShare' in c) c.terminalShare = fr(c.terminalShare); }
@@ -550,10 +617,11 @@ export function fmvTypeLabel(f) {
   if (f.type === 'internal') return 'Internal estimate (not a 409A valuation)';
   return 'Recorded before types were tracked';
 }
-export function fmvDetail(f) {
+export function fmvDetail(f, data) {
   if (!f) return '';
-  if (f.type === 'independent') return `Report dated ${f.reportDate || f.date}${f.appraiser ? ' by ' + f.appraiser : ''}; current for 12 months, until ${fmvExpiry(f)}`;
-  return `Valuation date ${f.date}; current for 12 months, until ${fmvExpiry(f)}`;
+  if (f.type === 'independent') return `Report dated ${f.reportDate || f.date}${f.appraiser ? ' by ' + f.appraiser : ''}; current for 12 months, until ${fmvExpiry(f, data)}`;
+  const n = valuationRefreshMonths(data);
+  return `Valuation date ${f.date}; current for ${n} month${n === 1 ? '' : 's'}, until ${fmvExpiry(f, data)}`;
 }
 // Record a fair market value. The type must be chosen explicitly; there is no default. An independent appraisal also needs
 // the appraiser and the report date, and is current for 12 months from that report date.
@@ -604,6 +672,38 @@ export function checkGrantStrike(data, { date, strike, awardType = 'ISO', overri
   return { applies: true, ok: false, status, fmv: f, needsOverride: true, message: message + ' To grant anyway, type a reason (at least a few words); it is saved on the grant.' };
 }
 
+// ---------------------------------------------------------------------------------------------- material events and settings
+// Events the company records by hand. One dated after the value in effect raises the "material event" alert.
+export const EVENT_TYPES = {
+  'acquisition-offer': 'Acquisition offer received',
+  'secondary-sale': 'Secondary sale of common stock',
+  'outlook-change': 'Significant change in outlook or forecast',
+  'missed-milestone': 'Missed major milestone',
+};
+export function recordValuationEvent(data, { type, date, note = '', id, by = '', recordedAt = '' } = {}) {
+  need(EVENT_TYPES[type], 'Choose what kind of event this is.', 'event_type');
+  need(isYmd(date), 'Enter the date of the event (YYYY-MM-DD).', 'event_date');
+  const n = String(note || '').trim();
+  need(n.length >= 3, 'Add a short note saying what happened.', 'event_note');
+  need(id, 'An event id is required.', 'id');
+  const rec = { id, type, date, note: n };
+  if (by) rec.recordedBy = by; if (recordedAt) rec.recordedAt = recordedAt;
+  (data.valuationEvents || (data.valuationEvents = [])).push(rec);
+  data.valuationEvents.sort((a, b) => a.date.localeCompare(b.date));
+  return rec;
+}
+export const removeValuationEvent = (data, id) => { data.valuationEvents = (data.valuationEvents || []).filter(e => e.id !== id); };
+export const eventLabel = (e) => EVENT_TYPES[e.type] || 'Event';
+// The company setting "Approaching an IPO or sale" and how often its own values must be refreshed (12 months by default).
+export function setIpoSetting(data, { approaching, months = 12 }) {
+  need(REFRESH_INTERVALS.includes(+months), 'Choose a refresh interval of 12, 6, 3 or 1 months.', 'interval');
+  const s = data.valuationSettings || (data.valuationSettings = {});
+  s.ipoApproaching = !!approaching; s.refreshMonths = +months;
+  return s;
+}
+// Events dated after a value (up to asOf).
+export const eventsSince = (data, sinceDate, asOf) => (data.valuationEvents || []).filter(e => e.date > sinceDate && e.date <= asOf);
+
 // ---------------------------------------------------------------------------------------------- alerts
 export const DEFAULT_SAFE_THRESHOLD = 250000;
 export function valuationAlerts(data, state, { asOf = state.asOf } = {}) {
@@ -613,9 +713,16 @@ export function valuationAlerts(data, state, { asOf = state.asOf } = {}) {
   const f = fmvAt(data, asOf);
   if (optionsInUse && !f) add('warning', 'fmv-missing', 'No fair market value is recorded for the common stock, and options are in use. Prepare an estimate or record an appraiser\'s value before granting options.');
   if (f) {
-    const exp = fmvExpiry(f), label = f.type === 'independent' ? 'independent appraisal' : 'recorded value';
+    const exp = fmvExpiry(f, data), label = f.type === 'independent' ? 'independent appraisal' : 'recorded value';
     if (asOf > exp) add('warning', 'fmv-expired', `The ${label} of $${f.value} (${f.type === 'independent' ? 'report dated ' + (f.reportDate || f.date) : f.date}) expired on ${exp}.`, exp);
-    else if (daysBetween(asOf, exp) <= 60) add('info', 'fmv-expiring', `The ${label} of $${f.value} expires on ${exp} (${daysBetween(asOf, exp)} days).`, exp);
+    else if (daysBetween(asOf, exp) <= (valuationRefreshMonths(data) < 12 && f.type !== 'independent' ? Math.min(60, valuationRefreshMonths(data) * 15) : 60)) add('info', 'fmv-expiring', `The ${label} of $${f.value} expires on ${exp} (${daysBetween(asOf, exp)} days).`, exp);
+    // approaching an IPO or sale: an independent appraisal stays current for 12 months, but a refresh is recommended sooner
+    const months = valuationRefreshMonths(data);
+    if (f.type === 'independent' && months < 12 && asOf <= exp) {
+      const base = f.reportDate || f.date, due = addMonths(base, months);
+      if (asOf > due) add('warning', 'fmv-refresh-recommended', `The company is approaching an IPO or sale and has chosen to refresh its value every ${months} month${months === 1 ? '' : 's'}. The independent appraisal (${base}) is still current until ${exp}, but a refresh was recommended by ${due}.`, due);
+    }
+    for (const e of eventsSince(data, f.date, asOf)) add('warning', 'material-event', `${eventLabel(e)} on ${e.date}: "${e.note}". It happened after the last recorded value (${f.date}) and is a material event: the value should be refreshed.`, e.date);
     const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
     const round = data.ledger.filter(t => t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion' && t.date > f.date && t.date <= asOf).sort((a, b) => b.date.localeCompare(a.date))[0];
     if (round) add('warning', 'material-round', `A priced round closed on ${round.date}, after the last recorded value (${f.date}). It is a material event: the value should be refreshed.`, round.date);
@@ -644,7 +751,37 @@ export function csvCell(v) {
   return '"' + s.replace(/"/g, '""') + '"';
 }
 export const toCsv = (head, rows) => [head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
-export function appraiserPackage(data, state, run, { includeEin = false, asOf = state.asOf, generatedOn = '' } = {}) {
+// The questions the package asks the company to answer. The forecast confirmation must be answered (yes or no); the rest are
+// optional. "Significant events" is filled from the recorded material events since the last value unless the company edited it.
+export const FORECAST_STATEMENT = 'The forecast in this package is the one the board uses to run the business';
+export const FORECAST_WARNING = "A forecast that differs from the one the board uses to run the business can undermine the valuation. Give the appraiser the board's forecast, or say why it differs.";
+export const COMPARABLES_NOTE = 'Five or more comparable public companies is typical.';
+export function splitList(x) { return (Array.isArray(x) ? x : String(x || '').split(/[\n,;]+/)).map(v => String(v).trim()).filter(Boolean); }
+export function defaultSignificantEvents(data, asOf) {
+  const last = (data.fmvs || []).filter(f => f.date <= asOf).sort((a, b) => b.date.localeCompare(a.date))[0];
+  return (data.valuationEvents || []).filter(e => e.date <= asOf && (!last || e.date > last.date)).map(e => `${e.date}: ${eventLabel(e)}. ${e.note}`).join('\n');
+}
+export function packageQuestions(data, asOf, info = {}) {
+  need(info && typeof info.forecastConfirmed === 'boolean', `Answer the confirmation "${FORECAST_STATEMENT}" with yes or no before preparing the package.`, 'forecast_confirmation');
+  const opt = info.optionsNext12Months;
+  const hasOpt = opt !== '' && opt != null && !(typeof opt === 'number' && Number.isNaN(opt));
+  need(!hasOpt || (isNum(+opt) && +opt >= 0), 'Options expected to be granted in the next 12 months must be zero or more.', 'options_next_12');
+  const comps = splitList(info.comparables);
+  const events = info.significantEvents == null ? defaultSignificantEvents(data, asOf) : String(info.significantEvents).trim();
+  return {
+    forecastConfirmedByBoard: info.forecastConfirmed,
+    forecastStatement: FORECAST_STATEMENT,
+    forecastConfirmation: info.forecastConfirmed ? 'Confirmed: the forecast in this package is the one the board uses to run the business.' : 'Not confirmed: the forecast in this package is not the one the board uses to run the business.',
+    forecastWarning: info.forecastConfirmed ? null : FORECAST_WARNING,
+    optionsExpectedNext12Months: hasOpt ? +opt : null,
+    comparablePublicCompanies: comps, comparablesCount: comps.length, comparablesNote: COMPARABLES_NOTE,
+    expectedSaleOrIpoTiming: String(info.saleOrIpoTiming || '').trim() || null,
+    significantEventsSinceLastValuation: events || null,
+    approachingIpoOrSale: !!data.valuationSettings?.ipoApproaching, refreshIntervalMonths: valuationRefreshMonths(data),
+  };
+}
+export function appraiserPackage(data, state, run, { includeEin = false, asOf = state.asOf, generatedOn = '', info = data.valuationSettings?.package } = {}) {
+  const q = packageQuestions(data, asOf, info || {});
   const name = (id) => data.stakeholders.find(s => s.id === id)?.name || '';
   const cls = (id) => data.classes.find(c => c.id === id)?.name || '';
   const co = { ...(data.company || {}) }; if (!includeEin) delete co.ein;
@@ -667,7 +804,7 @@ export function appraiserPackage(data, state, run, { includeEin = false, asOf = 
   files['safes_notes.csv'] = toCsv(['Label', 'Kind', 'Holder', 'Date', 'Amount', 'Valuation cap', 'Discount', 'Interest rate', 'Maturity'], cv.map(s => [s.label || '', s.kind === 'note' ? 'note' : 'SAFE', name(s.holderId), s.date, s.amount, s.cap || '', s.discount || '', s.rate || '', s.maturity || '']));
   // prior FMVs
   const fm = [...(data.fmvs || [])].sort((a, b) => a.date.localeCompare(b.date));
-  files['prior_fair_market_values.csv'] = toCsv(['Valuation date', 'Value per common share', 'Type', 'Source', 'Appraiser', 'Report date', 'Current until'], fm.map(f => [f.date, f.value, fmvTypeLabel(f), f.source || '', f.appraiser || '', f.reportDate || '', fmvExpiry(f)]));
+  files['prior_fair_market_values.csv'] = toCsv(['Valuation date', 'Value per common share', 'Type', 'Source', 'Appraiser', 'Report date', 'Current until'], fm.map(f => [f.date, f.value, fmvTypeLabel(f), f.source || '', f.appraiser || '', f.reportDate || '', fmvExpiry(f, data)]));
   // run
   const r = run?.results;
   if (r) {
@@ -678,6 +815,8 @@ export function appraiserPackage(data, state, run, { includeEin = false, asOf = 
     }
     if (r.pwerm) files['draft_pwerm.csv'] = toCsv(['Scenario', 'Type', 'Probability', 'Years', 'Exit value', 'Common per share at exit', 'Present value', 'Weighted'], r.pwerm.rows.map(x => [x.name, x.type, x.probability, x.years, x.exitValue, x.commonPer, x.pv, x.weighted]));
   }
+  if (r && r.assetApproach && r.assetApproach.schedule) files['draft_asset_schedule.csv'] = toCsv(['Type', 'Description', 'Amount', 'Treatment', 'Changed from default', 'Note'], [...r.assetApproach.schedule.map(l => [l.typeLabel, l.description, l.amount, l.included ? 'included' : 'excluded', l.overridden ? 'yes' : 'no', l.note]), ['', ASSET_SCHEDULE_NOTE, '', '', '', '']]);
+  files['data_package_questions.csv'] = toCsv(['Question', 'Answer'], [[FORECAST_STATEMENT, q.forecastConfirmedByBoard ? 'Yes' : 'No'], ...(q.forecastWarning ? [['Warning', q.forecastWarning]] : []), ['Options expected to be granted in the next 12 months', q.optionsExpectedNext12Months ?? ''], ['Comparable public companies', q.comparablePublicCompanies.join('; ')], ['Expected timing of a sale or IPO', q.expectedSaleOrIpoTiming || ''], ['Significant events since the last valuation', q.significantEventsSinceLastValuation || '']]);
   const manifest = {
     title: 'Appraiser data package', status: DRAFT_BANNER,
     notice: 'Prepared by the company from its equity records for an independent appraiser to review. It is not a valuation, and the draft estimate in it is the company\'s own working estimate, not a 409A valuation or a safe-harbor determination.',
@@ -688,11 +827,14 @@ export function appraiserPackage(data, state, run, { includeEin = false, asOf = 
     financingHistory: fin.map(t => ({ date: t.date, class: cls(t.classId), investor: name(t.holderId), shares: t.shares, pricePerShare: t.price, source: t.source || t.note || '' })),
     optionsAndWarrants: live.map(g => ({ grant: g.label, holder: name(g.holderId), type: g.awardType, outstanding: g.outstanding, strike: g.strike, grantDate: g.date, expires: g.expiresOn || null })),
     convertibles: cv.map(s => ({ label: s.label || '', kind: s.kind === 'note' ? 'note' : 'SAFE', date: s.date, amount: s.amount, cap: s.cap || null, discount: s.discount || null, rate: s.rate || null, maturity: s.maturity || null })),
-    priorFairMarketValues: fm.map(f => ({ date: f.date, value: f.value, type: f.type || null, typeLabel: fmvTypeLabel(f), source: f.source || '', appraiser: f.appraiser || null, reportDate: f.reportDate || null, currentUntil: fmvExpiry(f) })),
+    priorFairMarketValues: fm.map(f => ({ date: f.date, value: f.value, type: f.type || null, typeLabel: fmvTypeLabel(f), source: f.source || '', appraiser: f.appraiser || null, reportDate: f.reportDate || null, currentUntil: fmvExpiry(f, data) })),
+    dataPackageQuestions: q,
+    assetSchedule: run?.results?.assetApproach?.schedule ? { note: ASSET_SCHEDULE_NOTE, lines: run.results.assetApproach.schedule.map(l => ({ type: l.typeLabel, description: l.description, amount: l.amount, treatment: l.included ? 'included' : 'excluded', changedFromDefault: l.overridden, note: l.note })) } : null,
+    valuationEvents: (data.valuationEvents || []).filter(e => e.date <= asOf).map(e => ({ date: e.date, type: e.type, typeLabel: eventLabel(e), note: e.note })),
     valuationRun: run ? { id: run.id, label: run.label || '', createdAt: run.createdAt, by: run.by, method: run.method, asOf: run.asOf, inputs: run.inputs, results: run.results } : null,
   };
   files['package.json'] = JSON.stringify(manifest, null, 2);
-  files['README.txt'] = `${DRAFT_BANNER}\r\n\r\nThis folder is a data package for an independent appraiser, prepared on ${generatedOn || asOf} from the company's equity records as of ${asOf}.\r\n${includeEin ? 'The company tax ID (EIN) IS included in package.json.' : 'The company tax ID (EIN) is NOT included.'}\r\n\r\npackage.json has everything in one file. The CSV files are the same data as separate tables.\r\nThe draft_* files are the company's own working estimate; the appraiser is asked to form an independent view.\r\n`;
+  files['README.txt'] = `${DRAFT_BANNER}\r\n\r\nForecast confirmation: ${q.forecastConfirmation}${q.forecastWarning ? '\r\nWARNING: ' + q.forecastWarning : ''}\r\n\r\nThis folder is a data package for an independent appraiser, prepared on ${generatedOn || asOf} from the company's equity records as of ${asOf}.\r\n${includeEin ? 'The company tax ID (EIN) IS included in package.json.' : 'The company tax ID (EIN) is NOT included.'}\r\n\r\npackage.json has everything in one file. The CSV files are the same data as separate tables.\r\nThe draft_* files are the company's own working estimate; the appraiser is asked to form an independent view.\r\n`;
   return files;
 }
 function capTableRows(data, state) {

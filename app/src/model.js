@@ -789,11 +789,19 @@ export function healthChecks(data, state) {
 // A value is treated as current for 12 months, unless a priced round closes after it.
 // Records made by the valuation workbench carry a `type` ('independent' | 'board' | 'internal'). An independent appraisal
 // stays current for 12 months from its report date; every other record (and older records with no type) from its date.
-export const fmvExpiry = (f) => addMonths(f.type === 'independent' && f.reportDate ? f.reportDate : f.date, 12);
+// A company approaching an IPO or sale can choose a shorter refresh interval (6, 3 or 1 month) for its own (board or
+// internal) values. An independent appraisal always keeps its 12-month current period; the valuation alerts only
+// recommend a refresh at the shorter interval for those.
+export const REFRESH_INTERVALS = [12, 6, 3, 1];
+export function valuationRefreshMonths(data) {
+  const s = data && data.valuationSettings;
+  return s && s.ipoApproaching && REFRESH_INTERVALS.includes(+s.refreshMonths) ? +s.refreshMonths : 12;
+}
+export const fmvExpiry = (f, data) => (f.type === 'independent' && f.reportDate ? addMonths(f.reportDate, 12) : addMonths(f.date, f.type === 'independent' ? 12 : valuationRefreshMonths(data)));
 export function fmvAt(data, date) {
   const list = (data.fmvs || []).filter(f => f.date <= date).sort((a, b) => b.date.localeCompare(a.date));
   const f = list[0]; if (!f) return null;
-  const expires = fmvExpiry(f);
+  const expires = fmvExpiry(f, data);
   const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
   const roundAfter = data.ledger.find(t => t.type === 'issue' && pref.has(t.classId) && t.date > f.date && t.date <= date);
   return { ...f, expires, expired: date > expires, roundAfter: roundAfter ? roundAfter.date : null, valid: date <= expires && !roundAfter };
@@ -812,9 +820,9 @@ export function fmvHistory(data, asOf) {
     const lastPref = [...prefIssues].reverse().find(t => t.date <= f.date);
     const prefPrice = lastPref ? (+lastPref.price || +data.classes.find(c => c.id === lastPref.classId)?.issuePrice || 0) : 0;
     const next = list[i + 1];
-    const expires = fmvExpiry(f);
+    const expires = fmvExpiry(f, data);
     const round = prefIssues.find(t => t.date > f.date);
-    const stops = [next && { date: next.date, why: 'replaced by a newer value' }, round && { date: round.date, why: 'priced round closed' }, { date: expires, why: '12 months passed' }]
+    const stops = [next && { date: next.date, why: 'replaced by a newer value' }, round && { date: round.date, why: 'priced round closed' }, { date: expires, why: valuationRefreshMonths(data) === 12 || f.type === 'independent' ? '12 months passed' : `${valuationRefreshMonths(data)} month${valuationRefreshMonths(data) === 1 ? '' : 's'} passed` }]
       .filter(Boolean).sort((a, b) => a.date.localeCompare(b.date))[0];
     const priced = grants.filter(g => fmvAt(data, g.date)?.id === f.id);
     return {
@@ -1747,6 +1755,7 @@ export function normalizeData(data) {
   if (!data) return data;
   if (!Array.isArray(data.vestingTemplates)) data.vestingTemplates = DEFAULT_VESTING_TEMPLATES.map(t => ({ ...t }));
   if (!Array.isArray(data.elections83b)) data.elections83b = [];
+  if (!Array.isArray(data.valuationEvents)) data.valuationEvents = []; // material events that can make a value out of date (valuation.js)
   if (!Array.isArray(data.decisions)) data.decisions = []; // the decision record (decisions.js); older files have none
   if (!Array.isArray(data.securityColumns)) data.securityColumns = [...DEFAULT_SEC_COLUMNS];
   migrateDataRooms(data);

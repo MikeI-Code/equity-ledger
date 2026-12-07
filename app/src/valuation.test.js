@@ -1,7 +1,7 @@
 // Tests for the valuation workbench. Expected values are worked out independently of the module: published textbook
 // figures, hand-derived breakpoints, a test-local closed-form Black-Scholes (its own normal CDF, by numerical integration),
 // and reference numbers computed from the papers' formulas with a separate program (Python's math.erf).
-import { emptyCompany, sampleCompany, deriveState, waterfall, fmvAt, fmvHistory, blackScholesCall } from './model.js';
+import { emptyCompany, sampleCompany, deriveState, waterfall, fmvAt, fmvHistory, blackScholesCall, normalizeData } from './model.js';
 import { toOCF } from './ocf.js';
 import * as V from './valuation.js';
 import { valuationReportHtml } from './valuationReport.js';
@@ -368,13 +368,13 @@ let sampleRun, hybridRun, sample = sampleCompany(), sampleSt = deriveState(sampl
 {
   const d = JSON.parse(JSON.stringify(sample)); d.company.ein = '12-3456789'; d.stakeholders[0].name = '=HYPERLINK("http://x")';
   const st = deriveState(d, '2026-12-03');
-  const f = V.appraiserPackage(d, st, sampleRun, { generatedOn: '2026-12-04' });
+  const f = V.appraiserPackage(d, st, sampleRun, { generatedOn: '2026-12-04', info: { forecastConfirmed: true } });
   const names = Object.keys(f);
   for (const n of ['package.json', 'README.txt', 'cap_table.csv', 'share_classes.csv', 'financing_history.csv', 'options_warrants.csv', 'safes_notes.csv', 'prior_fair_market_values.csv', 'draft_estimate_summary.csv', 'draft_opm_allocation.csv', 'draft_breakpoints.csv']) check(names.includes(n), `package contains ${n}`);
   const j = JSON.parse(f['package.json']);
   check(j.status === 'DRAFT ESTIMATE, NOT A 409A VALUATION' && j.asOf === '2026-12-03' && j.shareClasses.length === 2 && j.optionsAndWarrants.length === 3 && j.convertibles.length === 1 && j.priorFairMarketValues.length === 3 && j.financingHistory.length === 2 && j.valuationRun.inputs.term === 3 && j.valuationRun.results.finalPerShare === sampleRun.results.finalPerShare, 'package.json: classes, options, SAFEs, prior values, financings and the run');
   check(!Object.values(f).some(t => t.includes('12-3456789')) && j.taxIdIncluded === false && j.company.ein === undefined, 'the tax ID is left out by default');
-  const f2 = V.appraiserPackage(d, st, sampleRun, { includeEin: true }); check(JSON.parse(f2['package.json']).company.ein === '12-3456789' && JSON.parse(f2['package.json']).taxIdIncluded === true, '... and included only when asked');
+  const f2 = V.appraiserPackage(d, st, sampleRun, { includeEin: true, info: { forecastConfirmed: true } }); check(JSON.parse(f2['package.json']).company.ein === '12-3456789' && JSON.parse(f2['package.json']).taxIdIncluded === true, '... and included only when asked');
   check(/(^|,)"'=HYPERLINK/.test(f['cap_table.csv'].split('\r\n').find(l => /HYPERLINK/.test(l))), 'a name that looks like a spreadsheet formula is defused');
   check(f['cap_table.csv'].split('\r\n')[0].startsWith('"Stakeholder","Common","Series Seed Preferred"') && f['safes_notes.csv'].includes('750000'), 'CSV tables are readable');
   check(V.csvCell('say "hi", ok') === '"say ""hi"", ok"' && V.csvCell(-5) === '"-5"' && V.csvCell('-5') === '"-5"' && V.csvCell('-x') === '"\'-x"', 'CSV quoting');
@@ -399,6 +399,132 @@ let sampleRun, hybridRun, sample = sampleCompany(), sampleSt = deriveState(sampl
   const early = mk({ common: 10e6 }); const einp = { ...V.defaultInputs(early.d, early.st, '2026-12-03'), earlyStage: { netAssets: 250000 } };
   const eh = valuationReportHtml(early.d, V.makeRun(einp, V.runValuation(early.d, early.st, einp), { id: 'e', createdAt: 'now', by: 'me' }));
   check(eh.includes('Early-stage path') && eh.includes('What is needed to do more') && eh.includes('DRAFT ESTIMATE'), 'the early-stage report carries the path and its needs');
+}
+
+// ================= asset approach (net asset value) =================
+{
+  const run = (m, extra = {}) => { const inp = { ...V.defaultInputs(m.d, m.st, '2026-12-03'), method: 'asset-approach', dlom: { method: 'manual', manualPct: 0.2 }, ...extra }; return V.runValuation(m.d, m.st, inp); };
+  const c = mk({ common: 10e6 });
+  const r = run(c, { assetApproach: { totalAssets: 500000, totalLiabilities: 100000 } });
+  check(r.equityValue === 400000 && r.marketablePerShare === 0.04 && r.finalPerShare === 0.032 && r.assetApproach.allocation === 'common-only' && r.methodName === V.METHODS['asset-approach'], 'NAV: (500,000 - 100,000) / 10,000,000 common shares = $0.04, less a 20% discount = $0.032');
+  const co = mk({ common: 10e6, options: [{ shares: 1e6, strike: 0.1 }] });
+  const ro = run(co, { assetApproach: { totalAssets: 500000, totalLiabilities: 100000 } });
+  check(ro.assetApproach.fullyDilutedCommon === 11e6 && ro.marketablePerShare === 0.0364, 'NAV: common-only divides by common shares fully diluted (common plus options outstanding)');
+  const pf = mk({ common: 8e6, preferred: [{ price: 1, shares: 2e6 }] });
+  const rp = run(pf, { assetApproach: { totalAssets: 1000000, totalLiabilities: 0 } });
+  const a = rp.opm.allocation;
+  near(a.common.value + a.classes.reduce((x, k) => x + k.value, 0) + a.tranches.reduce((x, t) => x + t.value, 0), 1000000, 1, 'NAV with preferred stock: the existing allocation splits the net asset value across the securities');
+  check(rp.assetApproach.allocation === 'opm' && rp.marketablePerShare === a.common.perShare, '... and the common per-share value comes from that allocation');
+  throwsCode(() => run(c, { assetApproach: { totalAssets: 100, totalLiabilities: 500 } }), 'nav_equity', 'NAV: liabilities above assets are refused');
+  throwsCode(() => run(c, { assetApproach: { totalAssets: null, totalLiabilities: 0 } }), 'nav_assets', 'NAV: total assets are required');
+  throwsCode(() => run(c, { assetApproach: { totalAssets: 10, totalLiabilities: -1 } }), 'nav_liabilities', 'NAV: liabilities cannot be negative');
+  check(V.availableMethods(c.d, c.st, '2026-12-03').some(m => m.id === 'asset-approach' && m.ok), 'the asset approach is offered as a method');
+
+  // asset schedule
+  const sched = [
+    { type: 'other-asset', description: 'Cash', amount: 300000 },
+    { type: 'provisional-patent', description: 'Core method', amount: 20000, filedDate: '2026-06-01' },
+    { type: 'cloud-credits', description: 'Credits', amount: 100000 },
+    { type: 'free-software', description: 'Startup program', amount: 50000 },
+    { type: 'liability', description: 'Payables', amount: 50000 }];
+  const rs = run(c, { assetApproach: { totalAssets: 1, totalLiabilities: 1, schedule: sched } });
+  const by = (k) => rs.assetApproach.schedule.find(l => l.type === k);
+  check(rs.assetApproach.totalAssets === 320000 && rs.assetApproach.totalLiabilities === 50000 && rs.equityValue === 270000, 'schedule: totals feed the net asset value (the totals typed in are replaced)');
+  check(!by('cloud-credits').included && !by('free-software').included && by('provisional-patent').included && by('other-asset').included && by('liability').included, 'schedule: cloud credits and free subscriptions are excluded by default; patent, other assets and liabilities are included');
+  check(/cannot be sold and lapse if unused/.test(by('cloud-credits').note) && /not an owned asset/.test(by('free-software').note) && by('provisional-patent').lapseDate === '2027-06-01', 'schedule: notes explain the treatment and the 12-month lapse date is shown');
+  const lapsed = run(c, { assetApproach: { schedule: [sched[0], { type: 'provisional-patent', description: 'Old', amount: 20000, filedDate: '2025-06-01' }] } });
+  const lp = lapsed.assetApproach.schedule[1];
+  check(lp.lapsed && !lp.included && lp.lapseDate === '2026-06-01' && lapsed.equityValue === 300000 && lapsed.warnings.some(w => /lapsed on 2026-06-01/.test(w)), 'schedule: a lapsed provisional patent with no nonprovisional is excluded by default, with a warning');
+  const np = run(c, { assetApproach: { schedule: [sched[0], { type: 'provisional-patent', description: 'Old', amount: 20000, filedDate: '2025-06-01', nonprovisionalFiled: true }] } });
+  check(np.assetApproach.schedule[1].included && np.equityValue === 320000, 'schedule: a nonprovisional filing keeps the patent included');
+  const ov = run(c, { assetApproach: { schedule: [sched[0], { ...sched[2], include: true }, { type: 'provisional-patent', description: 'Old', amount: 20000, filedDate: '2025-06-01', include: true }] } });
+  check(ov.assetApproach.schedule[1].included && ov.assetApproach.schedule[1].overridden && ov.assetApproach.schedule[2].included && ov.assetApproach.schedule[2].overridden && ov.equityValue === 420000, 'schedule: an override of the default is honored and flagged');
+  throwsCode(() => V.resolveAssetSchedule([{ type: 'provisional-patent', amount: 5 }], '2026-12-03'), 'nav_line_filed', 'schedule: a provisional patent needs a filing date');
+  throwsCode(() => V.resolveAssetSchedule([{ type: 'bogus', amount: 5 }], '2026-12-03'), 'nav_line_type', 'schedule: the type must be one of the known types');
+  const navRun = V.makeRun(V.resolveInputs(c.d, c.st, { asOf: '2026-12-03', method: 'asset-approach', assetApproach: { schedule: sched } }), rs, { id: 'n', createdAt: 'now', by: 'me' });
+  const htmlNav = valuationReportHtml(c.d, navRun);
+  check(htmlNav.includes('Asset approach: net asset value') && htmlNav.includes('Asset schedule') && htmlNav.includes('cannot be sold and lapse if unused') && htmlNav.includes('for the appraiser and the company') && htmlNav.includes('DRAFT ESTIMATE, NOT A 409A VALUATION'), 'report: NAV methodology, every schedule line with treatment and note, and the draft disclaimer');
+  c.d.valuationSettings = { package: { forecastConfirmed: true } };
+  const pk = V.appraiserPackage(c.d, c.st, navRun, { generatedOn: '2026-12-04' });
+  check(/Cloud credits/.test(pk['draft_asset_schedule.csv']) && /excluded/.test(pk['draft_asset_schedule.csv']) && JSON.parse(pk['package.json']).assetSchedule.lines.length === 5, 'package: lists every schedule line with its treatment');
+}
+
+// ================= recorded material events =================
+{
+  const m = mk({ options: [{ shares: 100, strike: 0.5 }], fmvs: [{ id: 'b1', date: '2026-06-01', value: 0.4, type: 'board', source: 'Board determination' }] });
+  const d = m.d;
+  check(Array.isArray(normalizeData({ company: {}, classes: [], ledger: [] }).valuationEvents) && normalizeData({ valuationEvents: [{ id: 'x' }] }).valuationEvents.length === 1, 'normalizeData defaults valuationEvents to an empty list and keeps existing ones');
+  const al = (date) => V.valuationAlerts(d, deriveState(d, date), { asOf: date });
+  check(!al('2026-09-01').some(a => a.kind === 'material-event'), 'no event, no event alert');
+  for (const [type, label] of Object.entries(V.EVENT_TYPES)) {
+    d.valuationEvents = [];
+    V.recordValuationEvent(d, { type, date: '2026-07-15', note: 'Details here', id: 'e_' + type });
+    const hit = al('2026-09-01').find(a => a.kind === 'material-event');
+    check(hit && hit.level === 'warning' && hit.text.includes(label) && hit.text.includes('Details here') && hit.date === '2026-07-15', `an event of type "${label}" after the value in effect raises the material event alert, naming it`);
+  }
+  d.valuationEvents = []; V.recordValuationEvent(d, { type: 'secondary-sale', date: '2026-05-01', note: 'Before the value', id: 'e_old' });
+  check(!al('2026-09-01').some(a => a.kind === 'material-event'), 'an event dated before the value in effect does not raise it');
+  V.recordValuationEvent(d, { type: 'acquisition-offer', date: '2026-10-01', note: 'Future one', id: 'e_fut' });
+  check(!al('2026-09-01').some(a => a.kind === 'material-event') && al('2026-10-02').some(a => a.kind === 'material-event'), '... and one dated after the as-of date is not raised yet');
+  throwsCode(() => V.recordValuationEvent(d, { type: 'nope', date: '2026-07-15', note: 'x y z', id: 'q' }), 'event_type', 'an event needs a known type');
+  throwsCode(() => V.recordValuationEvent(d, { type: 'secondary-sale', date: '15/07/2026', note: 'x y z', id: 'q' }), 'event_date', 'an event needs a real date');
+  throwsCode(() => V.recordValuationEvent(d, { type: 'secondary-sale', date: '2026-07-15', note: ' ', id: 'q' }), 'event_note', 'an event needs a short note');
+  V.removeValuationEvent(d, 'e_fut'); check(!d.valuationEvents.some(e => e.id === 'e_fut'), 'an event can be removed');
+}
+
+// ================= approaching an IPO or sale: refresh interval =================
+{
+  const mkd = (fmv) => mk({ options: [{ shares: 100, strike: 0.5 }], fmvs: [fmv] }).d;
+  const board = { id: 'b1', date: '2026-06-01', value: 0.4, type: 'board', source: 'Board determination' };
+  const d = mkd(board);
+  check(fmvAt(d, '2026-12-01').valid && fmvAt(d, '2026-12-01').expires === '2027-06-01' && V.valuationRefreshMonths(d) === 12, 'default: a board value is current for 12 months');
+  V.setIpoSetting(d, { approaching: true, months: 12 }); check(fmvAt(d, '2026-12-01').expires === '2027-06-01', 'approaching with the default interval keeps 12 months');
+  V.setIpoSetting(d, { approaching: true, months: 3 });
+  check(fmvAt(d, '2026-09-01').valid && fmvAt(d, '2026-09-01').expires === '2026-09-01' && !fmvAt(d, '2026-09-02').valid, 'approaching a sale with a 3-month interval: a board value expires after 3 months');
+  const kinds = (date) => V.valuationAlerts(d, deriveState(d, date), { asOf: date }).map(a => a.kind);
+  check(kinds('2026-09-10').includes('fmv-expired') && !kinds('2026-08-01').includes('fmv-expired') && !kinds('2026-06-20').some(k => k.startsWith('fmv-')), 'the expiry alert uses the chosen interval');
+  V.setIpoSetting(d, { approaching: true, months: 1 }); check(fmvAt(d, '2026-07-01').valid && !fmvAt(d, '2026-07-02').valid, '1-month interval');
+  V.setIpoSetting(d, { approaching: true, months: 6 }); check(fmvAt(d, '2026-12-01').valid && !fmvAt(d, '2026-12-02').valid, '6-month interval');
+  V.setIpoSetting(d, { approaching: false, months: 3 }); check(V.valuationRefreshMonths(d) === 12 && fmvAt(d, '2026-12-02').valid, 'switched off: back to 12 months');
+  throwsCode(() => V.setIpoSetting(d, { approaching: true, months: 5 }), 'interval', 'only 12, 6, 3 or 1 month intervals are allowed');
+  const ind = mkd({ id: 'i1', date: '2026-01-05', value: 0.4, type: 'independent', reportDate: '2026-01-10', appraiser: 'A', source: 's' });
+  V.setIpoSetting(ind, { approaching: true, months: 3 });
+  const ik = (date) => V.valuationAlerts(ind, deriveState(ind, date), { asOf: date });
+  check(fmvAt(ind, '2026-12-01').valid && fmvAt(ind, '2026-12-01').expires === '2027-01-10', 'an independent appraisal keeps its 12-month current period');
+  const rec = ik('2026-06-01').find(a => a.kind === 'fmv-refresh-recommended');
+  check(rec && rec.level === 'warning' && /3 months/.test(rec.text) && rec.date === '2026-04-10' && !ik('2026-06-01').some(a => a.kind === 'fmv-expired'), '... but an alert recommends a refresh at the shorter interval');
+  check(!ik('2026-03-01').some(a => a.kind === 'fmv-refresh-recommended'), 'no refresh alert before the shorter interval has passed');
+  V.setIpoSetting(ind, { approaching: false, months: 12 }); check(!ik('2026-06-01').some(a => a.kind === 'fmv-refresh-recommended'), 'no refresh alert when not approaching an IPO or sale');
+  V.setIpoSetting(d, { approaching: true, months: 3 });
+  check(/current for 3 months/.test(V.fmvDetail(board, d)) && /current for 12 months, until 2027-06-01/.test(V.fmvDetail(board)), 'the detail text states the interval');
+}
+
+// ================= forecast confirmation and package questions =================
+{
+  const m = mk({ options: [{ shares: 100, strike: 0.5 }], fmvs: [{ id: 'b1', date: '2026-06-01', value: 0.4, type: 'board', source: 'Board determination' }] });
+  const d = m.d, st = m.st;
+  V.recordValuationEvent(d, { type: 'acquisition-offer', date: '2026-08-01', note: 'Unsolicited offer', id: 'ev1' });
+  V.recordValuationEvent(d, { type: 'secondary-sale', date: '2026-03-01', note: 'Older than the value', id: 'ev0' });
+  throwsCode(() => V.appraiserPackage(d, st, sampleRun, {}), 'forecast_confirmation', 'the forecast confirmation must be answered before a package is made');
+  throwsCode(() => V.appraiserPackage(d, st, sampleRun, { info: { forecastConfirmed: null } }), 'forecast_confirmation', '... an empty answer does not count');
+  const yes = V.appraiserPackage(d, st, sampleRun, { info: { forecastConfirmed: true, optionsNext12Months: 250000, comparables: 'AAA, BBB\nCCC', saleOrIpoTiming: '2028 to 2029' } });
+  const jy = JSON.parse(yes['package.json']).dataPackageQuestions;
+  check(jy.forecastConfirmedByBoard === true && jy.forecastWarning === null && /^Confirmed/.test(jy.forecastConfirmation) && jy.forecastStatement === 'The forecast in this package is the one the board uses to run the business', 'package: forecast confirmed is stated, with no warning');
+  check(jy.optionsExpectedNext12Months === 250000 && jy.comparablePublicCompanies.join('|') === 'AAA|BBB|CCC' && jy.comparablesCount === 3 && /Five or more/.test(jy.comparablesNote) && jy.expectedSaleOrIpoTiming === '2028 to 2029', 'package: optional fields (options next 12 months, comparables with the 5+ note, timing)');
+  check(jy.significantEventsSinceLastValuation.includes('Unsolicited offer') && !jy.significantEventsSinceLastValuation.includes('Older than the value'), 'package: significant events are filled in from the recorded events since the last value');
+  check(/Forecast confirmation: Confirmed/.test(yes['README.txt']) && !/WARNING/.test(yes['README.txt']) && yes['data_package_questions.csv'].includes('"Yes"'), 'README and the questions file state the confirmation');
+  const edited = JSON.parse(V.appraiserPackage(d, st, sampleRun, { info: { forecastConfirmed: true, significantEvents: 'Our own wording' } })['package.json']).dataPackageQuestions;
+  check(edited.significantEventsSinceLastValuation === 'Our own wording', 'package: the events text can be edited');
+  const no = V.appraiserPackage(d, st, sampleRun, { info: { forecastConfirmed: false } });
+  const jn = JSON.parse(no['package.json']).dataPackageQuestions;
+  check(jn.forecastConfirmedByBoard === false && /^Not confirmed/.test(jn.forecastConfirmation) && /undermine the valuation/.test(jn.forecastWarning) && /WARNING: /.test(no['README.txt']), 'package: not confirmed shows the warning');
+  throwsCode(() => V.appraiserPackage(d, st, sampleRun, { info: { forecastConfirmed: true, optionsNext12Months: -5 } }), 'options_next_12', 'options expected cannot be negative');
+  d.valuationSettings = { package: { forecastConfirmed: false } };
+  const rn = valuationReportHtml(d, sampleRun, { preparedOn: '2026-12-04' });
+  check(rn.includes('not confirmed (no)') && rn.includes('undermine the valuation'), 'draft report: states the confirmation and the warning when not confirmed');
+  d.valuationSettings = { package: { forecastConfirmed: true } };
+  check(valuationReportHtml(d, sampleRun).includes('confirmed (yes)') && !valuationReportHtml(d, sampleRun).includes('undermine the valuation'), 'draft report: confirmed, no warning');
+  delete d.valuationSettings; check(valuationReportHtml(d, sampleRun).includes('not yet answered'), 'draft report: unanswered is said plainly');
 }
 
 console.log(`\nvaluation: ${passed} passed, ${failed} failed`);
