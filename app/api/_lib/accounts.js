@@ -57,7 +57,7 @@ async function readBody(req) {
 
 const AUTH_PATHS = new Set(['/signup', '/login', '/login/verify', '/invites/inspect']);
 
-export async function handleAccount(req, env = process.env, { store: given, now = Date.now(), aiClient } = {}) {
+export async function handleAccount(req, env = process.env, { store: given, now = Date.now(), aiDeps = {} } = {}) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/account/, '').replace(/\/+$/, '') || '/';
   const m = req.method;
@@ -212,7 +212,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
         if (!aiExtractEnabled(env)) return err(404, 'ai_off', 'AI document reading is not set up on this server.');
         if (limited('ai-extract:' + auth.user.id, 20, 600000, now)) return err(429, 'rate_limited', 'Too many documents read with AI. Wait a few minutes.');
         if (typeof body.text !== 'string') return err(400, 'invalid_request', 'Send the document text.');
-        try { return json(200, await extractWithAi({ text: body.text, type: String(body.type || 'unknown') }, env, { client: aiClient })); }
+        try { return json(200, await extractWithAi({ text: body.text, type: String(body.type || 'unknown') }, env, aiDeps)); }
         catch (e) { if (e instanceof AiExtractError) return err(e.status, e.code, e.message); throw e; }
       }
       const mm = sub.match(/^\/members\/([^/]+)$/);

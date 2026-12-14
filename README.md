@@ -85,7 +85,8 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   document and fill in what it states: legal name, state, file number, incorporation date, EIN, address, and the agent's
   name and address. You see each value and where it was found; a value that differs from the form starts unticked, and
   nothing is saved until you press Save.
-- **AI reading (optional):** when the server has a key set, both screens can ask an AI model for the fields the text
+- **AI reading (optional):** when the server is pointed at a model (any OpenAI-compatible endpoint, such as a LiteLLM
+  gateway, or the Claude API), both screens can ask it for the fields the text
   patterns missed. Tax ID and Social Security numbers are withheld from what is sent, and a value is kept only if it
   quotes text that is really in the document. Off by default; see [DOCUMENT-AI.md](DOCUMENT-AI.md).
 - **Document packages:** pick documents from every source (generated documents, uploaded originals, signed

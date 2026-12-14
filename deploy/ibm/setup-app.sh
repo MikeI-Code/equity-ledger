@@ -27,7 +27,9 @@ PGSSLMODE=disable
 PORTAL_ADMIN_TOKEN=$(openssl rand -hex 32)
 APP_ORIGIN=https://$HOST
 PORTAL_URL=https://$HOST
-# Optional AI reading of uploaded documents (DOCUMENT-AI.md); off while the key is empty:
+# Optional AI reading of uploaded documents through any OpenAI-compatible endpoint (DOCUMENT-AI.md); off until a model is set:
+AI_EXTRACT_BASE_URL=
+AI_EXTRACT_MODEL=
 AI_EXTRACT_API_KEY=
 # Fill these in once SignuDoc is deployed (see SIGNING.md):
 SIGNUDOC_URL=
