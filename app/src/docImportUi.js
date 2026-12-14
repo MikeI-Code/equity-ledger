@@ -7,6 +7,8 @@
 //   openDocDetails(ctx, summary)                   what a stored document holds and what was applied from it
 //
 // The EIN is masked until "Reveal" is pressed. Nothing is logged.
+// When the server has AI reading set up (ctx.ai), "Fill missing fields with AI" sends the text (tax ID numbers withheld)
+// for the fields the patterns did not find; those values are tagged AI and highlighted for checking.
 import { conflictsFromProposal, resolutionList } from './conflicts.js';
 import { conflictViewerHtml, chooseConflict, confirmUnresolved, refocus } from './conflictsUi.js';
 import { openDrawer, closeOverlays, toast, confirmDialog } from './ui.js';
@@ -23,7 +25,7 @@ const KIND_TITLE = { stakeholder: 'New stakeholders', class: 'Share classes', po
 const fmtValue = (name, v) => v === true ? 'yes' : v === false ? 'no' : isSensitiveField(name) ? String(maskValue(name, v)) : String(v ?? '');
 
 // ---------------------------------------------------------------------------------------------- shared pieces
-const confTag = (c, edited) => edited ? '<span class="tag ok">entered by you</span>' : c < LOW_CONFIDENCE ? `<span class="tag warn">low ${Math.round(c * 100)}%</span>` : `<span class="tag ok">${Math.round(c * 100)}%</span>`;
+const confTag = (c, edited, ai = false) => edited ? '<span class="tag ok">entered by you</span>' : ai ? '<span class="tag warn" title="Read by AI from the quoted text. Check it against the document.">AI · check</span>' : c < LOW_CONFIDENCE ? `<span class="tag warn">low ${Math.round(c * 100)}%</span>` : `<span class="tag ok">${Math.round(c * 100)}%</span>`;
 function inputFor(name, f, revealed) {
   const kind = fieldKind(name), id = `df-${name}`;
   if (isSensitiveField(name) && !revealed.has(name)) return `<span class="docimp-masked" aria-label="Hidden value">${esc(f.value ? maskValue(name, f.value) : '')}</span> ${f.value ? `<button type="button" class="btn small ghost" data-di-reveal="${esc(name)}">Reveal</button>` : `<input id="${id}" data-di-field="${esc(name)}" value="" autocomplete="off">`}`;
@@ -41,7 +43,7 @@ function fieldTable(fv, order, revealed, readOnly = false) {
     const low = f.found && !f.edited && f.confidence < LOW_CONFIDENCE;
     return `<tr class="${low ? 'docimp-low' : ''}"><td><label for="df-${esc(name)}">${esc(fieldLabel(name))}</label></td>
       <td>${readOnly ? esc(fmtValue(name, f.value)) + (isSensitiveField(name) && f.value ? ` <button type="button" class="btn small ghost" data-di-reveal="${esc(name)}">${revealed.has(name) ? 'Hide' : 'Reveal'}</button>` : '') : inputFor(name, f, revealed)}</td>
-      <td>${missing ? '<span class="tag">not found</span>' : confTag(f.confidence, f.edited)}</td>
+      <td>${missing ? '<span class="tag">not found</span>' : confTag(f.confidence, f.edited, f.source === 'ai')}</td>
       <td class="docimp-snip">${f.snippet ? `<q>${snip(name, f.snippet, revealed)}</q>` : '<span class="muted">—</span>'}</td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
@@ -85,7 +87,7 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
   const S = { resolved: new Map(), conflicts: [], file: null, bytes: null, text: '', pages: [], analysis: null, type: 'unknown', fv: {}, order: [], revealed: new Set(), touched: new Map(), proposal: null, busy: false };
   const err = (m) => { const e = root.querySelector('[data-di-err]'); if (e) e.textContent = m || ''; };
 
-  const chooseHtml = () => `<p class="muted">Choose a PDF or an image of a document: an IRS EIN notice or letter, a registered agent change, a certificate of incorporation or amendment, a Delaware franchise tax notice, bylaws, a board or stockholder consent, a stock purchase agreement, an 83(b) election, or a YC post-money SAFE. Its text is read in this browser; you review what was found before anything is changed. The original is kept with the company, up to 25 MB.</p>
+  const chooseHtml = () => `<p class="muted">Choose a PDF or an image of a document: an IRS EIN notice or letter, a registered or resident agent change, a certificate of incorporation or amendment, a state annual report or statement of information, a certificate of good standing, a Delaware franchise tax notice, bylaws, a board or stockholder consent, a stock purchase agreement, an 83(b) election, or a YC post-money SAFE. Its text is read in this browser; you review what was found before anything is changed. The original is kept with the company, up to 25 MB.</p>
     <div class="row"><label class="btn primary">Choose a file<input type="file" accept="${ACCEPT_ATTR}" data-di-file hidden></label></div><p class="error" data-di-err role="alert"></p>`;
   root.innerHTML = chooseHtml();
 
@@ -113,7 +115,7 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
   }
   function analyse(forced) {
     S.analysis = analyzeDocument(S.text, forced);
-    S.type = S.analysis.type; S.forced = !!forced; S.fv = toFv(S.analysis.fields, S.type); S.order = orderFor(S.type, S.fv); S.touched = new Map(); S.resolved = new Map();
+    S.type = S.analysis.type; S.forced = !!forced; S.ai = null; S.aiTyped = false; S.fv = toFv(S.analysis.fields, S.type); S.order = orderFor(S.type, S.fv); S.touched = new Map(); S.resolved = new Map();
   }
   const valuesForProposal = () => { const o = {}; for (const [n, f] of Object.entries(S.fv)) if (f.value !== undefined && f.value !== null && f.value !== '') o[n] = { value: f.value }; return o; };
   const selectedIds = () => new Set(S.proposal.items.filter((i) => (S.touched.has(i.id) ? S.touched.get(i.id) : i.defaultOn) && !i.same && !i.blocked && !i.checkOnly).map((i) => i.id));
@@ -134,13 +136,35 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
     root.innerHTML = `<section class="card"><div class="row between"><div><b>${esc(S.file.name)}</b> <span class="muted">${size(S.file.size)} · ${S.pages.length} page${S.pages.length === 1 ? '' : 's'}${ocrPages ? `, ${ocrPages} read by text recognition` : ''}</span></div></div>
       <label>Detected type <select data-di-type>${TYPE_IDS.map((t) => `<option value="${t}" ${t === S.type ? 'selected' : ''}>${esc(DOC_TYPES[t])}</option>`).join('')}</select></label>
       <p class="muted" data-di-conf>${typeNote()}</p></section>
-      <section class="card"><h2>What was read</h2><p class="muted">Check each value against the text it came from. Values under ${Math.round(LOW_CONFIDENCE * 100)}% confidence are highlighted; fix anything that is wrong. Text recognition can misread digits.</p><div data-di-table>${fieldTable(S.fv, S.order, S.revealed)}</div>
+      <section class="card"><h2>What was read</h2><p class="muted">Check each value against the text it came from. Values under ${Math.round(LOW_CONFIDENCE * 100)}% confidence are highlighted; fix anything that is wrong. Text recognition can misread digits.</p>${aiBar()}<div data-di-table>${fieldTable(S.fv, S.order, S.revealed)}</div>
       <details><summary>The full extracted text</summary><pre class="docimp-text" data-di-text>${esc(S.revealed.has('*') ? S.text : maskEinsInText(S.text))}</pre></details></section>
       <section class="card"><h2>What would change</h2><p class="muted">Nothing changes until you press the button below. Ledger entries are listed separately and ask for a second confirmation; stock and option grants in a consent become draft sets, not issued shares.</p><div data-di-proposal></div></section>
       <div class="row"><button type="button" class="btn primary" data-di-apply>Apply</button><button type="button" class="btn" data-ui="close">Cancel</button><button type="button" class="btn ghost" data-di-reveal="*">${S.revealed.has('*') ? 'Hide' : 'Reveal'} sensitive values</button></div><p class="error" data-di-err role="alert"></p>`;
     repropose();
   }
-  const typeNote = () => S.forced ? (S.type === 'unknown' ? 'No type chosen: the document is kept with its text and no fields.' : 'You chose this type.') : S.type === 'unknown' ? 'This document was not recognised. It will be kept with its text and no fields. Pick a type above if you know what it is.' : S.analysis.confidence >= 0.8 ? `Recognised with ${Math.round(S.analysis.confidence * 100)}% confidence${S.analysis.signals.length ? ' from: ' + S.analysis.signals.slice(0, 3).map((x) => '“' + x + '”').join(', ') : ''}.` : `Probably this type (${Math.round(S.analysis.confidence * 100)}% confidence). Check it before you apply anything.`;
+  const missingCount = () => S.order.filter((n) => !S.fv[n].found && !S.fv[n].edited).length;
+  function aiBar() {
+    if (!ctx.ai) return '';
+    if (S.ai) return `<p class="muted" data-di-ai-done>Read with AI: ${S.ai.added ? `${S.ai.added} field${S.ai.added === 1 ? '' : 's'} added, tagged AI. Check each one against the document.` : 'no further fields were found.'}${S.ai.dropped ? ` ${S.ai.dropped} answer${S.ai.dropped === 1 ? ' was' : 's were'} left out because ${S.ai.dropped === 1 ? 'it' : 'they'} did not match the document's text.` : ''}</p>`;
+    if (S.type !== 'unknown' && !missingCount()) return '';
+    return `<div class="row docimp-ai"><button type="button" class="btn small" data-di-ai>${S.type === 'unknown' ? 'Read it with AI' : `Fill ${missingCount()} missing field${missingCount() === 1 ? '' : 's'} with AI`}</button> <span class="muted">Sends the document's text to the AI service this server uses. Tax ID and Social Security numbers are withheld, and the file itself is not sent.</span></div>`;
+  }
+  async function runAi() {
+    if (S.busy || !ctx.ai || !S.text) return;
+    S.busy = true; err('');
+    const b = root.querySelector('[data-di-ai]'); if (b) { b.disabled = true; b.textContent = 'Reading with AI…'; }
+    let r;
+    try { r = await ctx.ai.extract(S.text, S.type); }
+    catch (e) { S.busy = false; if (b) { b.disabled = false; b.textContent = 'Try AI again'; } return err(e?.message || 'The document could not be read with AI.'); }
+    S.busy = false;
+    if (S.type === 'unknown' && r.type && r.type !== 'unknown') { analyse(r.type); S.aiTyped = true; }
+    let added = 0;
+    for (const [n, f] of Object.entries(r.fields || {})) { const cur = S.fv[n]; if (cur && (cur.found || cur.edited)) continue; S.fv[n] = { ...f, found: true }; added++; }
+    S.order = orderFor(S.type, S.fv);
+    S.ai = { model: r.model || '', added, dropped: (r.dropped || []).length };
+    review();
+  }
+  const typeNote = () => S.aiTyped ? 'The AI chose this type from the text. Check it, and pick another above if it is wrong.' : S.forced ? (S.type === 'unknown' ? 'No type chosen: the document is kept with its text and no fields.' : 'You chose this type.') : S.type === 'unknown' ? 'This document was not recognised. It will be kept with its text and no fields. Pick a type above if you know what it is.' : S.analysis.confidence >= 0.8 ? `Recognised with ${Math.round(S.analysis.confidence * 100)}% confidence${S.analysis.signals.length ? ' from: ' + S.analysis.signals.slice(0, 3).map((x) => '“' + x + '”').join(', ') : ''}.` : `Probably this type (${Math.round(S.analysis.confidence * 100)}% confidence). Check it before you apply anything.`;
 
   async function apply() {
     if (S.busy || !S.proposal) return;
@@ -159,7 +183,7 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
     const id = newDocId();
     const fields = {}, snippets = {};
     for (const [n, f] of Object.entries(S.fv)) if (f.value !== undefined && f.value !== null && f.value !== '') { fields[n] = f.value; if (f.snippet && !f.edited) snippets[n] = f.snippet; }
-    const record = { id, filename: S.file.name, mime: S.file.type || '', type: S.type, typeLabel: DOC_TYPES[S.type], uploadedAt: Date.now(), uploadedBy: ctx.user.email, sha256: await sha256Hex(S.bytes), text: S.analysis.text, fields, snippets, applied: [], status: 'filed' };
+    const record = { id, filename: S.file.name, mime: S.file.type || '', type: S.type, typeLabel: DOC_TYPES[S.type], uploadedAt: Date.now(), uploadedBy: ctx.user.email, sha256: await sha256Hex(S.bytes), text: S.analysis.text, fields, snippets, applied: [], status: 'filed', ...(S.ai ? { aiFields: Object.keys(S.fv).filter((n) => S.fv[n].source === 'ai' && !S.fv[n].edited && fields[n] !== undefined), aiModel: S.ai.model } : {}) };
     try {
       // 1. a dry run on a copy, so a change that cannot be applied stops here, before anything is saved
       if (sel.length || S.conflicts.length) applyChanges(JSON.parse(JSON.stringify(ctx.getData())), S.proposal, { selected: sel, confirmed: true, by: ctx.user.email, filename: S.file.name, docId: id, resolutions: resolutionList(S.conflicts, S.resolved) });
@@ -194,6 +218,7 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.matches('[data-di-cancel]')) { ctl.abort(); return; }
     if (b.matches('[data-di-apply]')) { apply(); return; }
+    if (b.matches('[data-di-ai]')) { runAi(); return; }
     if (b.dataset.diReveal) {
       const n = b.dataset.diReveal; if (S.revealed.has(n)) S.revealed.delete(n); else S.revealed.add(n);
       if (n === '*') review(); else { root.querySelector('[data-di-table]').innerHTML = fieldTable(S.fv, S.order, S.revealed); root.querySelector('[data-di-text]').textContent = S.revealed.has('*') ? S.text : maskEinsInText(S.text); }

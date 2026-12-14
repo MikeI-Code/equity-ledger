@@ -74,12 +74,20 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
 - **Data:** reports, a report builder, CSV export, and Open Cap Table Format (OCF) export and import
   (a `.ocf.zip` or loose JSON, previewed and reconciled before anything is saved; see [IMPORT.md](IMPORT.md)). The OCF
   export is a draft, so validate it against the OCF schema before you rely on it.
-- **Document import:** upload a PDF or image (an EIN letter, certificate of incorporation, registered agent notice,
-  franchise tax notice, bylaws, board or stockholder consent, stock purchase agreement, 83(b) election or SAFE). The
+- **Document import:** upload a PDF or image (an EIN letter, certificate of incorporation, registered, resident or
+  statutory agent notice, state annual report or statement of information, certificate of good standing, franchise tax
+  notice, bylaws, board or stockholder consent, stock purchase agreement, 83(b) election or SAFE). The
   text is read in your browser (OCR for scans), the type is detected, fields are extracted with the sentence they came
   from, and you review and edit them. Proposed changes and conflicts are shown, and nothing is applied until you confirm.
   The original is filed under Documents (encrypted per company on the server, or in IndexedDB in a browser-only
   account). The EIN is masked by default and left out of exports and holder portal data; see [IMPORT.md](IMPORT.md).
+- **Fill from a document:** the Company profile's Details and Registered agent forms (and Settings > Company) take a
+  document and fill in what it states: legal name, state, file number, incorporation date, EIN, address, and the agent's
+  name and address. You see each value and where it was found; a value that differs from the form starts unticked, and
+  nothing is saved until you press Save.
+- **AI reading (optional):** when the server has a key set, both screens can ask an AI model for the fields the text
+  patterns missed. Tax ID and Social Security numbers are withheld from what is sent, and a value is kept only if it
+  quotes text that is really in the document. Off by default; see [DOCUMENT-AI.md](DOCUMENT-AI.md).
 - **Document packages:** pick documents from every source (generated documents, uploaded originals, signed
   documents with their certificates, reports, the OCF export, valuation reports), filter by stakeholder, round,
   formation or signed, and download one zip with a printable index, `index.csv` and a manifest of SHA-256 hashes.
@@ -198,6 +206,7 @@ npm run build
 
 - [ACCOUNTS.md](ACCOUNTS.md): server mode, accounts, companies, roles and encryption keys.
 - [MCP.md](MCP.md): connecting an AI assistant (access tokens, tools, security model).
+- [DOCUMENT-AI.md](DOCUMENT-AI.md): turning on AI reading of uploaded documents, and what is sent.
 - [PORTAL.md](PORTAL.md): the holder portal, its environment variables and security decisions.
 - [SIGNING.md](SIGNING.md): deploying SignuDoc and connecting it for e-signatures.
 - [`deploy/ibm/`](deploy/ibm/): an example single-server setup (Ubuntu, Postgres, Tailscale-only

@@ -92,6 +92,29 @@ Example Test, Inc., a corporation organized under the General Corporation Law of
 2. This amendment was duly adopted in accordance with Section 242 of the General Corporation Law of the State of Delaware.
 Authentication: 000000077`;
 
+const RESIDENT_AGENT = `STATEMENT OF CHANGE OF RESIDENT AGENT
+Name of Entity: Sample Holdings, Inc.
+The corporation hereby appoints Desert Test Agents LLC as its new resident agent, whose office is located at 400 Fixture Road, Carson City, NV 89701. Effective date: May 2, 2024.`;
+
+const CA_STATEMENT = `State of California
+Secretary of State
+STATEMENT OF INFORMATION
+(California Stock, Agricultural Cooperative and Foreign Corporation)
+1. Name of Corporation: Example Test, Inc.
+2. Entity Number: 5550001
+3. Street Address of Principal Executive Office: 500 Sample Lane, Suite 2, San Francisco, CA 94105
+4. Agent for Service of Process: Golden Test Agents Inc. 600 Placeholder Blvd, Sacramento, CA 95814
+Date Filed: June 3, 2024`;
+
+const GOOD_STANDING = `Delaware
+The First State
+I, JANE PLACEHOLDER, SECRETARY OF STATE OF THE STATE OF DELAWARE, DO HEREBY CERTIFY "EXAMPLE TEST, INC." IS DULY INCORPORATED UNDER THE LAWS OF THE STATE OF DELAWARE AND IS IN GOOD STANDING AND HAS A LEGAL CORPORATE EXISTENCE SO FAR AS THE RECORDS OF THIS OFFICE SHOW, AS OF THE TWENTIETH DAY OF MAY, A.D. 2024.
+AND I DO HEREBY FURTHER CERTIFY THAT THE FRANCHISE TAXES HAVE BEEN PAID TO DATE.
+0000001 8300
+SR# 20240000002
+Authentication: 000000002
+Date: 05-20-24`;
+
 const FRANCHISE = `State of Delaware
 Division of Corporations
 ANNUAL FRANCHISE TAX REPORT NOTICE
@@ -174,7 +197,7 @@ const UNKNOWN = `Dear team, the offsite lunch is moved to Thursday at noon. Plea
 // ======================================================================================== helpers
 assert(parseDate('March 14, 2024') === '2024-03-14' && parseDate('03/14/2024') === '2024-03-14' && parseDate('03-14-24') === '2024-03-14' && parseDate('14th day of March, 2024') === '2024-03-14' && parseDate('the twelfth day of March A.D. 2024'.replace(/^the /, '')) === '2024-03-12' && parseDate('2024-03-14') === '2024-03-14', 'parseDate reads the date shapes used by the documents');
 assert(parseDate('February 30, 2024') === '' && parseDate('13/40/2024') === '' && parseDate('soon') === '', 'parseDate rejects impossible dates');
-assert(TYPE_IDS.length === 22 && Object.keys(DOC_TYPES).every((t) => typeof DOC_TYPES[t] === 'string'), 'twenty-two types including unknown, each with a label');
+assert(TYPE_IDS.length === 24 && Object.keys(DOC_TYPES).every((t) => typeof DOC_TYPES[t] === 'string'), 'twenty-four types including unknown, each with a label');
 
 // ======================================================================================== EIN notice (CP 575), with OCR noise
 {
@@ -203,6 +226,26 @@ assert(TYPE_IDS.length === 22 && Object.keys(DOC_TYPES).every((t) => typeof DOC_
   eq(v(r, 'effectiveDate'), '2024-04-01', 'agent: effective date'); eq(v(r, 'state'), 'Delaware', 'agent: state'); eq(v(r, 'company'), 'Example Test, Inc.', 'agent: company');
   snippetsOk(AGENT, r, 'agent');
 }
+// ======================================================================================== resident agent, statement of information, good standing
+{
+  eq(classifyDocument(RESIDENT_AGENT).type, 'agent_designation', 'a change of resident agent (Nevada wording) is an agent change');
+  const r = extractFields('agent_designation', RESIDENT_AGENT);
+  eq([v(r, 'agentName'), v(r, 'agentAddress'), v(r, 'effectiveDate'), v(r, 'state')], ['Desert Test Agents LLC', '400 Fixture Road, Carson City, NV 89701', '2024-05-02', 'Nevada'], 'resident agent: name, address, date and state');
+  snippetsOk(RESIDENT_AGENT, r, 'resident agent');
+
+  eq(classifyDocument(CA_STATEMENT).type, 'annual_report', 'a California statement of information is a state annual report');
+  const s = extractFields('annual_report', CA_STATEMENT);
+  eq([v(s, 'name'), v(s, 'state'), v(s, 'fileNumber'), v(s, 'filingDate')], ['Example Test, Inc.', 'California', '5550001', '2024-06-03'], 'statement: name, state, entity number, date filed');
+  eq(v(s, 'agentName'), 'Golden Test Agents Inc.', 'statement: the agent for service of process'); eq(v(s, 'agentAddress'), '600 Placeholder Blvd, Sacramento, CA 95814', 'statement: the agent address');
+  eq(v(s, 'principalAddress'), '500 Sample Lane, Suite 2, San Francisco, CA 94105', 'statement: the principal executive office');
+  snippetsOk(CA_STATEMENT, s, 'statement');
+
+  eq(classifyDocument(GOOD_STANDING).type, 'good_standing', 'a Delaware good standing certificate is not a franchise tax notice');
+  const g = extractFields('good_standing', GOOD_STANDING);
+  eq([v(g, 'name'), v(g, 'state'), v(g, 'status'), v(g, 'certificateDate'), v(g, 'fileNumber'), v(g, 'authenticationNumber')], ['EXAMPLE TEST, INC.', 'Delaware', 'Good standing', '2024-05-20', '0000001', '000000002'], 'good standing: name, state, status, date, file number, authentication');
+  snippetsOk(GOOD_STANDING, g, 'good standing');
+  for (const t of [AGENT, CHARTER, FRANCHISE]) assert(!['annual_report', 'good_standing'].includes(classifyDocument(t).type), 'the new types do not take over an existing fixture');
+}
 // ======================================================================================== certificate of incorporation (Delaware certified copy)
 {
   eq(classifyDocument(CHARTER).type, 'charter', 'a certified charter with its state cover page is a certificate of incorporation (not an agent change)');
@@ -214,6 +257,7 @@ assert(TYPE_IDS.length === 22 && Object.keys(DOC_TYPES).every((t) => typeof DOC_
   eq(v(r, 'filingDate'), '2024-03-12', 'charter: filing date from the cover page'); eq(v(r, 'fileNumber'), '0000001', 'charter: state file number');
   eq(v(r, 'authenticationNumber'), '000000001', 'charter: authentication number'); eq(v(r, 'incorporator'), 'Jordan Fixture', 'charter: sole incorporator');
   assert(/10,000,000 shares of Common Stock/.test(r.fields.class1_name.snippet) && /par value \$0\.00001/.test(r.fields.class1_name.snippet), 'charter: a class snippet shows the authorization and par value clause');
+  eq(v(r, 'agentName'), 'Harbor Test Agents LLC', 'charter: the registered agent named in Article SECOND'); eq(v(r, 'agentAddress'), '200 Placeholder Avenue, Dover, DE 19901', 'charter: the registered office address');
   snippetsOk(CHARTER, r, 'charter');
   eq(r.warnings, [], 'charter: no warnings');
 }
@@ -392,6 +436,25 @@ const confirmApply = (d, p, ids, o = {}) => applyChanges(d, p, { selected: ids ?
   const a = item(p, 'profile:company.agent'); assert(a.conflict && /Old Agent LLC/.test(a.conflict) && !a.defaultOn, 'agent: a different agent on record is a conflict');
   confirmApply(d, p, [a.id]); assert(d.company.agent.name === 'Harbor Test Agents LLC' && d.company.agent.through === '2025-12-31' && d.company.agent.since === '2024-04-01', 'agent: applied, keeping the plan-paid-through date');
   const p2 = proposeChanges('agent_designation', fieldsOf(AGENT, 'agent_designation'), fresh()); assert(!item(p2, 'profile:company.agent').conflict && item(p2, 'profile:company.agent').defaultOn, 'agent: no conflict when none is on record');
+}
+// ---- charter agent, annual report, good standing
+{
+  const pc = proposeChanges('charter', fieldsOf(CHARTER, 'charter'), fresh());
+  assert(item(pc, 'profile:company.agent')?.defaultOn && item(pc, 'profile:company.agent').op.value.address === '200 Placeholder Avenue, Dover, DE 19901', 'charter: the registered agent is proposed when none is on record');
+  // a California statement for a Delaware company: its agent is the California agent, so it is a conflict, off by default
+  const de = fresh(); const pd = proposeChanges('annual_report', fieldsOf(CA_STATEMENT, 'annual_report'), de);
+  const ag = item(pd, 'profile:company.agent'); assert(ag && !ag.defaultOn && /filed in California/.test(ag.conflict), 'statement from another state: the agent is a conflict, off by default');
+  assert(!item(pd, 'profile:company.fileNumber') && item(pd, 'check:reportFileNumber'), 'statement from another state: its file number is not offered as the state file number');
+  assert(item(pd, 'profile:company.address')?.defaultOn, 'statement: the principal office is offered as the company address');
+  // the same statement for a California company applies its agent and file number
+  const ca = fresh(); ca.company.state = 'California'; const pca = proposeChanges('annual_report', fieldsOf(CA_STATEMENT, 'annual_report'), ca);
+  confirmApply(ca, pca);
+  eq([ca.company.agent?.name, ca.company.fileNumber, ca.company.address], ['Golden Test Agents Inc.', '5550001', '500 Sample Lane, Suite 2, San Francisco, CA 94105'], 'statement from the home state: agent, file number and address applied');
+  // good standing: confirms the file number, flags a different name and a bad status
+  const pg = proposeChanges('good_standing', fieldsOf(GOOD_STANDING, 'good_standing'), fresh());
+  assert(item(pg, 'profile:company.fileNumber')?.defaultOn && !item(pg, 'check:certName') && !item(pg, 'check:certStatus'), 'good standing: file number offered; the all-caps name matches; status is fine');
+  const pg2 = proposeChanges('good_standing', { ...fieldsOf(GOOD_STANDING, 'good_standing'), status: { value: 'Forfeited' }, name: { value: 'Other Co, Inc.' } }, fresh());
+  assert(item(pg2, 'check:certStatus') && item(pg2, 'check:certName'), 'good standing: a forfeited status and another name are flagged');
 }
 // ---- franchise tax
 {

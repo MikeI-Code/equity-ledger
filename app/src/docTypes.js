@@ -36,6 +36,8 @@ export const DOC_TYPES = {
   stock_assignment: 'Stock assignment separate from certificate',
   stock_certificate: 'Stock certificate',
   proof_83b: 'Proof of 83(b) election filing',
+  annual_report: 'State annual report or statement of information',
+  good_standing: 'Certificate of good standing or status',
   unknown: 'Unrecognised document',
 };
 export const TYPE_IDS = Object.keys(DOC_TYPES);
@@ -64,6 +66,13 @@ export function parseDate(s) {
   if ((m = s.match(new RegExp(`^(${ORD_SRC})\\s+day\\s+of\\s+(${MON}),?\\s+(?:A\\.D\\.\\s+)?(\\d{4})$`, 'i')))) return iso(m[3], MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, ORD.indexOf(m[1].toLowerCase()) + 1);
   return '';
 }
+// every date written in a piece of text, as 'YYYY-MM-DD' (used to check a date another reader gives against its quote)
+export function datesIn(text) {
+  const out = new Set(); const t = String(text || '');
+  for (const m of t.matchAll(new RegExp(DATE_SRC, 'gi'))) { const d = parseDate(m[0]); if (d) out.add(d); }
+  for (const m of t.matchAll(/(?<![0-9])(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?![0-9])/g)) { const d = parseDate(m[1]); if (d) out.add(d); }
+  return [...out];
+}
 const NUMWORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 const NUMTOK = '(?:[A-Za-z]+(?:-[A-Za-z]+)?\\s*\\(\\d{1,3}\\)|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d{1,3})';
 // "three (3)" -> 3, "48" -> 48, "forty-eight (48)" is read through its brackets.
@@ -78,6 +87,15 @@ const STOP_NAME = /^(?:The|This|Corporation|Company|Board|Stockholders?|Purchase
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export const STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', DC: 'District of Columbia' };
+// What states call the agent that receives legal papers: "registered agent" (most), "resident agent" (Nevada,
+// Maryland, Michigan), "statutory agent" (Arizona, Ohio), "agent for service of process" (California).
+const AGENT_SRC = '(?:registered|resident|statutory) agent|agent for service of process';
+const OFFICE_SRC = '(?:registered|resident|statutory) office';
+const STATE_NAMES_SRC = Object.values(STATES).sort((a, b) => b.length - a.length).join('|');
+// a state named in a document ("State of Delaware", "STATE OF NEVADA", "California Secretary of State") -> 'Delaware'
+const STATE_RE = new RegExp(`(?:State of|Commonwealth of) (${STATE_NAMES_SRC})\\b|\\b(${STATE_NAMES_SRC}) (?:Secretary of State|Division of Corporations|Department of State)\\b`, 'i');
+const stateName = (s) => Object.values(STATES).find((n) => n.toLowerCase() === String(s || '').toLowerCase()) || '';
+const ENTITY_SUFFIX = '(?:Incorporated|Inc|Corporation|Corp|L\\.L\\.C|LLC|Company|Co|Ltd|P\\.B\\.C|PBC)\\.?';
 
 // Collects fields. add(name, value, source, confidence): source is a RegExp match or the snippet text itself.
 function collector() {
@@ -100,10 +118,10 @@ const first = (t, pats) => { for (const [re, conf = 0.9] of pats) { const m = t.
 const SIGNALS = {
   ein_notice: { min: 6, list: [[/\bCP\s?575\b/i, 4], [/Notice of New Employer Identification Number Assigned/i, 4], [/We assigned you an Employer Identification Number/i, 4], [/Thank you for applying for an Employer Identification Number/i, 3], [/Internal Revenue Service/i, 1], [/Department of the Treasury/i, 1], [/\bForm SS-4\b/i, 1], [/Employer Identification Number/i, 1]] },
   ein_verification: { min: 6, list: [[/\b147\s?C\b/i, 4], [/(?:EIN|Employer Identification Number) verification/i, 3], [/verif(?:y|ication of|ies) (?:your |the )?(?:EIN|employer identification number)/i, 3], [/Internal Revenue Service/i, 1], [/Department of the Treasury/i, 1], [/Employer Identification Number/i, 1]] },
-  agent_designation: { min: 5, list: [[/(?:change of|designation of|appointment of|statement of change of|resignation of) (?:the )?registered (?:office and\/or )?agent/i, 4], [/certificate of change of (?:location of )?registered (?:office|agent)/i, 4], [/(?:hereby )?(?:designates|appoints) [^.]{2,120}? as (?:its |the |their )?(?:new )?registered agent/i, 3], [/new registered agent/i, 2], [/registered agent/i, 1], [/effective (?:date|as of|on)/i, 1]] },
+  agent_designation: { min: 5, list: [[new RegExp(`(?:change of|designation of|appointment of|statement of change of|resignation of) (?:the )?(?:(?:registered|resident|statutory) (?:office and\\/or )?agent|agent for service of process)`, 'i'), 4], [new RegExp(`certificate of change of (?:location of )?(?:${OFFICE_SRC}|${AGENT_SRC})`, 'i'), 4], [new RegExp(`(?:hereby )?(?:designates|appoints) [^.]{2,120}? as (?:its |the |their )?(?:new )?(?:${AGENT_SRC})`, 'i'), 3], [new RegExp(`new (?:${AGENT_SRC})`, 'i'), 2], [new RegExp(AGENT_SRC, 'i'), 1], [/effective (?:date|as of|on)/i, 1], [/annual (?:report|list)|statement of information|biennial (?:report|statement)/i, -4], [/certificate of (?:good standing|status|existence)/i, -4]] },
   charter: { min: 6, list: [[/certificate of incorporation/i, 3], [/name of (?:this|the) corporation is/i, 3], [/authorized to issue/i, 1], [/General Corporation Law/i, 1], [/\bincorporator/i, 1], [/par value/i, 1], [/certificate of amendment/i, -6], [/amended and restated/i, -6], [/annual franchise tax/i, -4]] },
   charter_amendment: { min: 6, list: [[/certificate of amendment/i, 5], [/amended and restated certificate of incorporation/i, 5], [/hereby amended|is amended to read|amended (?:by|to) (?:replacing|striking|restating|read)/i, 2], [/Section 242\b|Sections? 242 and 245/i, 2], [/certificate of incorporation/i, 1]] },
-  franchise_tax: { min: 6, list: [[/franchise tax/i, 3], [/annual (?:franchise tax )?report/i, 2], [/Division of Corporations/i, 1], [/State of Delaware/i, 1], [/\bFile Number\b/i, 1], [/(?:tax year|year ending|for the year)/i, 1], [/(?:amount|tax|balance) due/i, 1]] },
+  franchise_tax: { min: 6, list: [[/\bis in good standing\b|certificate of (?:good standing|status|existence)/i, -5], [/statement of information|annual list of officers|biennial (?:report|statement)/i, -4], [/franchise tax/i, 3], [/annual (?:franchise tax )?report/i, 2], [/Division of Corporations/i, 1], [/State of Delaware/i, 1], [/\bFile Number\b/i, 1], [/(?:tax year|year ending|for the year)/i, 1], [/(?:amount|tax|balance) due/i, 1]] },
   bylaws: { min: 6, list: [[/\bBYLAWS OF\b/, 4], [/(?:amended and restated )?bylaws of [A-Z]/i, 3], [/Article [IVX]+\b/, 1], [/number of directors/i, 1], [/fiscal year/i, 1], [/Secretary/, 1], [/(?:Section|Sec\.) \d+\.\d+/, 1], [/certificate of (?:adoption|secretary)|adopted (?:by|as)/i, 1], [/written consent of the (?:board|stockholders)/i, -4], [/stock purchase agreement/i, -4], [/Simple Agreement for Future Equity/i, -4], [/\bconsent in lieu\b/i, -4]] },
   written_consent: { min: 5, list: [[/(?:unanimous )?written consent (?:in lieu of (?:a |the )?(?:special |annual )?meeting )?of the (?:board of directors|stockholders|sole stockholder|holders|directors)/i, 4], [/(?:action|actions) (?:taken )?by (?:unanimous )?written consent/i, 3], [/Section 141\(f\)|Section 228\b/i, 2], [/\bRESOLVED\b/, 2], [/\bWHEREAS\b/, 1], [/sole incorporator/i, -3], [/(?:stockholder|board|director)s?['’]?s? consent/i, 2]] },
   stock_purchase: { min: 6, list: [[/(?:restricted |founder(?:s['’]?)? )?stock purchase agreement/i, 4], [/Repurchase Option|right to repurchase/i, 2], [/\bPurchaser\b/, 1], [/purchase price/i, 1], [/\bvest(?:s|ing|ed)?\b/i, 1], [/\bfounder\b/i, 1], [/Simple Agreement for Future Equity/i, -6]] },
@@ -118,6 +136,8 @@ const SIGNALS = {
   stock_assignment: { min: 6, list: [[/Stock Assignment Separate from Certificate/i, 6], [/Assignment Separate from Certificate/i, 3], [/hereby sells?,? assigns? and transfers? unto/i, 3], [/irrevocably constitute and appoint/i, 1], [/Joint Escrow Instructions/i, -4]] },
   stock_certificate: { min: 6, list: [[/\bCERTIFICATE\s+(?:NO\.?|NUMBER)/i, 2], [/(?:this )?(?:is to )?certif(?:y|ies) that[^.]{0,100}is the (?:registered )?(?:holder|owner) of/i, 4], [/transferable (?:only )?on the books of the (?:Corporation|Company)/i, 3], [/Incorporated under the laws of/i, 2], [/fully paid and non-?assessable/i, 2], [/shares? of (?:the )?(?:Common |Preferred )?(?:Capital )?Stock/i, 1], [/Stock Purchase Agreement/i, -4]] },
   proof_83b: { min: 6, list: [[/Certified Mail/i, 2], [/Return Receipt/i, 2], [/United States Postal Service|\bUSPS\b/i, 2], [/Tracking (?:Number|#)/i, 2], [/\b83\(b\)/, 2], [/\bDelivered\b/, 1], [/election to include in gross income/i, -4]] },
+  annual_report: { min: 6, list: [[/statement of information/i, 5], [/annual list of (?:officers|managers|directors)/i, 5], [/biennial (?:report|statement)/i, 4], [/\bannual (?:report|statement)\b/i, 3], [new RegExp(AGENT_SRC, 'i'), 1], [/principal (?:executive )?(?:office|place of business)/i, 1], [/\b(?:officers?|directors?|managers?)\b/i, 1], [/Secretary of State/i, 1], [/(?:Entity|File|Document|Registration) (?:Number|No\.?|#)/i, 1], [/franchise tax/i, -3], [/certificate of (?:good standing|status|existence)/i, -4], [/certificate of incorporation/i, -2]] },
+  good_standing: { min: 6, list: [[/certificate of (?:good standing|status|existence)/i, 5], [/\bis in good standing\b/i, 3], [/(?:is |was )?duly (?:incorporated|organized|formed)/i, 2], [/legal (?:corporate )?existence|legally exist/i, 1], [/Secretary of State/i, 1], [/(?:do |does )?hereby certify/i, 1], [/certificate of amendment|amended and restated/i, -4], [/name of (?:this|the) corporation is/i, -4]] },
   safe: { min: 7, list: [[/Simple Agreement for Future Equity/i, 4], [/THIS CERTIFIES THAT in exchange for the payment by/i, 4], [/Post-Money Valuation Cap/i, 3], [/Purchase Amount/, 1], [/Discount Rate/i, 1], [/Y Combinator/i, 1]] },
 };
 export function classifyDocument(text) {
@@ -171,26 +191,44 @@ function extractEinLetter(t, type) {
 }
 
 // ---------------------------------------------------------------------------------------------- registered agent
-const ADDRESS_SRC = '[0-9][^;]{4,110}?\\b[A-Z]{2}\\s+\\d{5}(?:-\\d{4})?';
-function extractAgent(t) {
-  const c = collector();
+// a street address ending in a state (two letters or spelled out) and a ZIP code
+const ADDRESS_SRC = `[0-9][^;]{4,140}?\\b(?:[A-Z]{2}|${STATE_NAMES_SRC})\\s+\\d{5}(?:-\\d{4})?`;
+// The agent's name and address, wherever a document states them: an agent change ("hereby changed to X, located at
+// ..."), a form ("Registered Agent: X  123 Main St ..."), or a certificate of incorporation ("The registered office ...
+// is 123 Main St ..., and the registered agent at that address is X."). Adds agentName and agentAddress to `c`.
+function readAgent(c, t, { warn = true } = {}) {
   const nm = first(t, [
-    [/(?:hereby )?(?:designates|appoints)\s+(.{3,80}?)\s+as (?:its |the |their )?(?:new )?registered agent/i, 0.92],
-    [/registered agent(?: of [^.]{2,60}?)? (?:is|shall be) (?:hereby )?(?:changed|appointed|designated)?\s*to\s+(.{3,80}?)(?=\s*,|\s+(?:whose|located|with|at)\b)/i, 0.9],
-    [/(?:new |successor )?registered agent(?: name)?\s*:\s*(.{3,80}?)(?=\s+(?:Address|Registered Office|Street|Effective|Date)\b|\s*,\s*[0-9])/i, 0.9],
+    [new RegExp(`(?:hereby )?(?:designates|appoints)\\s+(.{3,80}?)\\s+as (?:its |the |their )?(?:new )?(?:${AGENT_SRC})`, 'i'), 0.92],
+    [new RegExp(`(?:${AGENT_SRC})(?: of [^.]{2,60}?)? (?:is|shall be) (?:hereby )?(?:changed|appointed|designated)?\\s*to\\s+(.{3,80}?)(?=\\s*,|\\s+(?:whose|located|with|at)\\b)`, 'i'), 0.9],
+    [new RegExp(`(?:new |successor )?(?:${AGENT_SRC})(?: name)?\\s*:\\s*(.{3,80}?)(?=\\s+(?:Address|Registered Office|Resident Office|Street|Effective|Date|Mailing|Physical|Phone|Telephone|Email)\\b|\\s*,\\s*[0-9]|\\s+[0-9]{1,6}\\s)`, 'i'), 0.9],
+    [new RegExp(`(?:name of (?:its|the) )?(?:${AGENT_SRC})(?: (?:at|in charge (?:thereof|of)) (?:such|that|this|said) (?:address|office))? (?:is|shall be)\\s+(?!(?:located|changed|hereby|appointed|designated)\\b)(.{3,80}?)(?=\\s*[.;](?:\\s|$)|,\\s*(?:whose|located|at)\\b)`, 'i'), 0.85],
   ]);
   let after = 0;
-  if (nm) { c.add('agentName', nm[0][1].trim().replace(/,$/, ''), nm[0], nm[1]); after = nm[0].index + nm[0][0].length - 1; } else c.warn('The registered agent name was not found.');
-  const rest = t.slice(Math.max(0, after - 1));
-  const ad = rest.match(new RegExp(`(?:located at|whose (?:registered )?(?:office|address) is(?: located at)?|with (?:an?|its) (?:registered )?office at|(?:registered )?(?:office )?address\\s*:|address of (?:the )?(?:registered )?(?:office|agent) is)\\s*(${ADDRESS_SRC})`, 'i')) || rest.match(new RegExp(`(${ADDRESS_SRC})`));
-  if (ad) c.add('agentAddress', ad[1].replace(/\s+/g, ' ').trim(), ad, /located|address|office/i.test(ad[0].slice(0, 30)) ? 0.9 : 0.65); else c.warn('The registered agent address was not found.');
+  if (nm) { c.add('agentName', nm[0][1].trim().replace(/,$/, ''), nm[0], nm[1]); after = nm[0].index + nm[0][0].length - 1; } else if (warn) c.warn('The registered agent name was not found.');
+  // only the text just after the name: further on, another party's address (an incorporator's) can follow
+  const rest = nm ? t.slice(Math.max(0, after - 1), after + 220) : t;
+  const labelled = new RegExp(`(?:located at|whose (?:registered |resident )?(?:office|address) is(?: located at)?|with (?:an?|its) (?:registered |resident )?office at|(?:registered |resident )?(?:office )?address\\s*:|address of (?:the )?(?:registered |resident )?(?:office|agent) is)\\s*(${ADDRESS_SRC})`, 'i');
+  const office = new RegExp(`(?:${OFFICE_SRC})(?: (?:of|in) [^.]{2,80}?)? (?:is|shall be)(?: located)?(?: at)?\\s*(${ADDRESS_SRC})`, 'i');
+  let ad = rest.match(labelled), conf = 0.9;
+  if (!ad && (ad = t.match(office))) conf = 0.88;
+  if (!ad && nm && (ad = rest.match(new RegExp(`(${ADDRESS_SRC})`)))) conf = 0.65;
+  if (ad) c.add('agentAddress', ad[1].replace(/\s+/g, ' ').trim(), ad, conf); else if (warn) c.warn('The registered agent address was not found.');
+}
+// the state the document is from: a named state, or else the state in the agent's address
+function readState(c, t) {
+  const st = t.match(STATE_RE);
+  if (st) return c.add('state', stateName(st[1] || st[2]), st, 0.9);
+  const ab = c.fields.agentAddress && c.fields.agentAddress.value.match(/\b([A-Z]{2})\s+\d{5}/);
+  if (ab && STATES[ab[1]]) return c.add('state', STATES[ab[1]], c.fields.agentAddress.snippet, 0.6);
+  return false;
+}
+function extractAgent(t) {
+  const c = collector();
+  readAgent(c, t);
   const eff = t.match(new RegExp(`effective(?: date)?(?: of this (?:change|designation|appointment))?(?: is| as of|:|\\s+on)?\\s*:?\\s*(${DATE_SRC})`, 'i'));
   if (eff && parseDate(eff[1])) c.add('effectiveDate', parseDate(eff[1]), eff, 0.9); else c.warn('The effective date was not found.');
-  const st = t.match(/(?:State of|laws of the State of) ([A-Z][a-z]+(?: [A-Z][a-z]+)?)/) ;
-  const ab = c.fields.agentAddress && c.fields.agentAddress.value.match(/\b([A-Z]{2})\s+\d{5}/);
-  if (st && Object.values(STATES).includes(st[1])) c.add('state', st[1], st, 0.9);
-  else if (ab && STATES[ab[1]]) c.add('state', STATES[ab[1]], c.fields.agentAddress.snippet, 0.6);
-  const co = t.match(/(?:Name of (?:the )?(?:Corporation|Company|Entity)|Corporation|Company|Entity)\s*:\s*(.{2,70}?(?:Inc|Corp|Corporation|LLC|Co|Ltd|PBC)\.?)(?=\s|$)/i) || t.match(/registered agent of\s+(.{2,70}?(?:Inc|Corp|Corporation|LLC|Co|Ltd|PBC)\.?)(?=\s|,)/i);
+  readState(c, t);
+  const co = t.match(/(?:Name of (?:the )?(?:Corporation|Company|Entity)|Corporation|Company|Entity)\s*:\s*(.{2,70}?(?:Inc|Corp|Corporation|LLC|Co|Ltd|PBC)\.?)(?=\s|$)/i) || t.match(new RegExp(`(?:${AGENT_SRC}) of\\s+(.{2,70}?(?:Inc|Corp|Corporation|LLC|Co|Ltd|PBC)\\.?)(?=\\s|,)`, 'i'));
   if (co) c.add('company', co[1].trim(), co, 0.8);
   return c;
 }
@@ -242,6 +280,7 @@ function extractCharter(t, type) {
     if (nameVal && !STOP_NAME.test(nameVal)) c.add('incorporator', nameVal, inc[0], inc[1]);
   }
   if (type === 'charter') { if (!c.fields.incorporator) c.warn('The sole incorporator was not found.'); }
+  readAgent(c, flat, { warn: false });
   if (type === 'charter_amendment') c.add('amendmentKind', /amended and restated/i.test(flat) ? 'restated' : 'amendment', flat.match(/amended and restated[^.]{0,60}|certificate of amendment[^.]{0,60}/i) || 'amendment', 0.9);
   return c;
 }
@@ -627,6 +666,63 @@ function extractProof83b(t) {
   return c;
 }
 
+// ---------------------------------------------------------------------------------------------- state annual report
+// An annual report, annual list or statement of information filed with a secretary of state. It restates the entity's
+// file number, principal office and agent. The agent it names is the agent in the state it was filed in, which is not
+// always the state of incorporation (a Delaware company's California statement names its California agent).
+const ENTITY_NAME = (label) => new RegExp(`(?:${label})\\s*:\\s*(.{2,90}?${ENTITY_SUFFIX})(?=\\s|$)`, 'i');
+const FILE_NO_RE = /(?:Entity|File|Document|Registration|Corporation|Corporate|Charter|Business|SOS|Secretary of State File) (?:Number|No\.?|#|ID)\s*:?\s*([A-Z]{0,2}[0-9][0-9-]{3,14})\b/i;
+function extractAnnualReport(t) {
+  const c = collector();
+  const nm = t.match(ENTITY_NAME('(?:Entity|Corporation|Company|Business|Legal|Exact) Name(?: of (?:the )?(?:Entity|Corporation|Company))?|Name of (?:the )?(?:Entity|Corporation|Company)'));
+  if (nm) c.add('name', nm[1].trim(), nm, 0.9); else c.warn('The entity name was not found.');
+  readState(c, t);
+  const fn = t.match(FILE_NO_RE);
+  if (fn) c.add('fileNumber', fn[1], fn, 0.9); else c.warn('The state file number was not found.');
+  readAgent(c, t);
+  const pa = t.match(new RegExp(`(?:street address of (?:the )?principal (?:executive )?office|principal (?:executive )?office(?: address)?|principal place of business|principal address|business address)(?: in [A-Z][a-z]+(?: [A-Z][a-z]+)?)?\\s*:?\\s*(${ADDRESS_SRC})`, 'i'));
+  if (pa) c.add('principalAddress', pa[1].replace(/\s+/g, ' ').trim(), pa, 0.88);
+  const yr = first(t, [
+    [/Report Year\s*:?\s*((?:19|20)\d\d)\b/i, 0.92],
+    [/\b((?:19|20)\d\d) (?:Annual|Biennial) (?:Report|List|Statement)\b/i, 0.9],
+    [/(?:Annual|Biennial) (?:Report|List|Statement)(?: for(?: the year)?| year)\s*:?\s*((?:19|20)\d\d)\b/i, 0.88],
+  ]);
+  if (yr) c.add('reportYear', +yr[0][1], yr[0], yr[1]);
+  const fd = t.match(new RegExp(`(?:Date Filed|Filing Date|Filed(?: on| Date)?)\\s*:?\\s*(${DATE_SRC})`, 'i'));
+  if (fd && parseDate(fd[1])) c.add('filingDate', parseDate(fd[1]), fd, 0.88);
+  return c;
+}
+
+// ---------------------------------------------------------------------------------------------- certificate of good standing
+function extractGoodStanding(t) {
+  const c = collector();
+  const nm = first(t, [
+    [new RegExp(`certify(?: that)?,?\\s*["“]?(.{2,90}?${ENTITY_SUFFIX})["”]?,?\\s+(?:a |an )?(?:is|was|has|remains|[A-Za-z]+ (?:corporation|company))\\b`, 'i'), 0.9],
+    [ENTITY_NAME('(?:Entity|Corporation|Company|Business) Name'), 0.9],
+  ]);
+  if (nm) c.add('name', nm[0][1].trim(), nm[0], nm[1]); else c.warn('The entity name was not found.');
+  readState(c, t);
+  const status = first(t, [
+    [/\b(?:Status|Standing)\s*:\s*(Active|Good Standing|In Existence|Current|Forfeited|Revoked|Delinquent|Suspended|Inactive|Dissolved|Void|Not in Good Standing)\b/i, 0.92],
+    [/\b(?:is|remains) (in good standing)\b/i, 0.9],
+  ]);
+  const sv = status && status[0][1];
+  if (status) c.add('status', /good standing/i.test(sv) && !/not/i.test(sv) ? 'Good standing' : sv.charAt(0).toUpperCase() + sv.slice(1).toLowerCase(), status[0], status[1]); else c.warn('The standing or status was not found.');
+  const dt = first(t, [
+    [new RegExp(`as of the (${DATE_SRC})`, 'i'), 0.9],
+    [new RegExp(`(?:Date of (?:this )?Certificate|Certificate Date|Issued(?: on)?|Dated?)\\s*:?\\s*(${DATE_SRC})`, 'i'), 0.85],
+    [/\bDate\s*:\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/i, 0.85],
+  ]);
+  if (dt && parseDate(dt[0][1])) c.add('certificateDate', parseDate(dt[0][1]), dt[0], dt[1]); else c.warn('The date of the certificate was not found.');
+  const fn = first(t, [[/File Number\s*:?\s*([0-9]{5,9})\b/i, 0.92], [FILE_NO_RE, 0.9], [/\b([0-9]{7})\s+8300\b/, 0.8]]);
+  if (fn) c.add('fileNumber', fn[0][1], fn[0], fn[1]);
+  const inc = t.match(new RegExp(`(?:incorporated|organized|formed|Date of (?:Incorporation|Formation|Organization)|Formation Date|Incorporation Date)\\s*(?:on|:)?\\s*(?:the )?(${DATE_SRC})`, 'i'));
+  if (inc && parseDate(inc[1])) c.add('incorporatedOn', parseDate(inc[1]), inc, 0.88);
+  const au = t.match(/Authentication(?: Number)?\s*[:#]?\s*([0-9]{6,12})\b/i);
+  if (au) c.add('authenticationNumber', au[1], au, 0.9);
+  return c;
+}
+
 // ---------------------------------------------------------------------------------------------- entry points
 const EXTRACTORS = {
   ein_notice: (t) => extractEinLetter(t, 'ein_notice'), ein_verification: (t) => extractEinLetter(t, 'ein_verification'),
@@ -634,6 +730,7 @@ const EXTRACTORS = {
   franchise_tax: extractFranchiseTax, bylaws: extractBylaws, written_consent: extractConsent, stock_purchase: extractStockPurchase,
   election_83b: extractElection83b, safe: extractSafe,
   ss4: extractSs4, form_8821: extract8821, incorporator_consent: extractIncorporatorConsent, secretary_certificate: extractSecretaryCertificate, ciiaa: extractCiiaa,
+  annual_report: extractAnnualReport, good_standing: extractGoodStanding,
   indemnification: extractIndemnification, escrow_instructions: extractEscrow, stock_assignment: extractStockAssignment, stock_certificate: extractStockCertificate, proof_83b: extractProof83b,
 };
 // -> { fields, warnings }. The text may be raw OCR output; it is normalized first. Unknown types give no fields.
@@ -651,6 +748,7 @@ const LABELS = {
   agentName: 'Registered agent', agentAddress: 'Agent address', effectiveDate: 'Effective date', state: 'State', company: 'Company',
   name: 'Corporation name', filingDate: 'State filing date', fileNumber: 'State file number', authenticationNumber: 'Authentication number', incorporator: 'Sole incorporator', totalAuthorized: 'Total authorized shares', par: 'Par value', amendmentKind: 'Kind',
   taxYear: 'Tax year', amount: 'Amount', dueDate: 'Due date',
+  principalAddress: 'Principal office address', phone: 'Company phone', reportYear: 'Report year', status: 'Standing or status', certificateDate: 'Date of the certificate', incorporatedOn: 'Date of incorporation or formation',
   boardSizeMode: 'How the board size is set (fixed, range, resolution)', boardSize: 'Board size', boardMin: 'Board size, minimum', boardMax: 'Board size, maximum', fiscalYearEnd: 'Fiscal year end (MM-DD)',
   consentType: 'Consent of (board or stockholder)', plan_name: 'Equity plan adopted', plan_reserve: 'Shares reserved for the plan', valuation409a_adopted: '409A valuation adopted', valuation409a_fmv: '409A value per share', valuation409a_date: '409A valuation date',
   purchaser: 'Purchaser', shares: 'Shares', price: 'Price per share', date: 'Date', class: 'Share class', vestingMonths: 'Vesting length (months)', vestingCliff: 'Cliff (months)', vestingEvery: 'Vests every (months)', vestingStart: 'Vesting start date', repurchaseOption: 'Company repurchase option',
@@ -671,15 +769,17 @@ export function fieldLabel(name) {
 export const EXPECTED_FIELDS = {
   ein_notice: ['ein', 'legalName', 'dateAssigned', 'taxForm'], ein_verification: ['ein', 'legalName', 'dateAssigned', 'taxForm'],
   agent_designation: ['agentName', 'agentAddress', 'effectiveDate', 'state'],
-  charter: ['name', 'state', 'filingDate', 'fileNumber', 'authenticationNumber', 'incorporator'], charter_amendment: ['name', 'state', 'filingDate', 'fileNumber', 'authenticationNumber'],
+  charter: ['name', 'state', 'filingDate', 'fileNumber', 'authenticationNumber', 'incorporator', 'agentName', 'agentAddress'], charter_amendment: ['name', 'state', 'filingDate', 'fileNumber', 'authenticationNumber'],
   franchise_tax: ['taxYear', 'amount', 'dueDate', 'fileNumber'], bylaws: ['boardSizeMode', 'fiscalYearEnd'],
+  annual_report: ['name', 'state', 'fileNumber', 'agentName', 'agentAddress', 'principalAddress', 'reportYear', 'filingDate'],
+  good_standing: ['name', 'state', 'status', 'certificateDate', 'fileNumber', 'incorporatedOn'],
   written_consent: ['consentType', 'effectiveDate'], stock_purchase: ['purchaser', 'shares', 'price', 'date', 'vestingMonths', 'vestingCliff', 'vestingStart'],
   election_83b: ['taxpayer', 'shares', 'transferDate', 'amountPaid', 'fairMarketValue', 'signedOn'], safe: ['investor', 'amount', 'cap', 'discount', 'date'],
   ss4: ['legalName', 'responsibleParty', 'dateStarted', 'closingMonth'], form_8821: ['taxpayerName', 'appointee', 'signedOn'], incorporator_consent: ['incorporator', 'effectiveDate'], secretary_certificate: ['secretary', 'date'], ciiaa: ['employee', 'date'],
   indemnification: ['indemnitee', 'date'], escrow_instructions: ['holder', 'date'], stock_assignment: ['assignor', 'shares', 'date'], stock_certificate: ['holder', 'shares', 'class', 'certificateNumber', 'date'], proof_83b: ['taxpayer', 'mailedOn', 'deliveredOn', 'tracking'], unknown: [],
 };
-const DATE_FIELDS = /(?:^|_)(?:date|effectiveDate|filingDate|dueDate|transferDate|vestingStart|letterDate|dateAssigned|signedOn|dateStarted|mailedOn|deliveredOn)$|^valuation409a_date$/;
-const NUM_FIELDS = /^(?:shares|price|amount|cap|discount|par|taxYear|totalAuthorized|boardSize|boardMin|boardMax|vestingMonths|vestingCliff|vestingEvery|accelerationPct|accelerationAfterMonths|accelerationBeforeMonths|amountPaid|fairMarketValue|plan_reserve|valuation409a_fmv)$|_(?:shares|price|authorized|par|strike)$/;
+const DATE_FIELDS = /(?:^|_)(?:date|effectiveDate|filingDate|dueDate|transferDate|vestingStart|letterDate|dateAssigned|signedOn|dateStarted|mailedOn|deliveredOn|certificateDate|incorporatedOn)$|^valuation409a_date$/;
+const NUM_FIELDS = /^(?:shares|price|amount|cap|discount|par|taxYear|reportYear|totalAuthorized|boardSize|boardMin|boardMax|vestingMonths|vestingCliff|vestingEvery|accelerationPct|accelerationAfterMonths|accelerationBeforeMonths|amountPaid|fairMarketValue|plan_reserve|valuation409a_fmv)$|_(?:shares|price|authorized|par|strike)$/;
 const BOOL_FIELDS = /^(?:repurchaseOption|valuation409a_adopted|bylawsAdopted|certifiesBylaws)$/;
 // 'date' | 'number' | 'bool' | 'text': the kind of input the review table shows
 export const fieldKind = (name) => BOOL_FIELDS.test(name) ? 'bool' : (DATE_FIELDS.test(name) && name !== 'date' ? 'date' : name === 'date' ? 'date' : NUM_FIELDS.test(name) ? 'number' : 'text');

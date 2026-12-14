@@ -14,6 +14,7 @@ import * as pshare from './accounts/packageShares.js';
 import * as sgi from './accounts/signedImport.js';
 import * as fmi from './accounts/formationImport.js';
 import { limited } from './portal.js';
+import { aiExtractEnabled, extractWithAi, AiExtractError } from './aiExtract.js';
 
 export const COOKIE = 'account_session';
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -56,7 +57,7 @@ async function readBody(req) {
 
 const AUTH_PATHS = new Set(['/signup', '/login', '/login/verify', '/invites/inspect']);
 
-export async function handleAccount(req, env = process.env, { store: given, now = Date.now() } = {}) {
+export async function handleAccount(req, env = process.env, { store: given, now = Date.now(), aiClient } = {}) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/account/, '').replace(/\/+$/, '') || '/';
   const m = req.method;
@@ -73,7 +74,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
     const meta = { ip, ua: req.headers.get('user-agent') || '' };
     const body = fileUpload ? {} : await readBody(req);
 
-    if (path === '/config' && m === 'GET') return json(200, { server: true, signup: await svc.signupStatus(store, env), minPassword: svc.MIN_PASSWORD });
+    if (path === '/config' && m === 'GET') return json(200, { server: true, signup: await svc.signupStatus(store, env), minPassword: svc.MIN_PASSWORD, aiExtract: aiExtractEnabled(env) });
 
     // ---------- no session needed ----------
     if (AUTH_PATHS.has(path) && m === 'POST') {
@@ -204,6 +205,15 @@ export async function handleAccount(req, env = process.env, { store: given, now 
         }
         if (ps[2] === '/revoke' && m === 'POST') return json(200, await pshare.revokeShare(store, auth, id, sid, now));
         if (ps[2] === '/log' && m === 'GET') return json(200, await pshare.shareLog(store, auth, id, sid));
+      }
+      // AI document reading: editors only, a few a minute; the company's data is not read or sent
+      if (sub === '/extract' && m === 'POST') {
+        await svc.requireRole(store, auth.user.id, id, ['owner', 'admin']);
+        if (!aiExtractEnabled(env)) return err(404, 'ai_off', 'AI document reading is not set up on this server.');
+        if (limited('ai-extract:' + auth.user.id, 20, 600000, now)) return err(429, 'rate_limited', 'Too many documents read with AI. Wait a few minutes.');
+        if (typeof body.text !== 'string') return err(400, 'invalid_request', 'Send the document text.');
+        try { return json(200, await extractWithAi({ text: body.text, type: String(body.type || 'unknown') }, env, { client: aiClient })); }
+        catch (e) { if (e instanceof AiExtractError) return err(e.status, e.code, e.message); throw e; }
       }
       const mm = sub.match(/^\/members\/([^/]+)$/);
       if (mm && m === 'PATCH') return json(200, await svc.changeRole(store, auth, id, decodeURIComponent(mm[1]), String(body.role || ''), now));

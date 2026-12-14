@@ -28,6 +28,11 @@ export const onStatus = (fn) => { listeners.add(fn); return () => listeners.dele
 export const syncStatus = () => S.status;
 export const serverMode = () => S.mode === 'server';
 export const signupConfig = () => S.config?.signup || null;
+// AI document reading (see DOCUMENT-AI.md): only in server mode, only when the server has it set up, only for editors
+export const aiExtractAvailable = () => serverMode() && !!S.config?.aiExtract && !!S.companyId && canWrite();
+// -> { type, fields, dropped, model }. Sends the document's text (never the file) to this server, which withholds tax ID numbers before
+// passing it to the AI service.
+export const aiExtract = (text, type) => api('POST', `/companies/${encodeURIComponent(S.companyId)}/extract`, { text, type });
 
 class ApiError extends Error { constructor(status, code, message, extra) { super(message); this.status = status; this.code = code; Object.assign(this, extra || {}); } }
 async function api(method, path, body, headers = {}) {

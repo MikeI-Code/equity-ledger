@@ -852,6 +852,10 @@ tr.mismatch td { background: color-mix(in srgb, var(--danger) 9%, transparent); 
 .docimp-fields td { vertical-align: top; }
 .docimp-fields input:not([type="checkbox"]) { width: 100%; min-width: 9em; }
 .docimp-fields tr.docimp-low td { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+/* AI reading offer in the import and fill drawers; a form field just filled from a document */
+.docimp-ai { align-items: center; gap: .5rem; margin: .5rem 0 .75rem; }
+.docimp-ai .muted { flex: 1 1 18rem; }
+label.from-doc input, label.from-doc select { outline: 2px solid color-mix(in srgb, var(--warn) 60%, transparent); outline-offset: 1px; }
 .docimp-snip { font-size: var(--fs-sm); color: var(--text-2); max-width: 34em; overflow-wrap: anywhere; }
 .docimp-snip q { quotes: "\201C" "\201D"; }
 .docimp-masked { font-family: var(--font-mono); letter-spacing: .04em; }

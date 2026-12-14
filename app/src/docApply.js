@@ -215,9 +215,43 @@ function safeItems(f, data, items, warnings, { filename }) {
   items.push(makeItem('ledger', 'safe', { label: `Record a SAFE from ${who}`, detail: `${money(amount)} on ${date}${entry.cap ? `, ${money(entry.cap)} post-money cap` : ''}${entry.discount ? `, ${Math.round(entry.discount * 10000) / 100}% discount` : ''}${entry.mfn ? ', MFN' : ''}`, ledger: true, op: { op: 'addLedger', entry }, conflict: dup ? 'An identical SAFE (same investor, amount and date) is already in the ledger.' : null }));
 }
 
+// A state annual report or statement of information. Its agent and address are those of the state it was filed in: a
+// report from another state (a Delaware company's California statement) names the agent there, so its agent is offered
+// only as a conflict to confirm, never by default.
+function annualReportItems(f, data, items) {
+  const name = val(f, 'name');
+  if (has(name) && has(data.company?.name) && entityKey(name) !== entityKey(data.company.name)) items.push(checkItem('reportName', 'Entity name differs', `The report is for "${name}" but this company is "${data.company.name}". Check that it is the right company.`));
+  const st = val(f, 'state'), home = data.company?.state;
+  const otherState = has(st) && has(home) && norm(st) !== norm(home);
+  if (has(val(f, 'fileNumber')) && !otherState) items.push(profileItem(data, 'company.fileNumber', 'State file number', String(val(f, 'fileNumber'))));
+  if (has(val(f, 'principalAddress'))) items.push(profileItem(data, 'company.address', 'Company address', String(val(f, 'principalAddress'))));
+  agentItems(f, data, items);
+  const a = items.find((i) => i.id === 'profile:company.agent');
+  if (a && otherState) {
+    a.conflict = `This report was filed in ${st}, but the company is incorporated in ${home}. The agent it names is the ${st} agent, not the registered agent in ${home}.`;
+    a.defaultOn = false;
+    const i = items.findIndex((x) => x.id === 'check:agentState'); if (i >= 0) items.splice(i, 1);
+  }
+  if (otherState && has(val(f, 'fileNumber'))) items.push(checkItem('reportFileNumber', `${st} file number`, `The ${st} file number ${val(f, 'fileNumber')} is not the file number in ${home}, so it is not filled in.`));
+}
+// A certificate of good standing or status: confirms the name, state, file number and formation date on record.
+function goodStandingItems(f, data, items) {
+  const name = val(f, 'name');
+  if (has(name) && !has(data.company?.name)) items.push(profileItem(data, 'company.name', 'Company name', name));
+  else if (has(name) && entityKey(name) !== entityKey(data.company.name)) items.push(checkItem('certName', 'Entity name differs', `The certificate is for "${name}" but this company is "${data.company.name}". Check that it is the right company.`));
+  const st = val(f, 'state'), home = data.company?.state;
+  if (has(st) && (!has(home) || norm(st) === norm(home))) {
+    items.push(profileItem(data, 'company.state', 'State of incorporation', st));
+    if (has(val(f, 'fileNumber'))) items.push(profileItem(data, 'company.fileNumber', 'State file number', String(val(f, 'fileNumber'))));
+    if (dateOk(val(f, 'incorporatedOn'))) items.push(profileItem(data, 'company.incorporated', 'Date of incorporation', val(f, 'incorporatedOn')));
+  } else if (has(st)) items.push(checkItem('certState', `Certificate from ${st}`, `The certificate is from ${st}, but the company is incorporated in ${home}. It may cover a qualification to do business in ${st}; nothing on record is changed.`));
+  const status = val(f, 'status');
+  if (has(status) && !/^(?:good standing|active|current|in existence)$/i.test(status)) items.push(checkItem('certStatus', 'Not in good standing', `The certificate gives the status "${status}". Check with the state before relying on it.`));
+}
 const MAPPERS = {
   ein_notice: einItems, ein_verification: einItems, agent_designation: agentItems,
-  charter: (f, d, i, w, o) => charterItems(f, d, i, 'charter'), charter_amendment: (f, d, i, w, o) => charterItems(f, d, i, 'charter_amendment'),
+  annual_report: annualReportItems, good_standing: goodStandingItems,
+  charter: (f, d, i, w, o) => { charterItems(f, d, i, 'charter'); agentItems(f, d, i); }, charter_amendment: (f, d, i, w, o) => { charterItems(f, d, i, 'charter_amendment'); agentItems(f, d, i); },
   franchise_tax: franchiseItems, bylaws: bylawsItems, written_consent: consentItems, stock_purchase: purchaseItems, election_83b: election83bItems, safe: safeItems,
 };
 
