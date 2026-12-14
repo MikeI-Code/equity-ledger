@@ -192,5 +192,13 @@ FOURTH: The total number of shares of stock which the Corporation is authorized 
   assert(!/console\.(log|info|debug|warn|error)/.test(src), 'the AI reading and form fill code never logs');
 }
 
+// ======================================================================================== links built with withQuery()
+{
+  // withQuery() already returns '#/page?…'; a second '#/' in front made "#/#/entity?edit=details", which the router read
+  // as an unknown page and sent home (the Edit buttons on Company profile, Manage fundraise)
+  const main = readFileSync(new URL('./main.js', import.meta.url), 'utf8');
+  assert(/return '#\/' \+ base/.test(main) && !/#\/\$\{withQuery\(/.test(main), 'no link puts #/ in front of withQuery(), which already starts with #/');
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);
