@@ -103,6 +103,8 @@ export async function acceptInvite(store, { token, password }, now = Date.now())
   await store.put('accounts', inv.email, acct, { holderId: inv.holderId });
   await store.put('invites', sha256(token), { ...inv, usedAt: now }, { holderId: inv.holderId, expiresAt: inv.expiresAt });
   for (const r of await store.list('sessions', { holderId: inv.holderId })) await store.del('sessions', r.key); // a reset signs out old sessions
+  // with two-step on, the link and a new password are not enough: the holder signs in with a code as usual
+  if (acct.totpSecret) return { needsCode: true, email: acct.email };
   return startSession(store, acct, now);
 }
 
@@ -194,11 +196,14 @@ export async function disableTwoStep(store, session, password) {
 }
 
 // ---------- reads for the signed-in holder ----------
-export async function holderView(store, session) {
+export async function holderView(store, session, { requireTwoStep = false } = {}) {
+  const twoStep = { ...await twoStepStatus(store, session), required: requireTwoStep };
+  // nothing about the holding leaves the server before the required second step is set up
+  if (requireTwoStep && !twoStep.enabled) return { email: session.email, snapshot: null, publishedAt: null, requests: [], twoStep, mustSetUpTwoStep: true };
   const rec = await store.get('snapshots', session.holderId); // keyed by the session's holder, nothing else
   const requests = (await store.list('requests', { holderId: session.holderId })).map(r => r.value)
     .filter(r => r.holderId === session.holderId).sort((a, b) => b.createdAt - a.createdAt).map(publicRequest);
-  return { email: session.email, snapshot: rec ? rec.snapshot : null, publishedAt: rec ? rec.publishedAt : null, requests, twoStep: await twoStepStatus(store, session) };
+  return { email: session.email, snapshot: rec ? rec.snapshot : null, publishedAt: rec ? rec.publishedAt : null, requests, twoStep };
 }
 const publicRequest = (r) => ({ id: r.id, grantId: r.grantId, grantLabel: r.grantLabel, shares: r.shares, cost: r.cost, status: r.status, createdAt: r.createdAt, decidedAt: r.decidedAt || null, note: r.note || '', decisionNote: r.decisionNote || '' });
 

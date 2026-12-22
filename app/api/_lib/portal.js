@@ -85,6 +85,9 @@ function adminOk(req, env) {
   return !!m && safeEqual(m[1], t);
 }
 
+// PORTAL_REQUIRE_TWO_STEP=1: a holder must set up two-step sign-in before anything else works, and cannot turn it off.
+const twoStepRequired = (env) => /^(1|on|true|yes)$/i.test(String(env.PORTAL_REQUIRE_TWO_STEP || '').trim());
+
 const AUTH_PATHS = new Set(['/login', '/invite/accept', '/invite/inspect']);
 
 export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now() } = {}) {
@@ -120,7 +123,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (AUTH_PATHS.has(path) && m === 'POST') {
       if (limited('auth:' + ip, 30, 600000)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
       if (path === '/invite/inspect') return json(200, await svc.inspectInvite(store, data.token, now));
-      if (path === '/invite/accept') { const s = await svc.acceptInvite(store, data, now); return json(200, { ok: true }, setSession(s, env)); }
+      if (path === '/invite/accept') { const s = await svc.acceptInvite(store, data, now); if (s.needsCode) return json(200, { needsCode: true, email: s.email }); return json(200, { ok: true }, setSession(s, env)); }
       const r = await svc.login(store, data, now);
       if (r.needsCode) return json(200, { needsCode: true });
       return json(200, { ok: true }, setSession(r.session, env));
@@ -133,11 +136,15 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     // ---------- holder: signed in ----------
     const session = await svc.getSession(store, readCookie(req), now);
     const needSession = () => { if (!session) throw new PortalError(401, 'not_signed_in', 'Sign in to continue.'); return session; };
-    if (path === '/me' && m === 'GET') return json(200, await svc.holderView(store, needSession()));
+    if (path === '/me' && m === 'GET') return json(200, await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env) }));
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
       if (limited('2fa:' + needSession().holderId, 10, 600000)) return err(429, 'rate_limited', 'Too many attempts.');
       return json(200, await svc.enableTwoStep(store, session, data.code, now));
+    }
+    if (twoStepRequired(env) && session) {
+      if (path === '/2fa/disable') return err(403, 'two_step_required', 'The company requires two-step sign-in, so it cannot be turned off.');
+      if (!(await svc.twoStepStatus(store, session)).enabled) return err(403, 'two_step_required', 'Set up two-step sign-in first.');
     }
     if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password); return json(200, { ok: true }); }
     if (path === '/requests' && m === 'POST') return json(200, { request: await svc.createExerciseRequest(store, needSession(), data, now) });

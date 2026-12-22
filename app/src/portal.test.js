@@ -115,6 +115,30 @@ await rejects(svc.login(store, { email: 'jordan@x.test', password: 'jordan-passw
 assert(!!(await svc.login(store, { email: 'jordan@x.test', password: 'jordan-password-1', code: en.backupCodes[0].toLowerCase() }, T0 + 95000)).session, 'backup code signs in');
 await rejects(svc.login(store, { email: 'jordan@x.test', password: 'jordan-password-1', code: en.backupCodes[0] }, T0 + 96000), 401, 'backup codes work once');
 
+// ================= a reset link does not skip the second step =================
+const reset = await svc.createInvite(store, { holderId: jordan.id, email: 'jordan@x.test', name: 'Jordan' }, T0 + 97000);
+const afterReset = await svc.acceptInvite(store, { token: reset.token, password: 'jordan-password-3' }, T0 + 97000);
+assert(afterReset.needsCode === true && !afterReset.sessionId, 'a new invitation resets the password but still asks for the code');
+assert((await svc.login(store, { email: 'jordan@x.test', password: 'jordan-password-3' }, T0 + 98000)).needsCode === true, 'the new password works, with a code');
+
+// ================= two-step sign-in required (PORTAL_REQUIRE_TWO_STEP) =================
+{
+  _resetLimiter();
+  const rs = new MemoryStore(), re = { PORTAL_ADMIN_TOKEN: 'admin-token-0123456789', APP_ORIGIN: 'https://app.test', PORTAL_REQUIRE_TWO_STEP: '1' };
+  const call = async (path, body, cookie) => { const r = await handlePortal(new Request('https://app.test/api/portal' + path, { method: body === undefined ? 'GET' : 'POST', headers: { origin: 'https://app.test', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }), re, { store: rs }); return { status: r.status, json: await r.json(), cookie: (r.headers.get('set-cookie') || '').split(';')[0] }; };
+  await svc.publishSnapshots(rs, [{ holderId: 'h9', snapshot: { holder: { id: 'h9', name: 'Secret Holder' }, awards: [] } }]);
+  const iv = await svc.createInvite(rs, { holderId: 'h9', email: 'h9@x.test', name: 'H9' });
+  const ck = (await call('/invite/accept', { token: iv.token, password: 'h9-long-password' })).cookie;
+  const before = await call('/me', undefined, ck);
+  assert(before.json.mustSetUpTwoStep === true && before.json.snapshot === null && !JSON.stringify(before.json).includes('Secret Holder'), 'required: no holdings before two-step is set up');
+  assert((await call('/requests', { grantId: 'g', shares: 1 }, ck)).json.error.code === 'two_step_required' && (await call('/sign/envelopes/e1/files/signed', undefined, ck)).json.error.code === 'two_step_required', 'required: nothing else works either');
+  const st = (await call('/2fa/start', {}, ck)).json;
+  assert((await call('/2fa/enable', { code: await totp(st.secret, Date.now()) }, ck)).status === 200, 'required: set-up is allowed');
+  assert((await call('/me', undefined, ck)).json.snapshot?.holder.name === 'Secret Holder', 'required: holdings show once it is on');
+  assert((await call('/2fa/disable', { password: 'h9-long-password' }, ck)).status === 403, 'required: it cannot be turned off');
+  assert((await call('/login', { email: 'h9@x.test', password: 'h9-long-password' })).json.needsCode === true, 'required: every sign-in asks for a code');
+}
+
 // ================= HTTP layer =================
 _resetLimiter();
 const env = { PORTAL_ADMIN_TOKEN: 'admin-token-0123456789', APP_ORIGIN: 'https://app.test', SIGNUDOC_URL: 'http://127.0.0.1:1', SIGNUDOC_API_KEY: 'k' };

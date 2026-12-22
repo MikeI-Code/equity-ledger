@@ -60,6 +60,7 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 | `PORTAL_DATA_FILE` | no | Path of the JSON store (dev). |
 | `PORTAL_ALLOW_FILE_STORE` | no | `1` allows the JSON store in production (single instance only, not on Vercel). |
 | `APP_ORIGIN` / `PORTAL_URL` | yes | Allowed origins and the base of invite links. |
+| `PORTAL_REQUIRE_TWO_STEP` | no | `1`: holders must set up two-step sign-in before they see anything, and cannot turn it off. Recommended for a public portal. |
 | `PORTAL_PUBLIC_PORT` | no | Also serve the holder portal alone on this local port, for a public address (below). Needs an `https` `PORTAL_URL`. |
 | `PORTAL_DEV_COOKIES` | no | `1` drops the `Secure` cookie flag (plain-http dev only). |
 | `SIGNUDOC_URL`, `SIGNUDOC_API_KEY` | for signing | Same as the signing bridge. |
@@ -76,7 +77,8 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 5. **Revoke access** deletes the holder's sessions, account, pending invite and published snapshot.
 
 A new invite for someone who already has an account doubles as a password reset (their two-step sign-in
-stays on and old sessions end).
+stays on, the next step asks for their code, and old sessions end). For a holder who lost both their phone and their
+backup codes, confirm who they are, then **Revoke access** and invite them again: that starts them afresh.
 
 ## A public portal, with the app kept private
 

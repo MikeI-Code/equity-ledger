@@ -31,7 +31,7 @@ function showDashboard() {
   <header class="top"><div class="brand"><span class="logo"></span><span class="brand-name">Equity Ledger</span></div>
     <div class="company">${s ? `<span class="co-chip" title="${esc(s.company.name)}"><span class="co-avatar" aria-hidden="true">${esc(initials(s.company.name))}</span>${esc(s.company.name)}</span>` : ''}</div>
     <div class="ctx">${themeToggleHtml()}<span class="who-name">${esc(who)}</span><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><button type="button" class="btn ghost small" data-portal-act="logout">Sign out</button></div></header>${vizDefs()}
-  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${dashboardHtml(view)}${securityHtml(view, setup)}</main>
+  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : dashboardHtml(view)}${securityHtml(view, setup)}</main>
   <footer class="foot">Your holdings are private to you. The company cannot see your password.</footer></div>`;
   afterRender(app, null);
   if (notice) toast(notice, 'info', 8000);
@@ -39,8 +39,11 @@ function showDashboard() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// When two-step sign-in is required and not set up yet, go straight to its set-up card.
+async function fetchView() { view = await api('/me'); if (view.mustSetUpTwoStep) setup ||= await api('/2fa/start', {}); }
+
 async function load() {
-  try { view = await api('/me'); showDashboard(); }
+  try { await fetchView(); showDashboard(); }
   catch (e) { if (e.status === 401) showAuth('login'); else showAuth('login', { error: e.message }); }
 }
 
@@ -63,7 +66,8 @@ document.addEventListener('submit', async (ev) => {
   try {
     if (kind === 'accept') {
       if (d.password !== d.confirm) throw new Error('The two passwords do not match.');
-      await api('/invite/accept', { token: globalThis.__inviteToken, password: d.password }); globalThis.__inviteToken = null; await load();
+      const r = await api('/invite/accept', { token: globalThis.__inviteToken, password: d.password }); globalThis.__inviteToken = null;
+      if (r.needsCode) { pendingLogin = { email: r.email, password: d.password }; showAuth('code'); } else await load();
     } else if (kind === 'login') {
       const r = await api('/login', { email: d.email, password: d.password });
       if (r.needsCode) { pendingLogin = { email: d.email, password: d.password }; showAuth('code'); } else await load();
@@ -79,7 +83,7 @@ document.addEventListener('submit', async (ev) => {
   } catch (e) { if (e.status === 401 && kind !== 'login' && kind !== 'login-code' && kind !== '2fa-disable') showAuth('login', { error: 'Please sign in again.' }); else fail(e); }
 });
 
-async function refresh() { try { view = await api('/me'); showDashboard(); } catch (e) { if (e.status === 401) showAuth('login', { error: 'Please sign in again.' }); else { notice = e.message; showDashboard(); } } }
+async function refresh() { try { await fetchView(); showDashboard(); } catch (e) { if (e.status === 401) showAuth('login', { error: 'Please sign in again.' }); else { notice = e.message; showDashboard(); } } }
 
 document.addEventListener('input', (ev) => { // live cost while typing the number of units
   const f = ev.target.closest('[data-portal-form="exercise"]'); if (!f) return;
@@ -91,7 +95,7 @@ document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   const act = b.dataset.portalAct;
   try {
-    if (act === 'logout') { await api('/logout', {}); view = null; showAuth('login'); }
+    if (act === 'logout') { await api('/logout', {}); view = null; setup = null; codes = null; showAuth('login'); }
     else if (act === 'cancel') { await api(`/requests/${encodeURIComponent(b.dataset.id)}/cancel`, {}); await refresh(); }
     else if (act === '2fa-start') { setup = await api('/2fa/start', {}); showDashboard(); }
     else if (act === 'sign') {
