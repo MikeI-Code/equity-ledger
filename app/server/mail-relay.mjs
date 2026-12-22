@@ -88,16 +88,20 @@ function attachmentPart(a) {
 // SES click tracking would send a private signing link through a tracking address and log it. ses:no-track turns that off
 // for the link; SES removes the mark before delivery. Links in plain text are never tracked.
 const untracked = (html) => html.replace(/<a(?=\s)(?![^>]*\sses:no-track)/gi, '<a ses:no-track');
+// SignuDoc builds the sender's "review the envelope" link from the public address, which only serves signers. Those links
+// go to the private address instead; signing and download links are left alone.
+const adminLinks = ({ publicUrl, internalUrl } = {}) => (text) => publicUrl && internalUrl ? text.replaceAll(`${publicUrl}/envelopes/`, `${internalUrl}/envelopes/`) : text;
 // One message of the Resend API -> {to, cc, bcc, mime}
-export function buildMessage(m, from) {
+export function buildMessage(m, from, sites) {
+  const relink = adminLinks(sites);
   if (!m || typeof m !== 'object' || Array.isArray(m)) throw invalid('Invalid message.');
   if (m.scheduled_at || m.template) throw invalid('Scheduled and template emails are not supported.');
   const to = list(m.to), cc = list(m.cc), bcc = list(m.bcc), replyTo = list(m.reply_to);
   if (!to.length || to.length + cc.length + bcc.length > 50) throw invalid('Give between 1 and 50 recipients.');
   if (typeof m.subject !== 'string' || !m.subject.trim()) throw invalid('A subject is required.');
   const alt = [];
-  if (typeof m.text === 'string' && m.text) alt.push(textPart('text/plain', m.text));
-  if (typeof m.html === 'string' && m.html) alt.push(textPart('text/html', untracked(m.html)));
+  if (typeof m.text === 'string' && m.text) alt.push(textPart('text/plain', relink(m.text)));
+  if (typeof m.html === 'string' && m.html) alt.push(textPart('text/html', untracked(relink(m.html))));
   if (!alt.length) throw invalid('A text or html body is required.');
   if (m.attachments != null && !Array.isArray(m.attachments)) throw invalid('Invalid attachments.');
   const files = (m.attachments || []).map(attachmentPart);
@@ -149,7 +153,8 @@ export function mailRelayConfig(env = process.env) {
   if (!/^[a-z0-9-]+$/.test(c.region)) throw new Error('SES_REGION is not a region name.');
   let from; try { from = parseAddress(c.from); } catch { from = null; }
   if (!from || from.name) throw new Error('EDGE_EMAIL_FROM must be a bare email address.');
-  return { ...c, from: from.address };
+  const site = (v) => { try { return new URL(v).origin; } catch { return null; } };
+  return { ...c, from: from.address, publicUrl: site(env.PUBLIC_SIGN_URL), internalUrl: site(env.EDGE_INTERNAL_URL) };
 }
 
 export function createMailRelay(cfg, { fetch: f = fetch, now = Date.now, log = console.error } = {}) {
@@ -219,7 +224,7 @@ export function createMailRelay(cfg, { fetch: f = fetch, now = Date.now, log = c
       const idem = String(req.headers['idempotency-key'] || '');
       if (idem.length > 256) throw invalid('The Idempotency-Key is too long.');
       // all are checked before the first is sent
-      const messages = (batch ? data : [data]).map((m) => buildMessage(m, cfg.from));
+      const messages = (batch ? data : [data]).map((m) => buildMessage(m, cfg.from, cfg));
       const ids = await deliver(idem, createHash('sha256').update(path).update(raw).digest('hex'), messages);
       return batch ? { data: ids } : ids[0];
     } finally { done?.(); }

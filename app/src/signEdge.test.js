@@ -262,5 +262,18 @@ assert((await startEdge({ PUBLIC_SIGN_URL: `https://${HOST}` }).catch((e) => e.m
   assert(/^From: "Equity Ledger"(\r\n)? <sign@example\.test>/.test(m), 'relay: a bare sender gets a name');
 }
 
+{ // the sender's envelope link opens on the private address; a signer's links stay public
+  const sites = { publicUrl: 'https://sign.example.test', internalUrl: 'https://inside.example.test' };
+  const own = 'https://sign.example.test/envelopes/1', sign = 'https://sign.example.test/sign/x', dl = 'https://sign.example.test/api/download/y';
+  const parts = (s) => buildMessage({ to: 'a@example.test', from: 'sign@example.test', subject: 's', text: `${own} ${sign}`, html: `<a href="${own}">o</a><a href="${sign}">s</a><a href="${dl}">d</a>` }, 'sign@example.test', s).mime
+    .split('\r\n\r\n').map((b) => Buffer.from(b.split('\r\n--')[0].replace(/\s/g, ''), 'base64').toString()).join('\n');
+  const out = parts(sites);
+  assert(out.split('https://inside.example.test/envelopes/1').length === 3 && !out.includes(own) && out.split(sign).length === 3 && out.includes(dl), 'relay: envelope links go to the private address in text and html, signer links stay public');
+  assert(parts().includes(own), 'relay: links are untouched without a private address');
+  const base = { RESEND_API_KEY: 'k'.repeat(24), EDGE_EMAIL_FROM: 'sign@example.test', SES_REGION: 'us-east-1', SES_ACCESS_KEY_ID: 'i', SES_SECRET_ACCESS_KEY: 's' };
+  const c = mailRelayConfig({ ...base, PUBLIC_SIGN_URL: 'https://sign.example.test', EDGE_INTERNAL_URL: 'https://inside.example.test/' });
+  assert(c.publicUrl === sites.publicUrl && c.internalUrl === sites.internalUrl && mailRelayConfig(base).internalUrl === null, 'relay: both addresses come from the settings');
+}
+
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
 console.log('all sign edge tests passed');
