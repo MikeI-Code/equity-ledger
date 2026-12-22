@@ -1,7 +1,8 @@
 // Production server for a single host: serves the built app (dist/) and the /api/sign, /api/portal and
 // /api/account routes from one process. Listens on 127.0.0.1 only; put it behind
 // `tailscale serve` (or another TLS proxy). No dependencies beyond the app's own (pg for the portal).
-//   PORT (default 8080), plus the env vars in SIGNING.md, PORTAL.md and ACCOUNTS.md.
+//   PORT (default 8080), PORTAL_PUBLIC_PORT (off by default: the holder portal alone, for a public address; see
+//   PORTAL.md), plus the env vars in SIGNING.md, PORTAL.md and ACCOUNTS.md.
 // Refuses to start when NODE_ENV=production and DATA_ENCRYPTION_KEY is missing or malformed.
 import http from 'node:http';
 import { createReadStream, statSync } from 'node:fs';
@@ -12,8 +13,10 @@ import { handlePortal } from '../api/_lib/portal.js';
 import { handleAccount, assertAccountConfig } from '../api/_lib/accounts.js';
 import { handleMcp } from '../api/_lib/mcp.js';
 import { handlePackagePublic } from '../api/_lib/packagesPublic.js';
+import { createPublicPortal, publicPortalConfig } from './public-portal.mjs';
 
-try { assertAccountConfig(process.env); } catch (e) { console.error('Equity Ledger: ' + e.message); process.exit(1); }
+let publicPortal;
+try { assertAccountConfig(process.env); publicPortal = publicPortalConfig(process.env); } catch (e) { console.error('Equity Ledger: ' + e.message); process.exit(1); }
 
 const root = fileURLToPath(new URL('../dist/', import.meta.url));
 const port = Number(process.env.PORT || 8080);
@@ -26,7 +29,8 @@ const SECURITY = {
 };
 
 function serveStatic(req, res) {
-  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let path; try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); if (path.includes('\0')) throw new Error('bad path'); }
+  catch { res.statusCode = 400; return res.end('Bad request'); } // a malformed address must not stop the server
   let file = normalize(join(root, path === '/' ? 'index.html' : path));
   if (!file.startsWith(root.replace(/[\\/]$/, '') + sep) && file !== root) { res.statusCode = 403; return res.end(); }
   let st; try { st = statSync(file); if (st.isDirectory()) { file = join(file, 'index.html'); st = statSync(file); } }
@@ -34,10 +38,13 @@ function serveStatic(req, res) {
   res.writeHead(200, { ...SECURITY, 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Content-Length': st.size,
     'Cache-Control': file.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache' });
   if (req.method === 'HEAD') return res.end();
-  createReadStream(file).pipe(res);
+  createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }
 
 http.createServer(async (req, res) => {
+  // A proxy adds the address it saw at the end of X-Forwarded-For; anything before that was written by the visitor.
+  // The rate limits read the first entry, so keep only the last one.
+  if (req.headers['x-forwarded-for']) req.headers['x-forwarded-for'] = String(req.headers['x-forwarded-for']).split(',').pop().trim();
   // package share links: the one public route besides the app itself (see PACKAGES.md)
   if (/^\/p(\/|$)/.test(req.url)) {
     try { return await sendResponse(res, await handlePackagePublic(toRequest(req), process.env)); }
@@ -51,3 +58,6 @@ http.createServer(async (req, res) => {
   try { await sendResponse(res, await (mcp ? handleMcp : account ? handleAccount : portal ? handlePortal : handleSign)(toRequest(req), process.env)); }
   catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); }
 }).listen(port, '127.0.0.1', () => console.log(`Equity Ledger on http://127.0.0.1:${port}`));
+
+if (publicPortal) createPublicPortal({ root, env: process.env, origin: publicPortal.origin })
+  .listen(publicPortal.port, '127.0.0.1', () => console.log(`Holder portal only (${publicPortal.origin}) on http://127.0.0.1:${publicPortal.port}`));

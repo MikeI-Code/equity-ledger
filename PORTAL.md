@@ -32,7 +32,8 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 | `app/api/portal/[...path].js` | Vercel function. |
 | `app/server/dev-bridge.mjs` | Local server; now serves `/api/sign/*` and `/api/portal/*`. |
 | `app/server/migrations/001_portal.sql`, `app/server/migrate.mjs` | Postgres schema and runner. |
-| `app/src/portal.test.js` | Tests (part of `npm test`). |
+| `app/server/public-portal.mjs` | The portal alone on its own port, for a public address. |
+| `app/src/portal.test.js`, `app/src/publicPortal.test.js` | Tests (part of `npm test`). |
 
 ## Setup
 
@@ -59,6 +60,7 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 | `PORTAL_DATA_FILE` | no | Path of the JSON store (dev). |
 | `PORTAL_ALLOW_FILE_STORE` | no | `1` allows the JSON store in production (single instance only, not on Vercel). |
 | `APP_ORIGIN` / `PORTAL_URL` | yes | Allowed origins and the base of invite links. |
+| `PORTAL_PUBLIC_PORT` | no | Also serve the holder portal alone on this local port, for a public address (below). Needs an `https` `PORTAL_URL`. |
 | `PORTAL_DEV_COOKIES` | no | `1` drops the `Secure` cookie flag (plain-http dev only). |
 | `SIGNUDOC_URL`, `SIGNUDOC_API_KEY` | for signing | Same as the signing bridge. |
 
@@ -75,6 +77,27 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 
 A new invite for someone who already has an account doubles as a password reset (their two-step sign-in
 stays on and old sessions end).
+
+## A public portal, with the app kept private
+
+`server/serve.mjs` can serve the holder portal by itself on a second local port, so holders reach it from the internet
+while the admin app stays on a private network (or behind a sign-in proxy). Set, then restart:
+
+```
+PORTAL_PUBLIC_PORT=8081
+PORTAL_URL=https://portal.example.com   # invitation links use this address
+```
+
+and point a tunnel for that hostname at `http://127.0.0.1:8081`. `server/public-portal.mjs` is an allowlist: the
+holder page (at `/`), its assets and the holder's own calls. Publishing, invitations, exercise decisions, sign-up, the
+admin app, MCP and share links answer 404 there, with or without the admin token.
+
+- It is written for a **Cloudflare Tunnel**: the sign-in limit counts `CF-Connecting-IP`, which Cloudflare overwrites.
+  Behind another proxy, have it set that header to the visitor's address and drop any value the visitor sent.
+- Keep the app's own port (`PORT`) off the public hostname.
+- "Sign here" opens SignuDoc in a frame, so holders outside your network can sign only if `SIGNUDOC_URL` is reachable
+  for them and SignuDoc allows the portal's address for embedded signing.
+- There is no "forgot password" page: send a new invitation, which resets the password.
 
 ## Endpoints (`/api/portal`)
 
