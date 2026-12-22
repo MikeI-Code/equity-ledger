@@ -900,3 +900,14 @@ label.from-doc input, label.from-doc select { outline: 2px solid color-mix(in sr
 .val-heat td.base { outline: 2px solid var(--accent); outline-offset: -2px; font-weight: 640; }
 .val-types { flex-direction: column; }
 @media (max-width: 640px) { .val-bar { grid-template-columns: 1fr 60px; } .val-bar span { grid-column: 1 / -1; } }
+
+/* ---------- placing signature boxes on an uploaded PDF ---------- */
+.ps { display: grid; grid-template-columns: minmax(230px, 290px) 1fr; gap: 1.25rem; align-items: start; }
+.ps-side h3 { margin: .5rem 0 0; }
+.ps-signer { border: 0; border-left: 4px solid; padding: 0 0 0 .75rem; margin: 0 0 .75rem; display: grid; gap: .4rem; min-width: 0; }
+.ps-page { position: relative; margin-top: .5rem; border: 1px solid var(--line, #8884); cursor: crosshair; background: #fff; }
+.ps-page canvas { display: block; width: 100%; height: auto; }
+.ps-box { position: absolute; box-sizing: border-box; margin: 0; padding: 0 .3rem; border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 18%, #fff); color: #111; font: 600 11px/1.1 system-ui, sans-serif; text-align: left; overflow: hidden; white-space: nowrap; cursor: move; touch-action: none; border-radius: 3px; }
+.ps-box span { font-weight: 400; margin-left: .4rem; }
+.ps-box:focus-visible { outline: 3px solid var(--c); outline-offset: 2px; }
+@media (max-width: 800px) { .ps { grid-template-columns: 1fr; } }

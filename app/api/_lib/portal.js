@@ -14,6 +14,8 @@ import { PortalError } from './portal/service.js';
 import { portalEmbedLink, portalSignedFile } from './bridge.js';
 import { createAccountStore } from './accounts/store.js';
 import { portalAdminFor } from './accounts/service.js';
+import { loadKeys } from './accounts/datakey.js';
+import * as up from './portal/uploads.js';
 
 const COOKIE = 'portal_session';
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -88,6 +90,18 @@ function adminOk(req, env) {
 // PORTAL_REQUIRE_TWO_STEP=1: a holder must set up two-step sign-in before anything else works, and cannot turn it off.
 const twoStepRequired = (env) => /^(1|on|true|yes)$/i.test(String(env.PORTAL_REQUIRE_TWO_STEP || '').trim());
 
+// Uploads belong to a company and are encrypted with its key, so they need the accounts backend.
+// -> {accounts, keys, companyId, companyName} for the signed-in person, or null when this server has none.
+async function uploadContext(env, accountsGiven, session) {
+  try {
+    const accounts = accountsGiven || await createAccountStore(env);
+    const id = session.companyId || env.PORTAL_DEFAULT_COMPANY_ID || await accounts.firstCompanyId();
+    const company = id ? await accounts.getCompany(id) : null;
+    return company ? { accounts, keys: loadKeys(env), companyId: company.id, companyName: company.name } : null;
+  } catch (e) { console.error('[portal] uploads unavailable:', e.message); return null; }
+}
+const headerText = (req, name) => { try { return decodeURIComponent(req.headers.get(name) || ''); } catch { throw new PortalError(400, 'invalid_request', `Bad ${name} header.`); } };
+
 const AUTH_PATHS = new Set(['/login', '/invite/accept', '/invite/inspect']);
 
 export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now() } = {}) {
@@ -98,23 +112,36 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (m !== 'GET' && !originOk(req, env)) return err(403, 'forbidden_origin', 'This origin may not use the portal.');
     const store = given || await createStore(env);
     const ip = clientIp(req);
-    const data = await body(req);
+    const sendingFile = path === '/uploads' && m === 'POST'; // its body is a file, read further down once the sender is known
+    const data = sendingFile ? {} : await body(req);
 
     // ---------- admin routes ----------
-    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path);
+    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads');
     if (adminRoute) {
       if (limited('admin:' + ip, 120, 60000)) return err(429, 'rate_limited', 'Too many requests.');
       const scope = await adminScope(req, env, accounts, now);
       if (!scope) { limited('adminfail:' + ip, 10, 600000); return err(401, 'unauthorized', 'Sign in as an owner or admin of this company, or use the admin token.'); }
       if (path === '/publish' && m === 'POST') return json(200, await svc.publishSnapshots(store, data.snapshots, now, scope));
-      if (path === '/invites' && m === 'POST') {
-        const inv = await svc.createInvite(store, data, now, scope);
+      if ((path === '/invites' || path === '/guests') && m === 'POST') {
+        const inv = path === '/guests' ? await svc.createGuestInvite(store, data, now, scope) : await svc.createInvite(store, data, now, scope);
         const base = origins(env)[0] || url.origin;
         return json(200, { ...inv, link: `${base}/portal.html#invite=${inv.token}` });
       }
       if (path === '/revoke' && m === 'POST') return json(200, await svc.revokeHolder(store, data.holderId, scope));
       if (path === '/admin/status' && m === 'GET') return json(200, { holders: await svc.holderStatuses(store, now, scope), companyId: scope.companyId || null, via: scope.via });
       if (path === '/requests' && m === 'GET') return json(200, { requests: await svc.listRequests(store, { status: url.searchParams.get('status') || undefined }, scope) });
+      if (path.startsWith('/admin/uploads')) {
+        if (scope.via !== 'session') return err(403, 'account_required', 'Sign in as an owner or admin of this company to review uploads.');
+        const acc = accounts || await createAccountStore(env), keys = loadKeys(env);
+        if (path === '/admin/uploads' && m === 'GET') return json(200, { uploads: await up.listForReview(acc, keys, scope.companyId) });
+        const um = path.match(/^\/admin\/uploads\/([A-Za-z0-9_-]{1,80})\/(file|decide)$/);
+        if (um && um[2] === 'decide' && m === 'POST') return json(200, await up.decideUpload(acc, keys, scope.companyId, scope.userId, um[1], data, now));
+        if (um && um[2] === 'file' && m === 'GET') {
+          const f = await up.reviewFile(acc, keys, scope.companyId, um[1]);
+          return new Response(f.bytes, { status: 200, headers: { 'content-type': f.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.filename).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}` } });
+        }
+        return err(404, 'not_found', 'No such route.');
+      }
       const dm = path.match(/^\/requests\/([^/]+)\/decide$/);
       if (dm && m === 'POST') return json(200, { request: await svc.decideRequest(store, decodeURIComponent(dm[1]), data, now, scope) });
     }
@@ -136,7 +163,11 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     // ---------- holder: signed in ----------
     const session = await svc.getSession(store, readCookie(req), now);
     const needSession = () => { if (!session) throw new PortalError(401, 'not_signed_in', 'Sign in to continue.'); return session; };
-    if (path === '/me' && m === 'GET') return json(200, await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env) }));
+    if (path === '/me' && m === 'GET') {
+      const view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env) });
+      const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
+      return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session) } : {}) });
+    }
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
       if (limited('2fa:' + needSession().holderId, 10, 600000)) return err(429, 'rate_limited', 'Too many attempts.');
@@ -147,6 +178,18 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (!(await svc.twoStepStatus(store, session)).enabled) return err(403, 'two_step_required', 'Set up two-step sign-in first.');
     }
     if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password); return json(200, { ok: true }); }
+    const wm = path.match(/^\/uploads\/([A-Za-z0-9_-]{1,80})\/withdraw$/);
+    if ((sendingFile || wm) && m === 'POST') {
+      needSession();
+      if (limited('upload:' + session.holderId, 60, 3600000, now)) return err(429, 'rate_limited', 'Too many uploads. Try again in an hour.');
+      const ctx = await uploadContext(env, accounts, session);
+      if (!ctx) return err(503, 'not_configured', 'Uploads are not set up on this server.');
+      if (wm) return json(200, await up.withdrawUpload(ctx.accounts, ctx.keys, ctx.companyId, session, wm[1], now));
+      await up.checkRoom(ctx.accounts, ctx.companyId, session);
+      const filename = headerText(req, 'x-file-name'), note = headerText(req, 'x-file-note');
+      return json(200, { upload: await up.createUpload(ctx.accounts, ctx.keys, ctx.companyId, session, { bytes: await up.readCapped(req, up.MAX_UPLOAD_BYTES), filename, note }, now) });
+    }
+    if (session?.guest && /^\/(requests|sign)(\/|$)/.test(path)) return err(403, 'forbidden', 'Your access is for sending documents only.');
     if (path === '/requests' && m === 'POST') return json(200, { request: await svc.createExerciseRequest(store, needSession(), data, now) });
     const cm = path.match(/^\/requests\/([^/]+)\/cancel$/);
     if (cm && m === 'POST') return json(200, { request: await svc.cancelExerciseRequest(store, needSession(), decodeURIComponent(cm[1]), now) });

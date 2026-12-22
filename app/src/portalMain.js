@@ -2,7 +2,7 @@
 // from GET /api/portal/me for the signed-in holder. Read-only apart from: accept invite / set password,
 // two-step sign-in, "Sign here", and exercise requests.
 import './style.css';
-import { dashboardHtml, securityHtml, backupCodesHtml, authHtml } from './portalView.js';
+import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml } from './portalView.js';
 import { openEmbeddedDrawer } from './signing.js';
 import { installUi, afterRender, themeToggleHtml, toast } from './ui.js';
 import { vizDefs, installViz } from './viz.js';
@@ -22,17 +22,23 @@ async function api(path, body) {
   return out;
 }
 
-function showAuth(mode, opts) { app.innerHTML = `<div class="auth-page"><div class="auth-tools">${themeToggleHtml()}</div><main class="auth">${authHtml(mode, opts)}</main><p class="foot">Your holdings are private to you. The company cannot see your password.</p></div>`; }
+async function sendFile(file, note) {
+  if (file.size > 20 * 1024 * 1024) throw new Error('Files may be at most 20 MB.');
+  const res = await fetch(API + '/uploads', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name), 'x-file-note': encodeURIComponent(note || '') }, body: file });
+  if (!res.ok) { const out = await res.json().catch(() => ({})); throw Object.assign(new Error(out?.error?.message || `The upload failed (${res.status}).`), { status: res.status }); }
+}
+
+function showAuth(mode, opts) { app.innerHTML = `<div class="auth-page"><div class="auth-tools">${themeToggleHtml()}</div><main class="auth">${authHtml(mode, opts)}</main><p class="foot">Your account is private to you. The company cannot see your password.</p></div>`; }
 
 function showDashboard() {
   const s = view.snapshot;
-  const who = s ? s.holder.name : view.email;
+  const who = s ? s.holder.name : view.name || view.email;
   app.innerHTML = `<div class="portal"><button type="button" class="btn primary skip" data-ui="skip">Skip to content</button>
   <header class="top"><div class="brand"><span class="logo"></span><span class="brand-name">Equity Ledger</span></div>
     <div class="company">${s ? `<span class="co-chip" title="${esc(s.company.name)}"><span class="co-avatar" aria-hidden="true">${esc(initials(s.company.name))}</span>${esc(s.company.name)}</span>` : ''}</div>
     <div class="ctx">${themeToggleHtml()}<span class="who-name">${esc(who)}</span><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><button type="button" class="btn ghost small" data-portal-act="logout">Sign out</button></div></header>${vizDefs()}
-  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : dashboardHtml(view)}${securityHtml(view, setup)}</main>
-  <footer class="foot">Your holdings are private to you. The company cannot see your password.</footer></div>`;
+  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : (view.guest ? '' : dashboardHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
+  <footer class="foot">${view.guest ? 'You see only what you send.' : 'Your holdings are private to you.'} The company cannot see your password.</footer></div>`;
   afterRender(app, null);
   if (notice) toast(notice, 'info', 8000);
   notice = '';
@@ -75,6 +81,15 @@ document.addEventListener('submit', async (ev) => {
       try { await api('/login', { ...pendingLogin, code: d.code }); pendingLogin = null; await load(); } catch (e) { if (e.status === 429) pendingLogin = null; throw e; }
     } else if (kind === 'exercise') {
       await api('/requests', { grantId: f.dataset.grant, shares: Number(d.shares), note: d.note }); notice = 'Request sent. The company will review it.'; await refresh();
+    } else if (kind === 'upload') {
+      const files = [...f.elements.files.files], btn = f.querySelector('button'), say = f.querySelector('[data-up-status]'); let sent = 0;
+      f.querySelector('.error').textContent = ''; btn.disabled = true;
+      try { for (const file of files) { say.textContent = `Sending ${sent + 1} of ${files.length}…`; await sendFile(file, d.note); sent++; } }
+      catch (e) { // say which file stopped it, and show the ones that did arrive
+        if (e.status === 401) throw e;
+        notice = `${files[sent].name} was not sent: ${e.message}${sent ? ` ${sent} other file${sent === 1 ? ' was' : 's were'} sent.` : ''}`; await refresh(); return;
+      } finally { btn.disabled = false; say.textContent = ''; }
+      notice = `Sent ${sent} file${sent === 1 ? '' : 's'}. The company will review ${sent === 1 ? 'it' : 'them'}.`; await refresh();
     } else if (kind === '2fa-enable') {
       const r = await api('/2fa/enable', { code: d.code }); setup = null; codes = r.backupCodes; await refresh();
     } else if (kind === '2fa-disable') {
@@ -97,6 +112,7 @@ document.addEventListener('click', async (ev) => {
   try {
     if (act === 'logout') { await api('/logout', {}); view = null; setup = null; codes = null; showAuth('login'); }
     else if (act === 'cancel') { await api(`/requests/${encodeURIComponent(b.dataset.id)}/cancel`, {}); await refresh(); }
+    else if (act === 'withdraw') { b.disabled = true; await api(`/uploads/${encodeURIComponent(b.dataset.id)}/withdraw`, {}); notice = 'Withdrawn. The file was deleted.'; await refresh(); }
     else if (act === '2fa-start') { setup = await api('/2fa/start', {}); showDashboard(); }
     else if (act === 'sign') {
       // The same drawer as in the admin app. The dashboard is not redrawn while it is open (a redraw would reload the frame).

@@ -64,7 +64,7 @@ const summary = (rec, row) => ({ id: row.id, filename: rec.filename, type: rec.t
 
 export async function listDocuments(store, keys, auth, companyId) {
   await requireRole(store, auth.user.id, companyId, ROLES);
-  const rows = (await store.listDocuments(companyId)).filter((r) => r.rec && r.file);
+  const rows = (await store.listDocuments(companyId)).filter((r) => r.rec && (r.file || r.hasFile));
   return { documents: rows.map((r) => summary(readRecord(keys, companyId, r), r)).sort((a, b) => b.uploadedAt - a.uploadedAt) };
 }
 export async function getDocument(store, keys, auth, companyId, docId) {

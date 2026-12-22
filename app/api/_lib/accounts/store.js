@@ -101,7 +101,7 @@ export class MemoryAccountStore {
   // uploaded documents: one row per file with two ciphertexts, the file and its record (schema in server/migrations/006_documents.sql)
   async putDocument(d) { (this.d.documents || (this.d.documents = {}))[d.id] = clone(d); this._changed(); }
   async getDocument(companyId, id) { const d = (this.d.documents || {})[id]; return d && d.companyId === companyId ? clone(d) : null; }
-  async listDocuments(companyId) { return Object.values(this.d.documents || {}).filter(d => d.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
+  async listDocuments(companyId) { return Object.values(this.d.documents || {}).filter(d => d.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(d => clone({ ...d, file: null, hasFile: !!d.file })); }
   async deleteDocument(companyId, id) { const d = (this.d.documents || {})[id]; if (d && d.companyId === companyId) { delete this.d.documents[id]; this._changed(); return true; } return false; }
   // signed envelopes imported from another SignuDoc instance (schema in server/migrations/008_signed_imports.sql). The two unique
   // keys (company + source key, company + signed file hash) are what make a re-import a skip; they are checked here, in the same
@@ -117,6 +117,11 @@ export class MemoryAccountStore {
   async deleteSignedImport(companyId, id, { status } = {}) { const d = (this.d.signedImports || {})[id]; if (d && d.companyId === companyId && (!status || d.status === status)) { delete this.d.signedImports[id]; this._changed(); return true; } return false; }
   async purgeSignedUploads(companyId, before) { for (const [k, d] of Object.entries(this.d.signedImports || {})) if (d.companyId === companyId && d.status === 'uploading' && d.createdAt < before) delete this.d.signedImports[k]; }
   // package share links (schema in server/migrations/007_package_shares.sql): only the token's hash is kept
+  // files sent in through the holder portal; lists carry everything except the file itself
+  async insertUpload(u) { (this.d.uploads || (this.d.uploads = {}))[u.id] = clone(u); this._changed(); }
+  async getUpload(companyId, id) { const u = (this.d.uploads || {})[id]; return u && u.companyId === companyId ? clone(u) : null; }
+  async listUploads(companyId, { personId } = {}) { return Object.values(this.d.uploads || {}).filter(u => u.companyId === companyId && (personId == null || u.personId === personId)).map(u => clone({ ...u, file: null })); }
+  async settleUpload(u) { const cur = (this.d.uploads || {})[u.id]; if (!cur || cur.companyId !== u.companyId || cur.status !== 'pending') return false; this.d.uploads[u.id] = clone({ ...u, file: null }); this._changed(); return true; }
   async putShare(s) { (this.d.packageShares || (this.d.packageShares = {}))[s.id] = clone(s); this._changed(); }
   async getShare(companyId, id) { const s = (this.d.packageShares || {})[id]; return s && s.companyId === companyId ? clone(s) : null; }
   async getShareByTokenHash(hash) { const s = Object.values(this.d.packageShares || {}).find(x => x.tokenHash === hash); return s ? clone(s) : null; }
@@ -259,8 +264,36 @@ export class PgAccountStore {
       [d.id, d.companyId, d.size, d.mime, ts(d.createdAt), ts(d.updatedAt), buf(f.ciphertext), buf(f.iv), buf(f.tag), f.keyId ?? null, buf(r.ciphertext), buf(r.iv), buf(r.tag), r.keyId ?? null]);
   }
   async getDocument(companyId, id) { const r = await this.q('SELECT * FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return this._doc(r.rows[0]); }
-  async listDocuments(companyId) { const r = await this.q('SELECT * FROM company_documents WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => this._doc(x)); }
+  // every document without its file (`hasFile` says there is one): a list must not read hundreds of megabytes
+  async listDocuments(companyId) {
+    const r = await this.q('SELECT id, company_id, size, mime, created_at, updated_at, file_ciphertext IS NOT NULL AS has_file, rec_ciphertext, rec_iv, rec_tag, rec_key_id FROM company_documents WHERE company_id=$1 ORDER BY created_at', [companyId]);
+    return r.rows.map(x => ({ ...this._doc(x), hasFile: x.has_file }));
+  }
   async deleteDocument(companyId, id) { const r = await this.q('DELETE FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return r.rowCount === 1; }
+  // files sent in through the holder portal (schema in server/migrations/009_portal_uploads.sql)
+  _upload(x) {
+    if (!x) return null;
+    const blob = (p) => x[p + '_ciphertext'] == null ? null : { ciphertext: b64(x[p + '_ciphertext']), iv: b64(x[p + '_iv']), tag: b64(x[p + '_tag']), keyId: x[p + '_key_id'] };
+    return { id: x.id, companyId: x.company_id, personId: x.person_id, status: x.status, size: x.size, mime: x.mime, createdAt: ms(x.created_at), decidedAt: ms(x.decided_at), file: blob('file'), rec: blob('rec') };
+  }
+  async insertUpload(u) {
+    const f = u.file, r = u.rec;
+    await this.q(`INSERT INTO portal_uploads (id, company_id, person_id, status, size, mime, created_at, file_ciphertext, file_iv, file_tag, file_key_id, rec_ciphertext, rec_iv, rec_tag, rec_key_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      [u.id, u.companyId, u.personId, u.status, u.size, u.mime, ts(u.createdAt), buf(f.ciphertext), buf(f.iv), buf(f.tag), f.keyId, buf(r.ciphertext), buf(r.iv), buf(r.tag), r.keyId]);
+  }
+  async getUpload(companyId, id) { const r = await this.q('SELECT * FROM portal_uploads WHERE company_id=$1 AND id=$2', [companyId, id]); return this._upload(r.rows[0]); }
+  async listUploads(companyId, { personId } = {}) {
+    const r = await this.q('SELECT id, company_id, person_id, status, size, mime, created_at, decided_at, rec_ciphertext, rec_iv, rec_tag, rec_key_id FROM portal_uploads WHERE company_id=$1 AND ($2::text IS NULL OR person_id=$2) ORDER BY created_at', [companyId, personId ?? null]);
+    return r.rows.map(x => this._upload(x));
+  }
+  // decides a waiting upload and drops its file; false when it was no longer waiting
+  async settleUpload(u) {
+    const r = await this.q(`UPDATE portal_uploads SET status=$3, decided_at=$4, rec_ciphertext=$5, rec_iv=$6, rec_tag=$7, rec_key_id=$8,
+      file_ciphertext=NULL, file_iv=NULL, file_tag=NULL, file_key_id=NULL WHERE company_id=$1 AND id=$2 AND status='pending'`,
+      [u.companyId, u.id, u.status, ts(u.decidedAt), buf(u.rec.ciphertext), buf(u.rec.iv), buf(u.rec.tag), u.rec.keyId]);
+    return r.rowCount === 1;
+  }
   // signed envelopes imported from another SignuDoc instance (schema in server/migrations/008_signed_imports.sql)
   _signed(x) {
     if (!x) return null;

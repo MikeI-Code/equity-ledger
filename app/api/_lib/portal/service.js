@@ -66,7 +66,7 @@ export async function revokeHolder(store, holderId, scope) {
 }
 
 // ---------- invites ----------
-export async function createInvite(store, { holderId, email, name }, now = Date.now(), scope) {
+export async function createInvite(store, { holderId, email, name }, now = Date.now(), scope, { guest = false } = {}) {
   if (!validId(holderId)) throw bad('holderId is required.');
   if (!(await holderInScope(store, holderId, scope))) throw OTHER();
   email = normEmail(email);
@@ -74,8 +74,21 @@ export async function createInvite(store, { holderId, email, name }, now = Date.
   for (const r of await store.list('invites', { holderId })) await store.del('invites', r.key); // one live invite per holder
   const token = randomToken(32);
   const expiresAt = now + INVITE_TTL_MS;
-  await store.put('invites', sha256(token), { holderId, ...scopeTag(scope), email, name: String(name || '').slice(0, 200), createdAt: now, expiresAt, usedAt: null }, { holderId, expiresAt });
+  await store.put('invites', sha256(token), { holderId, ...scopeTag(scope), ...(guest ? { guest: true } : {}), email, name: String(name || '').slice(0, 200), createdAt: now, expiresAt, usedAt: null }, { holderId, expiresAt });
   return { token, expiresAt, email };
+}
+// A guest (outside counsel, an accountant) holds nothing and may only send files in. The id is made here, and the same
+// email keeps its id, so a second invitation is a password reset and not a second person.
+export async function createGuestInvite(store, { email, name }, now = Date.now(), scope) {
+  email = normEmail(email); name = String(name || '').trim();
+  if (!validEmail(email)) throw bad('A valid email address is required.');
+  if (!name) throw bad('Enter their name.');
+  const acct = await store.get('accounts', email);
+  if (acct && !inScope(acct, scope)) throw new PortalError(409, 'email_in_use', 'This email is already used on this server.');
+  if (acct && !acct.guest) throw new PortalError(409, 'email_in_use', 'This email already belongs to a stakeholder. They can upload documents from their own page.');
+  const prev = acct || (await store.list('invites')).map(r => r.value).find(v => v.guest && v.email === email && inScope(v, scope));
+  const holderId = prev?.holderId || newId('gst');
+  return { ...await createInvite(store, { holderId, email, name }, now, scope, { guest: true }), holderId };
 }
 async function findInvite(store, token, now) {
   if (typeof token !== 'string' || token.length < 20 || token.length > 200) throw new PortalError(400, 'invalid_invite', 'This invitation link is not valid.');
@@ -87,7 +100,7 @@ async function findInvite(store, token, now) {
 export async function inspectInvite(store, token, now = Date.now()) {
   const inv = await findInvite(store, token, now);
   const acct = await store.get('accounts', inv.email);
-  return { email: inv.email, name: inv.name, existing: !!acct };
+  return { email: inv.email, name: inv.name, existing: !!acct, guest: !!inv.guest };
 }
 // Sets the password (a new invite for an existing holder is also how a forgotten password is reset;
 // two-step sign-in stays on). Returns a new session.
@@ -95,11 +108,11 @@ export async function acceptInvite(store, { token, password }, now = Date.now())
   checkPassword(password);
   const inv = await findInvite(store, token, now);
   const other = await store.get('accounts', inv.email);
-  if (other && other.holderId !== inv.holderId) throw new PortalError(409, 'email_in_use', 'This email is already used by another holder.');
+  if (other && other.holderId !== inv.holderId) throw new PortalError(409, 'email_in_use', 'This email is already used by another person here. Ask the company to remove the older access first.');
   // an older account for the same holder under a different email is replaced
   for (const r of await store.list('accounts', { holderId: inv.holderId })) if (r.key !== inv.email) await store.del('accounts', r.key);
   const prev = other || {};
-  const acct = { holderId: inv.holderId, ...(inv.companyId ? { companyId: inv.companyId } : {}), email: inv.email, name: inv.name, passwordHash: await hashPassword(password), totpSecret: prev.totpSecret || null, recovery: prev.recovery || [], lastCode: null, failed: 0, lockedUntil: 0, createdAt: prev.createdAt || now, acceptedAt: now };
+  const acct = { holderId: inv.holderId, ...(inv.companyId ? { companyId: inv.companyId } : {}), ...(inv.guest ? { guest: true } : {}), email: inv.email, name: inv.name, passwordHash: await hashPassword(password), totpSecret: prev.totpSecret || null, recovery: prev.recovery || [], lastCode: null, failed: 0, lockedUntil: 0, createdAt: prev.createdAt || now, acceptedAt: now };
   await store.put('accounts', inv.email, acct, { holderId: inv.holderId });
   await store.put('invites', sha256(token), { ...inv, usedAt: now }, { holderId: inv.holderId, expiresAt: inv.expiresAt });
   for (const r of await store.list('sessions', { holderId: inv.holderId })) await store.del('sessions', r.key); // a reset signs out old sessions
@@ -124,7 +137,7 @@ export async function getSession(store, sessionId, now = Date.now()) {
   if (s.expiresAt < now) { await store.del('sessions', key); return null; }
   const acct = await store.get('accounts', s.email);
   if (!acct || acct.holderId !== s.holderId) { await store.del('sessions', key); return null; }
-  return { holderId: s.holderId, email: s.email, key };
+  return { holderId: s.holderId, email: s.email, key, name: acct.name || '', companyId: acct.companyId || '', guest: !!acct.guest };
 }
 export const endSession = (store, sessionId) => typeof sessionId === 'string' ? store.del('sessions', sha256(sessionId)) : null;
 
@@ -199,7 +212,8 @@ export async function disableTwoStep(store, session, password) {
 export async function holderView(store, session, { requireTwoStep = false } = {}) {
   const twoStep = { ...await twoStepStatus(store, session), required: requireTwoStep };
   // nothing about the holding leaves the server before the required second step is set up
-  if (requireTwoStep && !twoStep.enabled) return { email: session.email, snapshot: null, publishedAt: null, requests: [], twoStep, mustSetUpTwoStep: true };
+  if (requireTwoStep && !twoStep.enabled) return { email: session.email, guest: !!session.guest, snapshot: null, publishedAt: null, requests: [], twoStep, mustSetUpTwoStep: true };
+  if (session.guest) return { email: session.email, name: session.name, guest: true, snapshot: null, publishedAt: null, requests: [], twoStep };
   const rec = await store.get('snapshots', session.holderId); // keyed by the session's holder, nothing else
   const requests = (await store.list('requests', { holderId: session.holderId })).map(r => r.value)
     .filter(r => r.holderId === session.holderId).sort((a, b) => b.createdAt - a.createdAt).map(publicRequest);
@@ -263,9 +277,9 @@ export async function decideRequest(store, id, { decision, note, ledgerEntryId }
 // admin overview: one row per holder that has an account, a pending invite or a snapshot
 export async function holderStatuses(store, now = Date.now(), scope) {
   const rows = new Map();
-  const row = (id) => rows.get(id) || rows.set(id, { holderId: id, email: '', accepted: false, invitedAt: null, inviteExpiresAt: null, inviteLive: false, lastLogin: null, twoStep: false, publishedAt: null }).get(id);
+  const row = (id) => rows.get(id) || rows.set(id, { holderId: id, email: '', accepted: false, invitedAt: null, inviteExpiresAt: null, inviteLive: false, lastLogin: null, twoStep: false, publishedAt: null, guest: false, name: '' }).get(id);
   for (const r of (await store.list('snapshots')).filter(r => inScope(r.value, scope))) row(r.value.holderId).publishedAt = r.value.publishedAt;
-  for (const r of (await store.list('invites')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email ||= v.email; if (!v.usedAt) { x.invitedAt = v.createdAt; x.inviteExpiresAt = v.expiresAt; x.inviteLive = v.expiresAt > now; } }
-  for (const r of (await store.list('accounts')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email = v.email; x.accepted = true; x.lastLogin = v.lastLogin || null; x.twoStep = !!v.totpSecret; }
+  for (const r of (await store.list('invites')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email ||= v.email; x.name ||= v.name || ''; x.guest ||= !!v.guest; if (!v.usedAt) { x.invitedAt = v.createdAt; x.inviteExpiresAt = v.expiresAt; x.inviteLive = v.expiresAt > now; } }
+  for (const r of (await store.list('accounts')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email = v.email; x.name = v.name || x.name; x.guest = !!v.guest; x.accepted = true; x.lastLogin = v.lastLogin || null; x.twoStep = !!v.totpSecret; }
   return [...rows.values()];
 }

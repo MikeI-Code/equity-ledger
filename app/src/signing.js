@@ -49,6 +49,17 @@ export async function sendForSignature(data, opts) {
   return { envelope, signature: (data.signatures || []).find(s => s.envelopeId === envelope.id), applied };
 }
 
+// Send an uploaded PDF with the boxes placed in placeSignUi.js. Always one multipart request: the bridge stores a big
+// file itself, and SignuDoc installs that keep files on disk have no upload slot for a browser.
+export async function sendUploadedPdf(data, { bytes, request, idempotencyKey }) {
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: 'application/pdf' }), `${request.title.replace(/[^\w.-]+/g, '-')}.pdf`);
+  form.append('data', JSON.stringify(request));
+  const envelope = await call('/envelopes', { method: 'POST', headers: withCompany({ 'x-doc-ref': docRef('upload', request.metadata.docId), 'idempotency-key': idempotencyKey }), body: form }).then(r => r.json());
+  applySignuDoc(data, envelope);
+  return envelope;
+}
+
 // Browser-only mode: re-read every open envelope from SignuDoc (via the bridge) and update data. -> {updated: [...], errors: [...]}.
 // Call on page load and on a timer / "Refresh" button; the caller saves data if updated.length.
 export async function refreshSignatures(data) {

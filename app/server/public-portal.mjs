@@ -6,10 +6,11 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync, createReadStream } from 'node:fs';
 import { extname, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { sendResponse } from '../api/_lib/bridge.js';
 import { handlePortal } from '../api/_lib/portal.js';
 
-const MAX_BODY = 64 * 1024; // the largest holder call is a password or a short note
+const MAX_BODY = 64 * 1024; // the largest holder call is a password or a short note; a file goes through UPLOAD instead
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const ID = '[A-Za-z0-9_-]{1,80}';
 const ROUTES = [
@@ -19,6 +20,8 @@ const ROUTES = [
   ['POST', new RegExp(`^/sign/envelopes/${ID}/embed-link$`)],
   ['GET', new RegExp(`^/sign/envelopes/${ID}/files/(signed|certificate)$`)],
 ];
+ROUTES.push(['POST', /^\/uploads$/], ['POST', new RegExp(`^/uploads/${ID}/withdraw$`)]);
+const UPLOAD = '/uploads';
 export const holderRoute = (method, path) => ROUTES.some(([m, re]) => m === method && re.test(path));
 
 // -> { port, origin } when a public portal is configured, else null. Throws on a half-made configuration.
@@ -61,13 +64,18 @@ export function createPublicPortal({ root, env = process.env, origin, handler = 
     if (path.startsWith('/api/')) {
       const route = path.startsWith('/api/portal/') ? path.slice('/api/portal'.length) : '';
       if (!holderRoute(req.method, route)) return fail(res, 404, 'not_found', 'No such route.');
-      const body = read ? undefined : await readBody(req);
+      // A file is passed on as a stream: the portal code checks the session first and stops reading at its size limit.
+      const upload = route === UPLOAD;
+      const body = read ? undefined : upload ? Readable.toWeb(req) : await readBody(req);
       if (body === null) return fail(res, 413, 'payload_too_large', 'Request too large.');
       // Only these headers go on: no Authorization or company header, and the address is the one Cloudflare saw
       // (it always overwrites CF-Connecting-IP), never the X-Forwarded-For a visitor can write.
       const headers = { host: new URL(origin).host, 'x-forwarded-proto': 'https', 'x-forwarded-for': String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '') };
-      for (const h of ['content-type', 'origin', 'cookie', 'sec-fetch-site']) if (req.headers[h]) headers[h] = String(req.headers[h]);
-      const response = await handler(new Request(origin + path, { method: req.method, headers, body }), env);
+      for (const h of ['content-type', 'origin', 'cookie', 'sec-fetch-site', ...(upload ? ['content-length', 'x-file-name', 'x-file-note'] : [])]) if (req.headers[h]) headers[h] = String(req.headers[h]);
+      const response = await handler(new Request(origin + path, { method: req.method, headers, body, ...(upload ? { duplex: 'half' } : {}) }), env);
+      // Refused before the whole file arrived: throw the rest away as it comes, so the sender gets the answer and not a
+      // broken connection. Nothing is kept, and Node ends any request after five minutes.
+      if (upload && !req.complete) { req.removeAllListeners('data'); req.resume(); }
       for (const [k, v] of Object.entries(security)) if (!response.headers.has(k)) res.setHeader(k, v);
       return sendResponse(res, response);
     }

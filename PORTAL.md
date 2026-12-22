@@ -80,6 +80,27 @@ A new invite for someone who already has an account doubles as a password reset 
 stays on, the next step asks for their code, and old sessions end). For a holder who lost both their phone and their
 backup codes, confirm who they are, then **Revoke access** and invite them again: that starts them afresh.
 
+## Files sent in, and outside contributors
+
+Signed-in stakeholders can send the company PDF, PNG and JPEG files (up to 20 MB each). People who hold nothing, such as
+a lawyer or an accountant, can be invited under **Holder portal > Outside contributors**: they get the same sign-in, can
+only send files, and see only what they sent.
+
+- Files wait under **Documents > Documents to review**. Accepting copies a file into the company's documents; declining
+  deletes it and shows the sender your reason. Neither changes the ledger. Files are not scanned for viruses.
+- Files and their details are encrypted per company (`portal_uploads`, migration `009_portal_uploads.sql`). This needs the
+  accounts backend; the shared admin token cannot review files.
+- One person may have 25 files or 200 MB waiting. Removing someone's access keeps what they already sent.
+- An accepted PDF has **Send for signature**: name the signers, click where each one signs, and it goes through SignuDoc
+  (see SIGNING.md).
+
+| Route | Who | What |
+| --- | --- | --- |
+| `POST /uploads` | signed-in person | the file as the body; name and note URL-encoded in `X-File-Name` and `X-File-Note` |
+| `POST /uploads/:id/withdraw` | the sender | deletes a file that is still waiting |
+| `POST /guests` | owner, admin | `{name, email}`: invite a contributor |
+| `GET /admin/uploads`, `GET /admin/uploads/:id/file`, `POST /admin/uploads/:id/decide` | owner, admin (account session) | list, download, `{decision: accepted or declined, note}` |
+
 ## A public portal, with the app kept private
 
 `server/serve.mjs` can serve the holder portal by itself on a second local port, so holders reach it from the internet

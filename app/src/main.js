@@ -5,8 +5,8 @@ import { uid, deriveState, capTable, modelRound, waterfall, estimateFMV, vesting
 import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, statementBody, equityStatementsDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
 import { envelopeRequest, applySignuDoc, idempotencyKey } from './esign.js';
-import { sendForSignature, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText, fetchSignedBytes } from './signing.js';
-import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, consentEffective, signerLabel } from './signhelp.js';
+import { sendForSignature, sendUploadedPdf, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText, fetchSignedBytes } from './signing.js';
+import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, consentEffective, signerLabel, isOpen } from './signhelp.js';
 import { envelopes as serverEnvelopes, syncInfo, onSignChange, ensureSync, stopSync, requestRefresh, patchEnvelope, signConfig, cachedConfig } from './signsync.js';
 import { REPORTS, REPORT_CATEGORIES, runReport } from './reports.js';
 import { renderBuilder, applyChange, runCustom, toCSV, newDef, saveDef, isBuilderDef } from './reportBuilder.js';
@@ -22,7 +22,7 @@ import { openSignedImport, openSignedReview, signedImportsSection, handleSignedA
 import { linksFor } from './signedImport.js';
 import { exportableData, maskEin } from './docSensitive.js';
 import { applyDraftToData } from './pendingImport.js';
-import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm } from './portalAdmin.js';
+import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm, handleGuestForm, uploadInboxHtml, waitingUploads } from './portalAdmin.js';
 import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
@@ -1316,7 +1316,13 @@ async function reloadPortal() {
   portalLoading = true;
   try { portalLoaded = await loadPortalAdmin(); } catch (e) { portalLoaded = { error: e.message }; }
   portalLoading = false;
-  if (location.hash.startsWith('#/portal')) render();
+  if (/^#\/(portal|documents)/.test(location.hash)) render();
+}
+// Files sent in through the holder portal, on the Documents page. Owners and admins of a server company only.
+function uploadInbox() {
+  if (!serverMode() || !storeCanWrite()) return '';
+  if (!portalLoaded && !portalLoading) reloadPortal();
+  return uploadInboxHtml(portalLoaded);
 }
 function portalView() {
   if (!portalLoaded && !portalLoading) reloadPortal();
@@ -1324,6 +1330,7 @@ function portalView() {
   return `<div class="head"><h1>Holder portal</h1></div>
   <p class="muted">Holders sign in to their own page and see only their own holdings, documents to sign and tasks. Publish refreshes what they see.</p>
   ${msg ? `<p class="card" role="status">${esc(msg)}</p>` : ''}
+  ${waitingUploads(portalLoaded).length ? `<p class="card"><a href="#/documents">${waitingUploads(portalLoaded).length} document${waitingUploads(portalLoaded).length === 1 ? '' : 's'} to review</a></p>` : ''}
   ${portalAdminHtml(data, portalLoaded || {}, { asOf: ui.asOf })}`;
 }
 const salePrev = { cocDate: '', acquirerAssumes: true, terminations: [] };
@@ -1844,7 +1851,9 @@ function documents() {
   const sigOf = (kind, id, docId) => sigCell(kind, id, docId);
   const withSig = (sendItems, kind, id, docId) => { const m = sigMenu(kind, id, docId); return sendItems + (m ? (sendItems ? '<div class="menu-sep"></div>' : '') + m : ''); };
   const sendBtn = signSendBtn;
+  const inbox = uploadInbox(), waiting = waitingUploads(portalLoaded).length > 0; // files to review go to the top
   return `<div class="head"><h1>Documents</h1>${asOfBar()}</div>
+  ${waiting ? inbox : ''}
   <p class="muted">Every document is generated from your records when you open it, so it always matches the ledger. Each opens in a new tab ready to print or save as PDF. They're drafts for your lawyer to review.</p>
   ${splitView('documents', `<section class="card"><h2>Company records</h2><ul class="steps">
     <li><b>Certificate of incumbency</b><span class="muted">Officers, directors and stockholders of record as of ${ui.asOf}. Banks and counterparties often ask for this.</span><span>${btn('incumbency', '')}</span></li>
@@ -1859,6 +1868,7 @@ function documents() {
     <form class="row" data-form="comp-input"><label class="asof">Tax year <input name="year" type="number" min="2000" max="2100" value="${comp.year}"></label>${f3921.length ? '<button type="button" class="btn small" data-act="f3921-csv">All rows (CSV)</button>' : ''}</form>
     ${f3921.length ? `<table><thead><tr><th>Employee</th><th>Grant</th><th>Exercised</th><th class="r">Shares</th><th></th></tr></thead><tbody>${f3921.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.exerciseDate}</td><td class="r">${num(r.shares)}</td><td>${btn('3921', i, 'Employee statement')}</td></tr>`).join('')}</tbody></table>` : `<p class="muted">No ISO exercises in ${comp.year}.</p>`}</section>
   <section class="card scroll"><h2>Your agreements</h2>${saved.length ? `<table><thead><tr><th>Document</th><th>Template</th><th>Created</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${saved.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.title)}</td><td>${esc(TEMPLATES.find(t => t.id === d.templateId)?.name || '')}</td><td>${(d.created || '').slice(0, 10)}</td><td>${sigOf('template', d.id, d.templateId)}</td><td>${btn('saved', d.id)} ${sendBtn('template', d.templateId, d.id)} ${rowMenu(d.title, `${withSig(sendBtn('template', d.templateId, d.id, true), 'template', d.id, d.templateId)}<a class="menu-item" role="menuitem" href="#/template/${d.templateId}?doc=${d.id}">Edit terms</a><div class="menu-sep"></div><button type="button" class="menu-item danger" role="menuitem" data-act="doc-del" data-id="${d.id}">Delete</button>`)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Agreements you create from <a href="#/templates">templates</a> are kept here.</p>'}</section>
+  ${waiting ? '' : inbox}
   ${uploadsSection()}
   ${signaturesSection()}`)}`;
 }
@@ -2145,7 +2155,7 @@ app.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   ev.preventDefault();
   handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded }).then(r => {
-    if (r?.message) ui.portalMsg = r.message; if (r?.changed) save();
+    if (r?.message) { if (location.hash.startsWith('#/documents')) toast(r.message); else ui.portalMsg = r.message; } if (r?.changed) save(); if (r?.documents) uploads.key = null;
     if (r?.reload) return reloadPortal(); render();
   }).catch(e => { ui.portalMsg = e.message; render(); });
 });
@@ -2153,6 +2163,11 @@ app.addEventListener('submit', (ev) => {
   const f = ev.target.closest('[data-portal-form="token"]'); if (!f) return;
   ev.preventDefault(); ev.stopImmediatePropagation();
   handleTokenForm(f); reloadPortal();
+});
+app.addEventListener('submit', (ev) => {
+  const f = ev.target.closest('[data-portal-form="guest"]'); if (!f) return;
+  ev.preventDefault(); ev.stopImmediatePropagation();
+  handleGuestForm(f).then(r => { ui.portalMsg = r.message; if (r.reload) return reloadPortal(); render(); });
 });
 let signPoll = 0;
 function pollSignatures() { // browser-only mode; server mode has the live loop in signsync.js
@@ -2886,7 +2901,7 @@ function uploadsSection() {
   const body = uploads.error ? `<p class="error" role="alert">${esc(uploads.error)}</p>`
     : list === null ? '<p class="muted">Loading…</p>'
     : !list.length ? '<p class="muted">Nothing uploaded yet. Choose Import a document to read an EIN letter, a certificate of incorporation, a consent, a purchase agreement, an 83(b) election or a SAFE.</p>'
-    : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td><button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button></td></tr>`).join('')}</tbody></table>`;
+    : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td>${d.mime === 'application/pdf' ? sigCell('upload', d.id) : ''}</td><td>${d.mime === 'application/pdf' && storeCanWrite() && !isOpen(sigFor('upload', d.id)) ? `<button class="btn small primary" data-docimp="sign" data-id="${esc(d.id)}">Send for signature</button> ` : ''}<button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button>${sigMenu('upload', d.id) ? ' ' + rowMenu(d.filename, sigMenu('upload', d.id)) : ''}</td></tr>`).join('')}</tbody></table>`;
   return `<section class="card scroll"><div class="row between"><h2>Uploaded documents</h2>${storeCanWrite() ? '<span><button class="btn small" data-docimp="formation">Import a formation record</button> <button class="btn small primary" data-docimp="import">Import a document</button></span>' : ''}</div>
     <p class="muted">The original is kept with the company, encrypted. Fields are read from it and nothing changes until you review and confirm.</p>${body}</section>
   ${signedImportsSection({ canWrite: storeCanWrite() }, uploads.signed, uploads.signedError)}`;
@@ -2899,7 +2914,17 @@ app.addEventListener('click', async (ev) => {
   if (what === 'import') { startDocImport(null); return; }
   if (what === 'formation') { startFormationImport(); return; }
   const doc = (uploads.list || []).find(x => x.id === b.dataset.id);
-  if (what === 'open' && doc) openDocDetails(docCtx(), doc);
+  if (what === 'sign' && doc) {
+    try {
+      const { openPlaceSign } = await import('./placeSignUi.js');
+      const file = await docCtx().store.file(doc.id);
+      const people = [...(data.company.signatories || []), ...(data.stakeholders || [])].filter(p => p.name && p.email).map(p => ({ name: p.name, email: p.email }));
+      await openPlaceSign({ doc, bytes: new Uint8Array(await file.blob.arrayBuffer()), people, send: async (r) => {
+        const env = await sendUploadedPdf(data, r); applySignuDoc(data, env); save(); render(); if (serverMode()) requestRefresh();
+      } });
+    } catch (e) { toast(e?.message || 'Could not open this document.', 'error'); }
+  }
+  else if (what === 'open' && doc) openDocDetails(docCtx(), doc);
   else if (what === 'download' && doc) { try { const { saveBlob } = await import('./docStore.js'); const x = await docCtx().store.file(doc.id); saveBlob(x.blob, x.filename || doc.filename); } catch (e) { toast(e?.message || 'Download failed.', 'error'); } }
 });
 

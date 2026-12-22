@@ -17,3 +17,5 @@ app/server/.portal-data.json.tmp
 app/server/.account-data.json
 app/server/.account-data.json.tmp
 app/server/.account-dev-key
+app/server/.signing-data.json
+app/server/.signing-data.json.tmp

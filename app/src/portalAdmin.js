@@ -6,6 +6,7 @@
 import { todayLocal, uid, deriveState, accessStatus } from './model.js';
 import { holderSnapshot, snapshotsForPublish } from './portal.js';
 import { confirmDialog, promptDialog } from './ui.js';
+import { saveBlob } from './docStore.js';
 
 const API = () => (globalThis.EQUITY_PORTAL_API || '/api/portal');
 const TOKEN_KEY = 'el_portal_admin_token';
@@ -62,8 +63,9 @@ export async function revokeAccess(data, holderId) {
 export async function loadPortalAdmin() {
   if (!getAdminToken() && !companyId()) return { needsToken: true, holders: [], requests: [] };
   try {
-    const [h, r] = await Promise.all([call('/admin/status'), call('/requests')]);
-    return { holders: h.holders, requests: r.requests };
+    // uploads need a signed-in owner or admin; the token-only setup has no company to file them under
+    const [h, r, u] = await Promise.all([call('/admin/status'), call('/requests'), companyId() ? call('/admin/uploads') : { uploads: [] }]);
+    return { holders: h.holders, requests: r.requests, uploads: u.uploads };
   } catch (e) { return { error: e.message, status: e.status, holders: [], requests: [] }; }
 }
 
@@ -81,6 +83,29 @@ export async function approveRequest(data, req, { date = today(), note = '' } = 
   return tx;
 }
 export const declineRequest = (req, note = '') => post(`/requests/${encodeURIComponent(req.id)}/decide`, { decision: 'declined', note });
+
+// ---------- files sent in through the portal ----------
+const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+export const waitingUploads = (loaded) => (loaded?.uploads || []).filter(u => u.status === 'pending');
+// The review list on the Documents page. Nothing here is a company document until it is accepted.
+export function uploadInboxHtml(loaded) {
+  const waiting = waitingUploads(loaded), done = (loaded?.uploads || []).filter(u => u.status !== 'pending').slice(0, 8);
+  const who = (u) => `${esc(u.by)}<div class="muted">${esc(u.email)}${u.guest ? ', contributor' : ''}</div>`;
+  const body = loaded?.error ? `<p class="error" role="alert">${esc(loaded.error)}</p>` : !loaded ? '<p class="muted">Loading…</p>' : !waiting.length ? '<p class="muted">Nothing waiting. Files that stakeholders and invited contributors send you appear here.</p>'
+    : `<table><thead><tr><th>File</th><th>From</th><th>Sent</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${waiting.map(u => `<tr><td>${esc(u.filename)}<div class="muted">${kb(u.size)}${u.note ? ` · “${esc(u.note)}”` : ''}</div></td><td>${who(u)}</td><td>${day(u.createdAt)}</td><td><button class="btn small" data-portal-act="upload-file" data-id="${esc(u.id)}">Download</button> <button class="btn small primary" data-portal-act="upload-accept" data-id="${esc(u.id)}">Accept</button> <button class="btn small danger" data-portal-act="upload-decline" data-id="${esc(u.id)}">Decline</button></td></tr>`).join('')}</tbody></table><p class="muted">Files are not scanned for viruses. Accepting files the document with the company; it changes no numbers.</p>`;
+  return `<section class="card scroll"><div class="head"><h2>Documents to review${waiting.length ? ` <span class="tag pending">${waiting.length}</span>` : ''}</h2><button class="btn small" data-portal-act="refresh">Refresh</button></div>${body}
+    ${done.length ? `<details><summary>Recently reviewed</summary><table><tbody>${done.map(u => `<tr><td>${esc(u.filename)}</td><td>${who(u)}</td><td>${day(u.decidedAt)}</td><td><span class="tag ${u.status === 'accepted' ? 'ok' : 'declined'}">${esc(u.status)}</span> <span class="muted">${esc(u.decisionNote)}</span></td></tr>`).join('')}</tbody></table></details>` : ''}</section>`;
+}
+function guestsHtml(loaded) {
+  if (!companyId()) return '';
+  const guests = (loaded.holders || []).filter(h => h.guest);
+  const state = (h) => h.accepted ? `Signed up${h.lastLogin ? ', last sign-in ' + day(h.lastLogin) : ''}${h.twoStep ? ', two-step on' : ''}` : h.inviteLive ? 'Invited, link expires ' + day(h.inviteExpiresAt) : 'Invitation expired';
+  return `<section class="card"><h2>Outside contributors</h2><p class="muted">For people who hold no shares, such as a lawyer or an accountant. They can send you documents and see only what they sent: no holdings, no cap table.</p>
+    ${guests.length ? `<table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th></th></tr></thead><tbody>${guests.map(h => `<tr><td>${esc(h.name)}</td><td>${esc(h.email)}</td><td class="muted">${esc(state(h))}</td><td><button class="btn small" data-portal-act="guest-invite" data-id="${esc(h.holderId)}">Send new invite</button> <button class="btn small danger" data-portal-act="revoke" data-id="${esc(h.holderId)}">Revoke access</button></td></tr>`).join('')}</tbody></table>` : ''}
+    <form class="stack" data-portal-form="guest"><div class="row"><label>Name<input name="name" maxlength="200" required></label><label>Email<input name="email" type="email" required></label><button class="btn primary">Create invitation</button></div></form></section>`;
+}
+export const inviteGuest = async ({ name, email }) => { const inv = await post('/guests', { name, email }); return { message: `Send ${inv.email} this one-time link (valid 7 days): ${inv.link}`, link: inv.link, changed: false, reload: true }; };
+export const handleGuestForm = (form) => inviteGuest(Object.fromEntries(new FormData(form))).catch(e => ({ message: e.message, changed: false }));
 
 // ---------- HTML ----------
 const tag = (t) => `<span class="tag ${t === 'approved' ? 'ok' : t === 'declined' ? 'declined' : t === 'cancelled' ? 'withdrawn' : 'pending'}">${esc(t)}</span>`;
@@ -107,10 +132,11 @@ export function portalAdminHtml(data, loaded = {}, { asOf = today() } = {}) {
     <p class="muted">Approving records the exercise on the ledger (today's date) and issues the shares. Check that you have received payment first.</p>` : '<p class="muted">No requests waiting.</p>'}
     ${recent.length ? `<h2>Recently decided</h2><table><tbody>${recent.map(r => reqRow(r, false)).join('')}</tbody></table>` : ''}</section>
   <section class="card"><div class="head"><h2>Holder access</h2><div class="row"><button class="btn small" data-portal-act="publish">Publish latest numbers to all invited holders</button></div></div>
-    <p class="muted">Each holder sees only their own holdings. After you record anything new, publish again so they see it.</p>
+    <p class="muted">Each holder sees only their own holdings, and can send you documents to review on the Documents page. After you record anything new, publish again so they see it.</p>
     <table><thead><tr><th>Holder</th><th>Email</th><th>Status</th><th>Last published</th><th></th></tr></thead><tbody>
     ${holders.map(x => `<tr><td>${esc(x.s.name)}</td><td>${esc(x.s.email || '')}</td><td>${x.h?.accepted ? '<span class="tag ok">Signed up</span> ' : x.h?.inviteLive ? '<span class="tag sent">Invited</span> ' : ''}<span class="muted">${esc(status(x))}</span></td><td>${day(x.h?.publishedAt) || '<span class="muted">never</span>'}</td><td>${x.s.email ? `<button class="btn small" data-portal-act="invite" data-id="${esc(x.s.id)}">${x.h?.accepted || x.h?.invitedAt ? 'Send new invite' : 'Invite'}</button> ` : ''}${x.h ? `<button class="btn small danger" data-portal-act="revoke" data-id="${esc(x.s.id)}">Revoke access</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nobody holds anything yet.</td></tr>'}
-    </tbody></table><div id="portal-msg" class="muted"></div></section>`;
+    </tbody></table><div id="portal-msg" class="muted"></div></section>
+  ${guestsHtml(loaded)}`;
 }
 
 // One handler for every data-portal-act button and the token form. -> {message, changed, link?, reload}
@@ -125,9 +151,24 @@ export async function handlePortalAction(data, el, { asOf = today(), loaded } = 
       return { message: `Send ${inv.email} this one-time link (valid 7 days): ${inv.link}`, link: inv.link, changed: true, reload: true };
     }
     if (act === 'revoke') {
-      const s = data.stakeholders.find(x => x.id === id);
+      const s = data.stakeholders.find(x => x.id === id) || (loaded?.holders || []).find(x => x.holderId === id);
       if (!await confirmDialog(`Remove ${s?.name || 'this holder'}'s access?`, { text: 'They will be signed out and their published data deleted.', confirmLabel: 'Remove access', danger: true })) return { message: '', changed: false };
       await revokeAccess(data, id); return { message: 'Access removed.', changed: true, reload: true };
+    }
+    if (act === 'guest-invite') { const h = (loaded?.holders || []).find(x => x.holderId === id); return h ? await inviteGuest(h) : { message: 'Refresh and try again.', changed: false, reload: true }; }
+    if (act.startsWith('upload-')) {
+      const u = (loaded?.uploads || []).find(x => x.id === id);
+      if (!u) return { message: 'Refresh and try again.', changed: false, reload: true };
+      const path = `/admin/uploads/${encodeURIComponent(id)}`;
+      if (act === 'upload-file') {
+        const res = await fetch(API() + path + '/file', { credentials: 'same-origin', headers: authHeaders() });
+        if (!res.ok) throw new Error('The file could not be downloaded.');
+        saveBlob(await res.blob(), u.filename); return { message: '', changed: false };
+      }
+      if (act === 'upload-accept') { await post(path + '/decide', { decision: 'accepted' }); return { message: `Accepted "${u.filename}". It is now under Uploaded documents.`, changed: false, reload: true, documents: true }; }
+      const note = await promptDialog(`Decline "${u.filename}"?`, { text: 'The file is deleted.', label: 'Reason (the sender will see it)', confirmLabel: 'Decline and delete', danger: true });
+      if (note === null) return { message: '', changed: false };
+      await post(path + '/decide', { decision: 'declined', note }); return { message: 'Declined.', changed: false, reload: true };
     }
     if (act === 'approve' || act === 'decline') {
       const req = (loaded?.requests || []).find(r => r.id === id);
