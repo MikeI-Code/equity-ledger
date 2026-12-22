@@ -1,7 +1,7 @@
 import './style.css';
 import { sharePrice } from './fmt.js';
 import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, describeAcceleration, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b, DATA_ROOM_PRESET } from './model.js';
-import { uid, deriveState, capTable, modelRound, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, sbcExpense, isoSplit, form3921, qsbsStatus, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, rule701, deadlines, delawareFranchiseTax, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, equityStatement, TEAM_RELATIONSHIPS, runScenario, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, votingPower, proRataRights, fmvHistory, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS } from './model.js';
+import { uid, deriveState, capTable, modelRound, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, sbcExpense, isoSplit, form3921, qsbsStatus, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, rule701, deadlines, delawareFranchiseTax, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, equityStatement, TEAM_RELATIONSHIPS, runScenario, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, votingPower, proRataRights, fmvHistory, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS, promisedEquity, promisedSummary, isOpenPromise, checkPromise, promiseDraft } from './model.js';
 import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, statementBody, equityStatementsDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
 import { envelopeRequest, applySignuDoc, idempotencyKey } from './esign.js';
@@ -90,7 +90,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, slips: slipsView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView };
+  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, slips: slipsView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -196,7 +196,7 @@ function security() {
 const NAV_GROUPS = [
   ['Overview', [['dashboard', 'Overview']]],
   ['Ownership', [['captable', 'Ownership table'], ['voting', 'Voting power'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity'], ['slips', 'Equity statements']]],
-  ['Equity', [['issue', 'Issue equity'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
+  ['Equity', [['issue', 'Issue equity'], ['waiting', 'Equity in waiting'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Data room']]],
   ['Modeling', [['safemodel', 'Model SAFEs'], ['round', 'Model a round'], ['waterfall', 'Exit payout'], ['sale', 'Sale & acceleration'], ['scenarios', 'Scenarios'], ['valuation', 'Valuation']]],
   ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['consents', 'Consents'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
@@ -1116,6 +1116,57 @@ function issueEquity() {
   ${list.map(s => `<tr><td><a href="#/draft/${s.id}">${esc(s.name)}</a></td><td>${s.kind === 'shares' ? 'Shares' : 'Options'}</td><td><span class="tag ${s.status}">${DRAFT_STATUS[s.status]}</span></td><td class="r">${num(s.rows.reduce((a, r) => a + r.shares, 0))}</td><td>${(s.updated || '').slice(0, 10)}</td><td><a href="#/draft/${s.id}">${s.status === 'issued' ? 'View' : 'Manage'}</a></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No draft sets yet.</td></tr>'}
   </tbody></table></section>`;
 }
+// Equity in waiting: promised to someone still inside a waiting period (an advisor's first three months, say). Kept apart
+// from the ledger and the cap table until it is issued through a draft set. The rules are in model.js (promisedEquity).
+const WAIT_STATUS = { waiting: ['pending', 'Waiting'], ready: ['ok', 'Ready to issue'], drafting: ['draft', 'Draft set open'], issued: ['issued', 'Issued'], cancelled: ['declined', 'Cancelled'] };
+const waitWhat = (p) => `${num(p.shares)} ${p.form === 'shares' ? `${clsName(p.classId)} shares` : 'options'}`;
+const waitVest = (p) => p.months ? `${p.months} months from ${p.agreedOn}${p.cliffMonths ? `, ${p.cliffMonths}-month cliff` : ''}` : 'No vesting';
+function waitingView() {
+  const st = deriveState(data, today()), sum = promisedSummary(data, st), all = promisedEquity(data, today()).sort((a, b) => a.eligibleOn.localeCompare(b.eligibleOn));
+  const open = all.filter(isOpenPromise), closed = all.filter(p => !isOpenPromise(p)), can = storeCanWrite();
+  const e = can ? (data.promised || []).find(p => p.id === query().get('edit')) : null;
+  const v = (k, dflt) => esc(e?.[k] ?? dflt), sel = (list, cur) => list.map(x => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  const row = (p) => `<tr><td><a href="#/stakeholder/${esc(p.holderId)}">${holderName(p.holderId)}</a>${p.agreement ? `<div class="muted">${esc(p.agreement)}</div>` : ''}</td><td>${waitWhat(p)}<div class="muted">${esc(waitVest(p))}</div></td><td>${esc(p.agreedOn)}</td><td>${esc(p.eligibleOn)}${p.status === 'waiting' ? `<div class="muted">${p.daysLeft} day${p.daysLeft === 1 ? '' : 's'} left</div>` : ''}</td><td><span class="tag ${WAIT_STATUS[p.status][0]}">${WAIT_STATUS[p.status][1]}</span>${p.status === 'issued' ? ` <span class="muted">${esc(p.issuedOn || '')}</span>` : p.status === 'cancelled' ? ` <span class="muted">${esc(p.cancelledOn)}${p.cancelReason ? ', ' + esc(p.cancelReason) : ''}</span>` : ''}${p.note ? `<div class="muted">${esc(p.note)}</div>` : ''}</td><td>${p.draftId && ['drafting', 'issued'].includes(p.status) ? `<a class="btn small" href="#/draft/${esc(p.draftId)}">Open draft set</a>` : ''}${can && ['waiting', 'ready'].includes(p.status) ? `<button class="btn small ${p.status === 'ready' ? 'primary' : ''}" data-wait="issue" data-id="${esc(p.id)}">Prepare to issue</button> <a class="btn small" href="#/waiting?edit=${encodeURIComponent(p.id)}">Edit</a> <button class="btn small danger" data-wait="cancel" data-id="${esc(p.id)}">Cancel</button>` : ''}</td></tr>`;
+  const table = (list) => `<table><thead><tr><th>Person</th><th>Promised</th><th>Agreed</th><th>Can be issued from</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table>`;
+  return `<div class="head"><h1>Equity in waiting</h1></div>
+  <p class="muted">Equity you have agreed to give someone who is still inside a waiting period, such as an advisor in their first three months. It is <b>not issued</b>: it is left out of the cap table, the ledger and the holder portal until you issue it.</p>
+  <div class="kpis">${kpi('People waiting', new Set(open.map(p => p.holderId)).size)}${kpi('Promised, not issued', num(sum.total))}${kpi('Ready to issue', sum.ready)}</div>
+  ${sum.short.map(s => `<p class="card error" role="alert">${esc(s.name)} has ${num(s.available)} left to grant, but ${num(s.want)} are promised from it. Increase the plan before issuing them all.</p>`).join('')}
+  <section class="card scroll">${open.length ? table(open) : '<p class="muted">Nobody is waiting for equity.</p>'}</section>
+  ${can ? `<details class="card" ${e || !all.length ? 'open' : ''}><summary>${e ? `Edit the promise to ${holderName(e.holderId)}` : 'Add equity in waiting'}</summary>${data.stakeholders.length ? '' : '<p class="muted">Add the person under <a href="#/stakeholders">Stakeholders</a> first.</p>'}<form class="grid-form" data-form="wait-save" data-id="${v('id', '')}">
+    <label>Person<select name="holderId" required><option value="">Choose…</option>${sel(data.stakeholders, e?.holderId)}</select></label>
+    <label>What they will get<select name="form"><option value="options"${e?.form === 'shares' ? '' : ' selected'}>Options (NSO)</option><option value="shares"${e?.form === 'shares' ? ' selected' : ''}>Shares (restricted stock)</option></select></label>
+    <label>How many<input name="shares" type="number" min="1" step="1" value="${v('shares', '')}" required></label>
+    <label>Equity plan <span class="muted">(for options)</span><select name="poolId">${sel(data.pools, e?.poolId) || '<option value="">No plan yet</option>'}</select></label>
+    <label>Share class <span class="muted">(for shares)</span><select name="classId">${sel(data.classes, e?.classId)}</select></label>
+    <label>Date of the agreement<input name="agreedOn" type="date" value="${v('agreedOn', today())}" required></label>
+    <label>Waiting period (months)<input name="waitMonths" type="number" min="0" step="1" value="${v('waitMonths', 3)}" required></label>
+    <label>Vesting months<input name="months" type="number" min="0" step="1" value="${v('months', 24)}" required></label>
+    <label>Cliff months<input name="cliffMonths" type="number" min="0" step="1" value="${v('cliffMonths', 3)}" required></label>
+    <label>Agreement <span class="muted">(optional)</span><input name="agreement" maxlength="200" value="${v('agreement', '')}" placeholder="e.g. Advisor agreement"></label>
+    <label>Note <span class="muted">(optional)</span><input name="note" maxlength="500" value="${v('note', '')}"></label>
+    <button class="btn primary">${e ? 'Save changes' : 'Add'}</button>${e ? ' <a class="btn" href="#/waiting">Stop editing</a>' : ''}</form>
+    <p class="muted">Vesting counts from the date of the agreement. The exercise price is set when you issue, from the 409A value in effect then.</p></details>` : ''}
+  ${closed.length ? `<details class="card scroll"><summary>Issued and cancelled (${closed.length})</summary>${table(closed)}</details>` : ''}`;
+}
+app.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-wait]'); if (!b || !user || !data || !storeCanWrite()) return;
+  const p = promisedEquity(data, today()).find(x => x.id === b.dataset.id), raw = (data.promised || []).find(x => x.id === b.dataset.id);
+  if (!p || !['waiting', 'ready'].includes(p.status)) return;
+  const who = data.stakeholders.find(s => s.id === p.holderId)?.name || 'this person';
+  if (b.dataset.wait === 'cancel') {
+    const reason = await promptDialog(`Cancel the promise to ${who}?`, { text: 'It stays in the history as cancelled. Check what the agreement says before you do this.', label: 'Reason (optional)', confirmLabel: 'Cancel the promise', cancelLabel: 'Keep it', danger: true });
+    if (reason === null) return;
+    raw.cancelledOn = today(); raw.cancelReason = reason.trim(); save(); render(); toast('Promise cancelled.'); return;
+  }
+  if (p.status === 'waiting' && !await confirmDialog(`${who} is still in the waiting period`, { text: `It ends on ${p.eligibleOn}. Prepare the equity now anyway?`, confirmLabel: 'Prepare anyway' })) return;
+  const f = fmvAt(data, today()), opt = p.form !== 'shares';
+  const price = await promptDialog(opt ? 'Exercise price per option' : 'Price paid per share', { text: f?.valid ? `The fair market value in effect is ${f.value} (${f.date}).` : 'No current 409A value is on record. Options should not be granted without one.', label: 'Price in dollars', type: 'number', value: f?.valid ? String(f.value) : '', required: true, requiredMessage: 'Enter a price.', confirmLabel: 'Create draft set' });
+  if (price === null) return;
+  if (!(+price > 0)) return toast('Enter a price above zero.', 'error');
+  const set = promiseDraft(data, raw, { id: uid('draft'), price: +price });
+  drafts().push(set); raw.draftId = set.id; save(); go('draft/' + set.id); toast('Draft set created. Approve it, then issue it to the ledger.');
+});
 function draftSet(id) {
   const s = drafts().find(x => x.id === id); if (!s) return '<p>Draft set not found. <a href="#/issue">Back to Issue equity</a></p>';
   const editable = s.status === 'draft';
@@ -1135,7 +1186,7 @@ function draftSet(id) {
   <p class="muted"><a href="#/issue">‹ All draft sets</a> · ${opt ? 'Options' : 'Shares'} · ${s.rows.length} row${s.rows.length === 1 ? '' : 's'}${s.issuedOn ? ' · issued ' + s.issuedOn : ''}</p>
   ${rowForm}
   <section class="card scroll"><h2>Securities in this set</h2><table><thead><tr><th>Stakeholder</th><th>${opt ? 'Plan' : 'Class'}</th><th class="r">Quantity</th><th class="r">${opt ? 'Exercise price' : 'Price'}</th>${opt ? '<th>Vesting</th>' : '<th class="r">Cash paid</th>'}<th></th></tr></thead><tbody>
-  ${s.rows.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(opt ? data.pools.find(p => p.id === r.poolId)?.name || '?' : clsName(r.classId))}</td><td class="r">${num(r.shares)}</td><td class="r">${price(opt ? r.strike : r.price)}</td>${opt ? `<td>${r.optionType}, ${r.months} months, ${r.cliffMonths}-month cliff, from ${r.vestStart}</td>` : `<td class="r">${money(r.shares * r.price, 2)}</td>`}<td>${editable ? `<button class="btn ghost small" data-act="dr-delrow" data-id="${s.id}" data-i="${i}" aria-label="Remove row ${i + 1}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No rows yet.</td></tr>'}
+  ${s.rows.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(opt ? data.pools.find(p => p.id === r.poolId)?.name || '?' : clsName(r.classId))}${r.restricted ? `<div class="muted">vests over ${r.restricted.months} months, ${r.restricted.cliffMonths}-month cliff, from ${esc(r.restricted.vestStart)}</div>` : ''}</td><td class="r">${num(r.shares)}</td><td class="r">${price(opt ? r.strike : r.price)}</td>${opt ? `<td>${r.optionType}, ${r.months} months, ${r.cliffMonths}-month cliff, from ${r.vestStart}</td>` : `<td class="r">${money(r.shares * r.price, 2)}</td>`}<td>${editable ? `<button class="btn ghost small" data-act="dr-delrow" data-id="${s.id}" data-i="${i}" aria-label="Remove row ${i + 1}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No rows yet.</td></tr>'}
   </tbody></table></section>
   ${s.status !== 'issued' ? `<section class="card"><h2>Checks</h2>${problems.length ? `<ul class="issues">${problems.map(p => `<li class="error"><b>error</b> ${esc(p)}</li>`).join('')}</ul>` : '<p>Everything in this set checks out against authorized shares and plan availability.</p>'}</section>` : ''}
   ${impact ? `<section class="card scroll"><h2>Ownership impact (fully diluted)</h2><table><thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">After</th></tr></thead><tbody>${impact.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td class="r">${pct(h.before)}</td><td class="r">${pct(h.after)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Fully diluted shares</td><td class="r">${num(impact.fdBefore)}</td><td class="r">${num(impact.fdAfter)}</td></tr></tfoot></table></section>` : ''}
@@ -1222,6 +1273,7 @@ function stakeholder(id) {
   <section class="card"><h2>Share certificates</h2>${certTable(certs)}</section>
   <section class="card"><h2>Option grants</h2>${grantTable(grants)}</section>
   ${safes.length ? `<section class="card"><h2>SAFEs &amp; notes</h2>${safeTable(safes)}</section>` : ''}
+  ${promisedEquity(data, today()).filter(p => p.holderId === id && isOpenPromise(p)).map(p => `<section class="card"><h2>Equity in waiting</h2><p>${waitWhat(p)} promised on ${esc(p.agreedOn)}, <b>not issued</b>. ${p.status === 'waiting' ? `The waiting period ends on ${esc(p.eligibleOn)}.` : p.status === 'ready' ? 'The waiting period is over.' : 'A draft set is open.'} <a href="#/waiting">Manage</a></p></section>`).join('')}
   ${certs.length + grants.length + safes.length ? `<section class="card"><h2>Documents</h2><div class="row">${docBtns('cert', certs)} ${docBtns('grant', grants)} ${docBtns('safe', safes)}</div><p class="muted">Each opens a printable copy in a new tab.</p></section>` : ''}
   <details class="card"><summary>Edit details</summary><form class="grid-form" data-form="sh-edit" data-id="${s.id}">${stakeholderFields(s)}<button class="btn primary">Save</button></form></details>
   <details class="card"><summary>Access, merge and delete</summary>
@@ -2628,6 +2680,15 @@ app.addEventListener('submit', async (ev) => {
     }
     case 'comp-input': return;
     case 'fmv-add': try { recordFmv(data, { type: d.type, value: d.value, date: d.date, appraiser: d.appraiser, reportDate: d.reportDate, note: d.source, id: uid('fmv'), by: user.email, recordedAt: new Date().toISOString() }); } catch (e) { return err(e.message); } save(); break;
+    case 'wait-save': {
+      const p = { holderId: d.holderId, form: d.form === 'shares' ? 'shares' : 'options', shares: +d.shares, agreedOn: d.agreedOn, waitMonths: +d.waitMonths, months: +d.months, cliffMonths: +d.cliffMonths, every: 1, agreement: (d.agreement || '').trim(), note: (d.note || '').trim() };
+      if (p.form === 'shares') p.classId = d.classId; else p.poolId = d.poolId;
+      const problem = checkPromise(data, p); if (problem) return alert(problem);
+      const list = data.promised || (data.promised = []), i = list.findIndex(x => x.id === f.dataset.id);
+      if (f.dataset.id && (i < 0 || !['waiting', 'ready'].includes(promisedEquity(data, today())[i].status))) return alert('This promise can no longer be edited.');
+      if (i >= 0) list[i] = { id: list[i].id, created: list[i].created, by: list[i].by, ...p }; else list.push({ id: uid('prm'), created: new Date().toISOString(), by: user.email, ...p });
+      save(); toast(i >= 0 ? 'Saved.' : 'Added to equity in waiting.'); if (i >= 0) { go('waiting'); return; } break;
+    }
     case 'dr-new': {
       const s = { id: uid('draft'), name: d.name.trim(), kind: d.kind === 'shares' ? 'shares' : 'options', status: 'draft', rows: [], created: new Date().toISOString(), updated: new Date().toISOString() };
       drafts().push(s); save(); go('draft/' + s.id); return;

@@ -43,7 +43,8 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
 
 - **Cap table and ledger:** issue shares, grant awards, exercise, transfer, cancel, terminate and
   record SAFEs and convertible notes. See ownership by holder and by class, outstanding and fully
-  diluted, as of any date. Prepare issuances as draft sets and issue them in one step. Numbered share
+  diluted, as of any date. Prepare issuances as draft sets and issue them in one step. Track equity
+  promised to people still in a waiting period, such as new advisors, apart from what is issued. Numbered share
   certificates, with surrender and reissue.
 - **Valuation workbench:** draft estimates of common stock value (option-pricing backsolve from the
   latest priced round, probability-weighted scenarios, a hybrid, Finnerty and Chaffe marketability

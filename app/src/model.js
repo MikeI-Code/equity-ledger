@@ -930,7 +930,8 @@ export function qsbsStatus(data, state, { grossAssets = 0, cCorp = true } = {}) 
 // Which ledger entries name a stakeholder (as holder, buyer or SAFE holder).
 export function stakeholderRefs(data, id) {
   return data.ledger.filter(t => t.holderId === id || t.toHolderId === id).length
-    + (data.drafts || []).reduce((a, s) => a + s.rows.filter(r => r.holderId === id).length, 0);
+    + (data.drafts || []).reduce((a, s) => a + s.rows.filter(r => r.holderId === id).length, 0)
+    + (data.promised || []).filter(p => p.holderId === id).length;
 }
 // Invite / access status, shown next to each stakeholder.
 export function accessStatus(data, state, s) {
@@ -977,6 +978,7 @@ export function mergeStakeholders(data, keepId, dropId) {
     stakeholders: data.stakeholders.filter(s => s.id !== dropId).map(s => s.id === keepId ? merged : s),
     ledger: data.ledger.map(t => ({ ...t, ...(t.holderId ? { holderId: swap(t.holderId) } : {}), ...(t.toHolderId ? { toHolderId: swap(t.toHolderId) } : {}) })),
     drafts: (data.drafts || []).map(s => ({ ...s, rows: s.rows.map(r => ({ ...r, holderId: swap(r.holderId) })) })),
+    ...(data.promised ? { promised: data.promised.map(p => ({ ...p, holderId: swap(p.holderId) })) } : {}),
   };
 }
 
@@ -1066,6 +1068,7 @@ export function deadlines(data, state, { from = state.asOf, months = 12, lookBac
   }
   const ent = entityProfile(data, from);
   if (ent.agent.renewsOn) add(ent.agent.renewsOn, 'Registered agent plan renews', `Renews automatically 28 days before the incorporation anniversary (${ent.anniversary}).`, 'entity', 'filing');
+  for (const p of promisedEquity(data, from)) if (p.status === 'waiting' || p.status === 'ready') add(p.eligibleOn, `Equity in waiting: ${data.stakeholders.find(s => s.id === p.holderId)?.name || 'Unknown'}`, `The waiting period on ${p.shares.toLocaleString('en-US')} promised ${p.form === 'shares' ? 'shares' : 'options'} ends. Issue them or cancel the promise.`, 'waiting', 'people', true);
   for (const t of data.tasks || []) if (!t.done) add(t.date, t.title, 'Your task', 'deadlines', 'task');
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -1253,6 +1256,7 @@ export function nextSteps(data, state, { twoStepOn = true } = {}) {
   const errors = healthChecks(data, state).filter(i => i.level === 'error');
   if (errors.length) tasks.push({ id: 'health', title: `Fix ${errors.length} data problem${errors.length === 1 ? '' : 's'}`, text: errors[0].text, link: 'captable', action: 'Review data health' });
   for (const s of (data.drafts || []).filter(x => x.status !== 'issued')) tasks.push({ id: 'draft-' + s.id, title: `Finish draft set "${s.name}"`, text: s.status === 'approved' ? 'Approved and ready to issue to the ledger.' : `${s.rows.length} row${s.rows.length === 1 ? '' : 's'} waiting for approval.`, link: 'draft/' + s.id, action: 'Open draft' });
+  for (const p of promisedEquity(data, state.asOf).filter(x => x.status === 'ready')) tasks.push({ id: 'waiting-' + p.id, title: `Issue equity to ${data.stakeholders.find(s => s.id === p.holderId)?.name || 'Unknown'}`, text: `Their waiting period ended on ${p.eligibleOn}. ${p.shares.toLocaleString('en-US')} ${p.form === 'shares' ? 'shares' : 'options'} are promised and not yet issued.`, link: 'waiting', action: 'Review' });
   const reserved = state.pools.reduce((a, p) => a + p.reservedTotal, 0);
   if (!reserved) tasks.push({ id: 'plan', title: 'Get ready to hire your first employee', text: 'Set aside an option plan reserve so you can grant options to new hires.', link: 'settings', action: 'Set up a plan' });
   const noEmail = data.stakeholders.filter(s => !s.email).length;
@@ -1318,10 +1322,54 @@ export function checkDraftSet(data, set) {
   return issues;
 }
 
+// ---------- Equity in waiting ----------
+// Equity a company has agreed to give someone who has not finished a waiting period yet, such as an advisor in the first
+// three months. It is a promise and not a security: nothing here reaches the ledger, the cap table or the option pool
+// until it is issued through a draft set.
+// data.promised = [{ id, holderId, form: 'options'|'shares', shares, agreedOn, waitMonths, poolId | classId,
+//   months, cliffMonths, every, agreement, note, draftId?, cancelledOn?, cancelReason? }]
+// status: waiting (inside the period) | ready (period over) | drafting (in an open draft set) | issued | cancelled.
+// It is worked out from the draft set, so deleting the draft or its row puts the promise back.
+export function promisedEquity(data, asOf = todayLocal()) {
+  return (data.promised || []).map(p => {
+    const eligibleOn = addMonths(p.agreedOn, p.waitMonths || 0);
+    const set = p.draftId && (data.drafts || []).find(s => s.id === p.draftId && s.rows.some(r => r.promiseId === p.id));
+    const status = set?.status === 'issued' ? 'issued' : p.cancelledOn ? 'cancelled' : set ? 'drafting' : eligibleOn <= asOf ? 'ready' : 'waiting';
+    return { ...p, eligibleOn, status, daysLeft: Math.max(0, Math.round((Date.parse(eligibleOn) - Date.parse(asOf)) / 86400000)), issuedOn: status === 'issued' ? set.issuedOn : '' };
+  });
+}
+export const isOpenPromise = (p) => ['waiting', 'ready', 'drafting'].includes(p.status);
+// Totals for open promises, and plans that could not cover them all.
+export function promisedSummary(data, state) {
+  const open = promisedEquity(data, state.asOf).filter(isOpenPromise);
+  const sum = (l) => l.reduce((a, p) => a + p.shares, 0), short = [];
+  for (const pool of state.pools) { const want = sum(open.filter(p => p.form !== 'shares' && p.poolId === pool.id)); if (want > pool.available) short.push({ poolId: pool.id, name: pool.name, want, available: Math.max(0, pool.available) }); }
+  return { open, total: sum(open), ready: open.filter(p => p.status === 'ready').length, short };
+}
+export function checkPromise(data, p) {
+  if (!data.stakeholders.some(s => s.id === p.holderId)) return 'Choose a stakeholder.';
+  if (!Number.isInteger(p.shares) || p.shares < 1) return 'Enter a whole number of shares or options.';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(p.agreedOn || '')) return 'Enter the date of the agreement.';
+  if (!Number.isInteger(p.waitMonths) || p.waitMonths < 0) return 'Enter the waiting period in whole months.';
+  if (!Number.isInteger(p.months) || p.months < 0 || (p.form !== 'shares' && !p.months)) return 'Enter the vesting length in months.';
+  if (!Number.isInteger(p.cliffMonths) || p.cliffMonths < 0 || p.cliffMonths > p.months) return "The cliff can't be longer than the vesting.";
+  if (p.form === 'shares' ? !data.classes.some(c => c.id === p.classId) : !data.pools.some(x => x.id === p.poolId)) return p.form === 'shares' ? 'Choose a share class.' : 'Choose an equity plan. Set one up under Settings first if there is none.';
+  return '';
+}
+// The draft set that issues one promise. Vesting counts from the agreement, so time already served is not lost. `price` is
+// the exercise price of options or the price paid per share.
+export function promiseDraft(data, p, { id, price, at = new Date().toISOString() }) {
+  const vest = { vestStart: p.agreedOn, months: p.months, cliffMonths: p.cliffMonths || 0, every: p.every || 1 };
+  const row = { holderId: p.holderId, shares: p.shares, promiseId: p.id, ...(p.form === 'shares'
+    ? { classId: p.classId, price, ...(p.months ? { restricted: vest } : {}) }
+    : { poolId: p.poolId, strike: price, optionType: 'NSO', ...vest }) };
+  return { id, name: `Equity for ${data.stakeholders.find(s => s.id === p.holderId)?.name || 'Unknown'}`, kind: p.form === 'shares' ? 'shares' : 'options', status: 'draft', rows: [row], created: at, updated: at };
+}
+
 export function draftSetEntries(data, set, date) {
   let n = data.ledger.filter(t => t.type === 'grant').length;
   return set.rows.map(r => set.kind === 'shares'
-    ? { type: 'issue', date, holderId: r.holderId, classId: r.classId, shares: r.shares, price: r.price, draftSet: set.id, note: set.name }
+    ? { type: 'issue', date, holderId: r.holderId, classId: r.classId, shares: r.shares, price: r.price, ...(r.restricted ? { restricted: r.restricted } : {}), draftSet: set.id, note: set.name }
     : { type: 'grant', date, label: 'ES-' + (++n), holderId: r.holderId, poolId: r.poolId, optionType: r.optionType || 'ISO', shares: r.shares, strike: r.strike, vestStart: r.vestStart || date, months: r.months, cliffMonths: r.cliffMonths || 0, every: r.every || 1, draftSet: set.id, note: set.name });
 }
 
