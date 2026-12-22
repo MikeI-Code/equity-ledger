@@ -261,3 +261,10 @@ idempotency, encrypted files, list filtering, long-poll, with a fake SignuDoc an
 rendering of every template with field placement inside page bounds, webhook signature checks (valid,
 tampered, stale, rotation), `applySignuDoc` / `data.signatures`, and the bridge guards. It has not been run
 against a live SignuDoc install.
+
+## Sending an uploaded PDF
+
+Any PDF under **Documents > Uploaded documents** has **Send for signature**: add the signers, click the page where each
+one signs, dates or initials, then send. The boxes are placed in Equity Ledger and go to SignuDoc with the file (20 MB at
+most). **Email each signer a link** needs an email provider set up in SignuDoc, and signers need to be able to open
+SignuDoc's address. Signing on screen needs neither provider nor email.
