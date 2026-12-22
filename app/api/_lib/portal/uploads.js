@@ -113,5 +113,5 @@ export async function decideUpload(accounts, keys, companyId, userId, id, { deci
     throw new PortalError(409, 'not_pending', `This file was already ${cur?.status || 'removed'}.`);
   }
   await accounts.addAudit({ companyId, userId, action: `portal.upload_${decision}`, detail: { uploadId: row.id, personId: row.personId, ...(documentId ? { documentId } : {}) }, at: now });
-  return { id: row.id, status: decision, documentId };
+  return { id: row.id, status: decision, documentId, email: rec.email };
 }

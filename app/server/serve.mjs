@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { handleSign, toRequest, sendResponse } from '../api/_lib/bridge.js';
 import { handlePortal } from '../api/_lib/portal.js';
 import { handleAccount, assertAccountConfig } from '../api/_lib/accounts.js';
+import { sharedNotifier } from '../api/_lib/notify.js';
 import { handleMcp } from '../api/_lib/mcp.js';
 import { handlePackagePublic } from '../api/_lib/packagesPublic.js';
 import { createPublicPortal, publicPortalConfig } from './public-portal.mjs';
@@ -61,3 +62,9 @@ http.createServer(async (req, res) => {
 
 if (publicPortal) createPublicPortal({ root, env: process.env, origin: publicPortal.origin })
   .listen(publicPortal.port, '127.0.0.1', () => console.log(`Holder portal only (${publicPortal.origin}) on http://127.0.0.1:${publicPortal.port}`));
+
+// Send any notification still being held before a restart ends the process.
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => {
+  await Promise.race([sharedNotifier(process.env)?.flush(), new Promise((r) => setTimeout(r, 15000))]).catch(() => {});
+  process.exit(0);
+});

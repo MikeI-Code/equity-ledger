@@ -7,6 +7,7 @@
 // Env: PORTAL_ADMIN_TOKEN (for the token path), DATABASE_URL (Postgres; otherwise a local JSON
 // file), PORTAL_DATA_FILE, PORTAL_URL / APP_ORIGIN (links and allowed origins), PORTAL_DEV_COOKIES=1
 // (drop "Secure" for plain-http development off localhost), plus SIGNUDOC_* for "Sign here" (see bridge.js).
+import { sharedNotifier } from './notify.js';
 import { createStore } from './portal/store.js';
 import { safeEqual } from './portal/crypto.js';
 import * as svc from './portal/service.js';
@@ -102,9 +103,14 @@ async function uploadContext(env, accountsGiven, session) {
 }
 const headerText = (req, name) => { try { return decodeURIComponent(req.headers.get(name) || ''); } catch { throw new PortalError(400, 'invalid_request', `Bad ${name} header.`); } };
 
+// Queues an email about something that has already happened, so a problem here is only logged.
+async function tell(notify, fn) {
+  if (notify) try { await fn(notify); } catch (e) { console.error('[email] not queued:', e.message); }
+}
+
 const AUTH_PATHS = new Set(['/login', '/invite/accept', '/invite/inspect']);
 
-export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now() } = {}) {
+export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now(), notify = sharedNotifier(env) } = {}) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/portal/, '').replace(/\/+$/, '') || '/';
   const m = req.method;
@@ -135,7 +141,11 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         const acc = accounts || await createAccountStore(env), keys = loadKeys(env);
         if (path === '/admin/uploads' && m === 'GET') return json(200, { uploads: await up.listForReview(acc, keys, scope.companyId) });
         const um = path.match(/^\/admin\/uploads\/([A-Za-z0-9_-]{1,80})\/(file|decide)$/);
-        if (um && um[2] === 'decide' && m === 'POST') return json(200, await up.decideUpload(acc, keys, scope.companyId, scope.userId, um[1], data, now));
+        if (um && um[2] === 'decide' && m === 'POST') {
+          const { email, ...done } = await up.decideUpload(acc, keys, scope.companyId, scope.userId, um[1], data, now);
+          if (email) await tell(notify, async (n) => n.uploadReviewed(await acc.getCompany(scope.companyId), email, done.status));
+          return json(200, done);
+        }
         if (um && um[2] === 'file' && m === 'GET') {
           const f = await up.reviewFile(acc, keys, scope.companyId, um[1]);
           return new Response(f.bytes, { status: 200, headers: { 'content-type': f.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.filename).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}` } });
@@ -143,7 +153,14 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         return err(404, 'not_found', 'No such route.');
       }
       const dm = path.match(/^\/requests\/([^/]+)\/decide$/);
-      if (dm && m === 'POST') return json(200, { request: await svc.decideRequest(store, decodeURIComponent(dm[1]), data, now, scope) });
+      if (dm && m === 'POST') {
+        const request = await svc.decideRequest(store, decodeURIComponent(dm[1]), data, now, scope);
+        await tell(notify, async (n) => {
+          const email = await svc.holderEmail(store, request.holderId), company = scope.companyId && await (accounts || await createAccountStore(env)).getCompany(scope.companyId);
+          if (email && company) n.exerciseAnswered(company, email);
+        });
+        return json(200, { request });
+      }
     }
 
     // ---------- holder: no session yet ----------
@@ -187,10 +204,19 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (wm) return json(200, await up.withdrawUpload(ctx.accounts, ctx.keys, ctx.companyId, session, wm[1], now));
       await up.checkRoom(ctx.accounts, ctx.companyId, session);
       const filename = headerText(req, 'x-file-name'), note = headerText(req, 'x-file-note');
-      return json(200, { upload: await up.createUpload(ctx.accounts, ctx.keys, ctx.companyId, session, { bytes: await up.readCapped(req, up.MAX_UPLOAD_BYTES), filename, note }, now) });
+      const upload = await up.createUpload(ctx.accounts, ctx.keys, ctx.companyId, session, { bytes: await up.readCapped(req, up.MAX_UPLOAD_BYTES), filename, note }, now);
+      await tell(notify, (n) => n.uploadReceived(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email }));
+      return json(200, { upload });
     }
     if (session?.guest && /^\/(requests|sign)(\/|$)/.test(path)) return err(403, 'forbidden', 'Your access is for sending documents only.');
-    if (path === '/requests' && m === 'POST') return json(200, { request: await svc.createExerciseRequest(store, needSession(), data, now) });
+    if (path === '/requests' && m === 'POST') {
+      const request = await svc.createExerciseRequest(store, needSession(), data, now);
+      await tell(notify, async (n) => {
+        const ctx = await uploadContext(env, accounts, session);
+        if (ctx) n.exerciseAsked(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email });
+      });
+      return json(200, { request });
+    }
     const cm = path.match(/^\/requests\/([^/]+)\/cancel$/);
     if (cm && m === 'POST') return json(200, { request: await svc.cancelExerciseRequest(store, needSession(), decodeURIComponent(cm[1]), now) });
 

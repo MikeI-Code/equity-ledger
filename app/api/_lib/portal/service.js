@@ -233,6 +233,10 @@ export async function holderOwnsEnvelope(store, session, envelopeId) {
   return (rec?.snapshot?.signatures || []).some(s => s.envelopeId === envelopeId && s.signers?.some(x => x.mine));
 }
 
+export async function holderEmail(store, holderId) {
+  return (await store.list('accounts')).map(r => r.value).find(a => a.holderId === holderId)?.email || '';
+}
+
 // ---------- exercise requests ----------
 export async function createExerciseRequest(store, session, { grantId, shares, note }, now = Date.now()) {
   const rec = await store.get('snapshots', session.holderId);

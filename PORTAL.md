@@ -101,6 +101,22 @@ only send files, and see only what they sent.
 | `POST /guests` | owner, admin | `{name, email}`: invite a contributor |
 | `GET /admin/uploads`, `GET /admin/uploads/:id/file`, `POST /admin/uploads/:id/decide` | owner, admin (account session) | list, download, `{decision: accepted or declined, note}` |
 
+## Email notifications (Amazon SES)
+
+Off until all four are set: `EMAIL_FROM` (an address SES may send from), `SES_REGION`, `SES_ACCESS_KEY_ID` and
+`SES_SECRET_ACCESS_KEY`. Give the key only `ses:SendEmail`, limited to that address. Optional: `EMAIL_REPLY_TO`, and
+`EMAIL_APP_URL` for links to the app (otherwise the first `APP_ORIGIN`).
+
+| When | Who is emailed |
+| --- | --- |
+| Someone sends in documents, or asks to exercise | the company's owners and admins |
+| You accept or decline a document | the person who sent it |
+| You answer an exercise request | the holder |
+
+Emails name the person and the company and link to the page. They leave out file names, notes, share numbers and prices.
+Events for the same reader within a minute go out as one email. If an email fails, the server logs it and the action
+still succeeds; it is not retried.
+
 ## A public portal, with the app kept private
 
 `server/serve.mjs` can serve the holder portal by itself on a second local port, so holders reach it from the internet
