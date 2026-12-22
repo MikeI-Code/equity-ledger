@@ -269,7 +269,18 @@ const closePops = (except) => document.querySelectorAll('details.pop[open]').for
 
 // ---------- one-time document listeners ----------
 let installed = false;
+// Every build gives its files new names. A page opened before an update can ask for a file that is gone; the browser's own
+// message ("Failed to fetch dynamically imported module") says nothing useful, so it is replaced wherever it is shown.
+// The page is not reloaded for the person: they may have unsaved work open.
+export const STALE_PAGE = 'Part of Equity Ledger could not load, most likely because it was updated after you opened this page. Reload the page, then try again.';
+export function onStalePage(ev) {
+  const e = ev.payload;
+  try { if (e) e.message = STALE_PAGE; } catch { /* a read-only message keeps its text; the notice below still shows */ }
+  toast(STALE_PAGE, 'error', 20000);
+}
+
 export function installUi() {
+  window.addEventListener('vite:preloadError', onStalePage);
   if (installed) return; installed = true;
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ui]');

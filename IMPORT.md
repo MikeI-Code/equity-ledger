@@ -83,7 +83,7 @@ final Apply happens in your browser; nothing is saved or changed before then.
 2. **Detect the type.** A weighted-signal classifier picks one of: EIN notice (CP 575), EIN verification (147C),
    registered agent designation or change, certificate of incorporation, certificate of amendment or restatement,
    Delaware franchise tax report or notice, bylaws, board or stockholder consent, restricted or founder stock purchase
-   agreement, 83(b) election, YC post-money SAFE, or unrecognised. The type can be changed in the drawer, and the
+   agreement, 83(b) election, YC post-money SAFE, FAST advisor agreement, or unrecognised. The type can be changed in the drawer, and the
    fields are re-read.
 3. **Review the fields.** Each field shows its value (editable), a confidence, and the exact sentence it was read from.
    Low confidence rows are highlighted. A value you edit is marked as yours.
@@ -107,6 +107,14 @@ final Apply happens in your browser; nothing is saved or changed before then.
 | Stock purchase agreement | a stock issuance with vesting and repurchase option (flags a duplicate) |
 | 83(b) election | an election record linked to the grant or purchase (flags share or price mismatches). The taxpayer ID is never read |
 | SAFE | a SAFE with amount, valuation cap and discount (the form prints the discount rate as 100 minus the discount, which is allowed for) |
+| FAST advisor agreement | the advisor as a stakeholder and their shares or options as equity in waiting, never a ledger entry |
+
+A FAST (Founder Advisor Standard Template) made and signed on Skala is one PDF: the key terms, usually a stock purchase
+agreement, and SignWell's audit report as the last page. The effective date is the later signature in that report; it is
+left empty unless the report shows both sides signed. An advisor is matched by name or email address. Importing the same
+agreement again adds nothing. The audit report is read as text: the import does not prove that the PDF or its signatures
+are genuine, and SignWell's PDFs carry no digital seal to check. If the file holds a signed stock purchase agreement, a
+note asks you to settle with counsel whether the shares were already sold.
 
 ## Where the files are kept
 

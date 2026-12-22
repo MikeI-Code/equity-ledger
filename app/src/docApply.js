@@ -3,7 +3,7 @@
 //
 //   proposeChanges(type, fields, data, { filename })  PURE. Reads the company data, changes nothing, returns
 //        { items, warnings } where each item is one proposed change: profile updates, share classes, stakeholders,
-//        draft issuance sets, ledger entries, 83(b) marks, deadlines, valuations, signatories. An item that clashes
+//        draft issuance sets, equity in waiting, ledger entries, 83(b) marks, deadlines, valuations, signatories. An item that clashes
 //        with what the company already has carries a `conflict` and is off by default; an item that cannot be
 //        applied carries `blocked` with the reason.
 //   applyChanges(data, proposal, { selected, confirmed, by, filename, docId })  mutates `data`. It refuses to run
@@ -12,7 +12,7 @@
 // Ledger-changing items (an issue, a SAFE, a plan reserve) are marked `ledger: true`: the UI lists them separately and
 // asks for an explicit confirmation before applying, the same way the OCF importer does. A consent's stock issuances and
 // option grants never touch the ledger at all: they become draft issuance sets, reviewed and approved on Issue equity.
-import { deriveState, uid, normalizeData } from './model.js';
+import { deriveState, uid, normalizeData, promisedEquity, isOpenPromise, checkPromise } from './model.js';
 import { recordDecision } from './decisions.js';
 import { resolutionRecord } from './conflicts.js';
 
@@ -248,11 +248,43 @@ function goodStandingItems(f, data, items) {
   const status = val(f, 'status');
   if (has(status) && !/^(?:good standing|active|current|in existence)$/i.test(status)) items.push(checkItem('certStatus', 'Not in good standing', `The certificate gives the status "${status}". Check with the state before relying on it.`));
 }
+// A FAST advisor agreement. The equity is agreed but still needs board approval, so it is proposed as equity in waiting and
+// never as an issuance: it reaches the ledger through a draft set once the waiting period is over.
+function fastItems(f, data, items, warnings) {
+  const who = val(f, 'advisor'), email = String(val(f, 'advisorEmail') || '').trim().toLowerCase(), date = val(f, 'date'), shares = +val(f, 'shares');
+  const co = val(f, 'company');
+  if (has(co) && has(data.company?.name) && entityKey(co) !== entityKey(data.company.name)) items.push(checkItem('fastCompany', 'Company name differs', `The agreement is with "${co}" but this company is "${data.company.name}". Check that it is the right company.`));
+  if (!has(who)) { warnings.push('The advisor is needed to propose any change.'); return; }
+  const byEmail = email && (data.stakeholders || []).find((s) => String(s.email || '').trim().toLowerCase() === email);
+  const known = findHolder(data, who) || byEmail || null, name = known ? known.name : who;
+  if (known && norm(known.name) !== norm(who)) warnings.push(`${who} is on record as ${known.name} (same email address), so that stakeholder is used.`);
+  holderRef(data, name, items, { relationship: 'advisor', email });
+  const form = String(val(f, 'equityForm') || 'Restricted stock'), options = /option/i.test(form);
+  if (!(shares > 0) || !(options || /stock|share/i.test(form))) { warnings.push('No shares or options were read, so no equity in waiting is proposed.'); return; }
+  if (!dateOk(date)) { warnings.push('The date both sides had signed is needed before equity in waiting can be proposed. Fill it in above.'); return; }
+
+  const cname = val(f, 'class') || 'Common Stock', cls = findClass(data, cname) || (/common/i.test(cname) ? commonClass(data) : null), pool = (data.pools || [])[0];
+  const months = has(val(f, 'vestingMonths')) ? +val(f, 'vestingMonths') : 0, cliffMonths = has(val(f, 'vestingCliff')) ? +val(f, 'vestingCliff') : 0;
+  const accel = ['single', 'double'].includes(val(f, 'accelerationType')) ? { acceleration: val(f, 'accelerationType'), accelPct: has(val(f, 'accelerationPct')) ? +val(f, 'accelerationPct') : 100 } : {};
+  const note = [has(val(f, 'price')) ? `${money(val(f, 'price'))} per share` : '', accel.acceleration === 'single' ? `${accel.accelPct}% of unvested shares vest on a change of control` : '', has(val(f, 'signingId')) ? `SignWell document ${val(f, 'signingId')}` : ''].filter(Boolean).join('. ');
+  const promise = { form: options ? 'options' : 'shares', shares, agreedOn: date, waitMonths: cliffMonths, months, cliffMonths, every: has(val(f, 'vestingEvery')) ? +val(f, 'vestingEvery') : 1, ...(options ? { poolId: pool?.id } : { classId: cls?.id }), ...accel, agreement: 'FAST advisor agreement', note };
+  const mine = known ? promisedEquity(data).filter((p) => p.holderId === known.id && p.status !== 'cancelled') : [];
+  const same = mine.find((p) => p.form === promise.form && p.shares === shares && p.agreedOn === date), open = mine.find((p) => p !== same && isOpenPromise(p));
+  const inLedger = known && (data.ledger || []).find((e) => (e.type === 'issue' || e.type === 'grant') && e.holderId === known.id && +e.shares === shares);
+  const problem = checkPromise({ ...data, stakeholders: [{ id: '_' }] }, { ...promise, holderId: '_' });
+  const blocked = same ? null : inLedger ? `${count(shares)} for ${name} are already in the ledger (${inLedger.date}).` : open ? `${name} already has ${count(open.shares)} in Equity in waiting. Change or cancel that entry there if this agreement replaces it.` : problem || null;
+  items.push(makeItem('promise', norm(name), { label: `Add ${count(shares)} ${options ? 'options' : `${cls?.name || cname} shares`} for ${name} to Equity in waiting`, same: !!same, blocked,
+    detail: `Agreed ${date}${cliffMonths ? `, ${cliffMonths}-month wait` : ''}; ${months ? `vests over ${months} months${cliffMonths ? ` with a ${cliffMonths}-month cliff` : ''}` : 'no vesting'}${accel.acceleration === 'single' ? '; vests on a change of control' : ''}. Not on the cap table until it is issued.`, op: { op: 'addPromise', holderName: name, promise } }));
+  if (val(f, 'includesPurchaseAgreement')) {
+    const by = new Date(Date.parse(date) + 30 * 86400000).toISOString().slice(0, 10);
+    items.push(makeItem('check', 'fastPurchase', { label: 'It includes a signed stock purchase agreement', op: null, defaultOn: false, checkOnly: true, detail: `This import issues no stock: the shares wait until you issue them. But the purchase agreement in the same file is already signed and says the company sells the shares, effective ${date}. If they legally passed on that date, the 83(b) election was due by ${by}, whatever date is recorded here. Settle this with your counsel before you issue.` }));
+  }
+}
 const MAPPERS = {
   ein_notice: einItems, ein_verification: einItems, agent_designation: agentItems,
   annual_report: annualReportItems, good_standing: goodStandingItems,
   charter: (f, d, i, w, o) => { charterItems(f, d, i, 'charter'); agentItems(f, d, i); }, charter_amendment: (f, d, i, w, o) => { charterItems(f, d, i, 'charter_amendment'); agentItems(f, d, i); },
-  franchise_tax: franchiseItems, bylaws: bylawsItems, written_consent: consentItems, stock_purchase: purchaseItems, election_83b: election83bItems, safe: safeItems,
+  franchise_tax: franchiseItems, bylaws: bylawsItems, written_consent: consentItems, stock_purchase: purchaseItems, election_83b: election83bItems, safe: safeItems, fast_agreement: fastItems,
 };
 
 // -> { items, warnings }. Does not touch `data`.
@@ -263,7 +295,7 @@ export function proposeChanges(type, fields, data, { filename = '' } = {}) {
   if (!map) warnings.push('Nothing is proposed for an unrecognised document. It is kept with its text.');
   else if (!items.length) warnings.push('No changes could be proposed from these fields.');
   // stakeholders come first so rows can refer to them
-  const order = { stakeholder: 0, class: 1, pool: 2, director: 2.5, profile: 3, draft: 4, ledger: 5, election: 6, task: 7, fmv: 8, signatory: 9, check: 10 };
+  const order = { stakeholder: 0, class: 1, pool: 2, director: 2.5, profile: 3, draft: 4, promise: 4.5, ledger: 5, election: 6, task: 7, fmv: 8, signatory: 9, check: 10 };
   items.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9));
   return { type, items, warnings, conflicts: items.filter((i) => i.conflict).map((i) => ({ id: i.id, label: i.label, message: i.conflict })) };
 }
@@ -285,7 +317,7 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
   // every holder a chosen row refers to must exist already or be added by a chosen stakeholder item
   const willExist = new Set(chosen.filter((i) => i.kind === 'stakeholder').map((i) => norm(i.op.name)));
   for (const i of chosen) {
-    const names = i.kind === 'draft' ? i.op.rows.map((r) => r.holder) : i.kind === 'ledger' && i.op.entry.holderName ? [i.op.entry.holderName] : i.kind === 'director' ? [i.op.name] : [];
+    const names = i.kind === 'draft' ? i.op.rows.map((r) => r.holder) : i.kind === 'ledger' && i.op.entry.holderName ? [i.op.entry.holderName] : i.kind === 'director' ? [i.op.name] : i.kind === 'promise' ? [i.op.holderName] : [];
     for (const n of names) if (!findHolder(data, n) && !willExist.has(norm(n))) throw new Error(`"${i.label}" needs the stakeholder ${n}: select "Add stakeholder ${n}" too.`);
   }
   // a plan reserve needs a plan: an existing one or a chosen item that creates it
@@ -324,6 +356,11 @@ export function applyChanges(data, proposal, { selected = [], confirmed = false,
       : { holderId: holderId(r.holder), poolId: poolFor('')?.id, shares: r.shares, strike: r.strike, optionType: r.optionType, vestStart: o.when || '', months: 0, cliffMonths: 0, every: 1 });
     const set = { id: uid('draft'), name: o.name, kind: o.kind, status: 'draft', rows, created: stamp, updated: stamp, source: `Imported from ${o.filename || filename || 'a document'}` };
     (data.drafts || (data.drafts = [])).push(set); draftIds.push(set.id); done(i);
+  }
+  for (const i of byKind('promise')) {
+    const p = { ...i.op.promise, holderId: holderId(i.op.holderName) }, problem = checkPromise(data, p);
+    if (problem) throw new Error(`"${i.label}": ${problem}`);
+    (data.promised || (data.promised = [])).push({ id: uid('prm'), created: now, by, ...p, ...(docId ? { importedFrom: docId } : {}) }); done(i);
   }
   for (const i of byKind('ledger')) {
     const e = { ...i.op.entry };

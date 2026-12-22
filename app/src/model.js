@@ -1327,7 +1327,7 @@ export function checkDraftSet(data, set) {
 // three months. It is a promise and not a security: nothing here reaches the ledger, the cap table or the option pool
 // until it is issued through a draft set.
 // data.promised = [{ id, holderId, form: 'options'|'shares', shares, agreedOn, waitMonths, poolId | classId,
-//   months, cliffMonths, every, agreement, note, draftId?, cancelledOn?, cancelReason? }]
+//   months, cliffMonths, every, agreement, note, acceleration?, accelPct?, importedFrom?, draftId?, cancelledOn?, cancelReason? }]
 // status: waiting (inside the period) | ready (period over) | drafting (in an open draft set) | issued | cancelled.
 // It is worked out from the draft set, so deleting the draft or its row puts the promise back.
 export function promisedEquity(data, asOf = todayLocal()) {
@@ -1359,7 +1359,7 @@ export function checkPromise(data, p) {
 // The draft set that issues one promise. Vesting counts from the agreement, so time already served is not lost. `price` is
 // the exercise price of options or the price paid per share.
 export function promiseDraft(data, p, { id, price, at = new Date().toISOString() }) {
-  const vest = { vestStart: p.agreedOn, months: p.months, cliffMonths: p.cliffMonths || 0, every: p.every || 1 };
+  const vest = { vestStart: p.agreedOn, months: p.months, cliffMonths: p.cliffMonths || 0, every: p.every || 1, ...(p.acceleration ? { acceleration: p.acceleration, accelPct: p.accelPct } : {}) };
   const row = { holderId: p.holderId, shares: p.shares, promiseId: p.id, ...(p.form === 'shares'
     ? { classId: p.classId, price, ...(p.months ? { restricted: vest } : {}) }
     : { poolId: p.poolId, strike: price, optionType: 'NSO', ...vest }) };

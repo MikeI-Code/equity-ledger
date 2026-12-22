@@ -26,6 +26,7 @@ export const DOC_TYPES = {
   stock_purchase: 'Restricted or founder stock purchase agreement',
   election_83b: 'Section 83(b) election',
   safe: 'YC post-money SAFE',
+  fast_agreement: 'FAST advisor agreement (Founder Advisor Standard Template)',
   ss4: 'Form SS-4 (application for an EIN)',
   form_8821: 'Form 8821 (tax information authorization)',
   incorporator_consent: 'Action by written consent of the sole incorporator',
@@ -124,7 +125,9 @@ const SIGNALS = {
   franchise_tax: { min: 6, list: [[/\bis in good standing\b|certificate of (?:good standing|status|existence)/i, -5], [/statement of information|annual list of officers|biennial (?:report|statement)/i, -4], [/franchise tax/i, 3], [/annual (?:franchise tax )?report/i, 2], [/Division of Corporations/i, 1], [/State of Delaware/i, 1], [/\bFile Number\b/i, 1], [/(?:tax year|year ending|for the year)/i, 1], [/(?:amount|tax|balance) due/i, 1]] },
   bylaws: { min: 6, list: [[/\bBYLAWS OF\b/, 4], [/(?:amended and restated )?bylaws of [A-Z]/i, 3], [/Article [IVX]+\b/, 1], [/number of directors/i, 1], [/fiscal year/i, 1], [/Secretary/, 1], [/(?:Section|Sec\.) \d+\.\d+/, 1], [/certificate of (?:adoption|secretary)|adopted (?:by|as)/i, 1], [/written consent of the (?:board|stockholders)/i, -4], [/stock purchase agreement/i, -4], [/Simple Agreement for Future Equity/i, -4], [/\bconsent in lieu\b/i, -4]] },
   written_consent: { min: 5, list: [[/(?:unanimous )?written consent (?:in lieu of (?:a |the )?(?:special |annual )?meeting )?of the (?:board of directors|stockholders|sole stockholder|holders|directors)/i, 4], [/(?:action|actions) (?:taken )?by (?:unanimous )?written consent/i, 3], [/Section 141\(f\)|Section 228\b/i, 2], [/\bRESOLVED\b/, 2], [/\bWHEREAS\b/, 1], [/sole incorporator/i, -3], [/(?:stockholder|board|director)s?['’]?s? consent/i, 2]] },
-  stock_purchase: { min: 6, list: [[/(?:restricted |founder(?:s['’]?)? )?stock purchase agreement/i, 4], [/Repurchase Option|right to repurchase/i, 2], [/\bPurchaser\b/, 1], [/purchase price/i, 1], [/\bvest(?:s|ing|ed)?\b/i, 1], [/\bfounder\b/i, 1], [/Simple Agreement for Future Equity/i, -6]] },
+  fast_agreement: { min: 6, list: [[/\bThis Founder Advisor Standard Template\b|FOUNDER ADVISOR STANDARD TEMPLATE \d/i, 6], [/Advisor Commitment/i, 2], [/Advisor Compensation/i, 2], [/Equity Terms/i, 1], [/skala\.io\/fast/i, 2], [/Advisory Services/i, 1]] },
+  // a FAST often has its stock purchase agreement in the same file; that file is the FAST
+  stock_purchase: { min: 6, list: [[/\bThis Founder Advisor Standard Template\b/i, -12], [/(?:restricted |founder(?:s['’]?)? )?stock purchase agreement/i, 4], [/Repurchase Option|right to repurchase/i, 2], [/\bPurchaser\b/, 1], [/purchase price/i, 1], [/\bvest(?:s|ing|ed)?\b/i, 1], [/\bfounder\b/i, 1], [/Simple Agreement for Future Equity/i, -6]] },
   election_83b: { min: 6, list: [[/83\(b\)/, 4], [/election to include in gross income/i, 3], [/Internal Revenue Code/i, 1], [/taxpayer/i, 1], [/fair market value/i, 1], [/transferred/i, 1]] },
   ss4: { min: 6, list: [[/\bForm\s+SS-4\b/i, 3], [/Application for Employer Identification Number/i, 4], [/Responsible party/i, 2], [/Reason for applying/i, 2], [/Closing month of accounting year/i, 2], [/Type of entity/i, 1]] },
   form_8821: { min: 6, list: [[/Tax Information Authorization/i, 4], [/\bForm\s+8821\b/i, 3], [/\bAppointee\b/i, 1], [/Tax matters/i, 1], [/Taxpayer information/i, 1]] },
@@ -480,7 +483,7 @@ function extractAcceleration(t, c) {
   c.add('accelerationType', double ? 'double' : 'single', clause, 0.88);
   const pm = s.match(/(?:as to|of|by|to)\s+(\d{1,3}(?:\.\d+)?)\s*%/i) || s.match(/(\d{1,3}(?:\.\d+)?)\s*%\s+of\b/i);
   if (pm && +pm[1] > 0 && +pm[1] <= 100) c.add('accelerationPct', +pm[1], pm, 0.9);
-  else if (/\b(?:all|one hundred percent|in full|fully)\b/i.test(s)) c.add('accelerationPct', 100, clause, 0.75);
+  else if (/\b(?:all|any unvested|one hundred percent|in full|fully)\b/i.test(s)) c.add('accelerationPct', 100, clause, 0.75);
   else { c.add('accelerationPct', 100, clause, 0.5); c.warn('The acceleration clause gives no percentage; 100% is assumed.'); }
   if (double) {
     const mo = (m) => intOf(m[1]) * (/year/i.test(m[2]) ? 12 : 1);
@@ -545,6 +548,67 @@ function extractSafe(t) {
   const kind = mfn ? 'mfn' : cap && dr ? 'cap and discount' : cap ? 'cap' : dr ? 'discount' : '';
   if (kind) c.add('safeKind', kind, cap ? cap[0] : dr ? dr[0] : 'MFN', 0.9);
   if (!cap && !dr && !mfn) c.warn('Neither a valuation cap nor a discount rate was found.');
+  return c;
+}
+
+// ---------------------------------------------------------------------------------------------- FAST advisor agreement
+// The Founder Advisor Standard Template as Skala generates it: a page of key terms, the terms, usually a stock purchase
+// agreement behind it, and SignWell's audit report as the last page, all in one PDF. The agreement takes effect on the date
+// of the later signature. The audit report is only read: nothing here proves that the PDF or its signatures are genuine.
+const Q = '[“”"]?\\s*';
+function extractFast(t) {
+  const c = collector();
+  const audit = t.search(/Completed Document Audit Report/i);
+  const body = audit < 0 ? t : t.slice(0, audit), report = audit < 0 ? '' : t.slice(audit);
+  const party = (who) => body.match(new RegExp(`\\b${who} Signature\\b.{0,200}?(?:\\bCompany (.{2,90}?) )?\\bName (.{2,80}?) (?:Title .{1,60}? )?Email (\\S+@\\S+)`));
+  const adv = party('ADVISOR'), co = party('COMPANY');
+  if (adv) { c.add('advisor', (adv[1] || adv[2]).trim(), adv, 0.95); c.add('advisorEmail', adv[3].toLowerCase(), adv, 0.95); } else c.warn('The advisor was not found.');
+  if (co && co[1]) c.add('company', co[1].trim(), co, 0.95);
+
+  // equity: the key terms, checked against the stock purchase agreement in the same file
+  const form = body.match(new RegExp(`Equity Terms\\s*${Q}Form\\s*:\\s*(.{3,60}?) Number of`, 'i'));
+  const kind = form && (/option/i.test(form[1]) ? 'Stock options' : /stock|share/i.test(form[1]) ? 'Restricted stock' : form[1].trim());
+  if (kind) c.add('equityForm', kind, form, 0.95);
+  const sh = body.match(/Number of (?:Shares|Options|[A-Za-z ]{3,30}?)\s*:\s*([0-9][0-9,]*)/i);
+  if (sh) c.add('shares', toNum(sh[1]), sh, 0.95); else c.warn('No number of shares or options was found. An agreement paid in cash or tokens has none.');
+  const spa = body.match(new RegExp(`Purchaser['’]s Shares\\s*${Q}means ([0-9][0-9,]*) shares of (?:the )?Company['’]s ([a-z]+) stock`, 'i'));
+  if (spa) {
+    c.add('includesPurchaseAgreement', true, spa, 0.95);
+    c.add('class', spa[2].charAt(0).toUpperCase() + spa[2].slice(1).toLowerCase() + ' Stock', spa, 0.9);
+    if (sh && toNum(spa[1]) !== toNum(sh[1])) c.warn(`The key terms say ${sh[1]} shares but the stock purchase agreement in the same file says ${spa[1]}. Check which is right.`);
+  }
+  const pr = body.match(new RegExp(`Per-Share Price\\s*${Q}means \\$\\s*([0-9]*\\.?[0-9]+)`, 'i'));
+  if (pr) c.add('price', toNum(pr[1]), pr, 0.95);
+
+  const span = (m) => +m[1] * (/^y/i.test(m[2]) ? 12 : 1);
+  const vest = body.match(/\bVesting\s*:\s*(?:Yes\s*:?\s*)?(\d{1,3})[- ]?(years?|months?)\b,?\s*(monthly|quarterly|annually|annual|yearly)?/i), noVest = body.match(/\bVesting\s*:\s*No\b/i);
+  if (vest) { c.add('vestingMonths', span(vest), vest, 0.95); const w = (vest[3] || '').toLowerCase().replace(/^annual$/, 'annually'); if (FREQ[w]) c.add('vestingEvery', FREQ[w], vest, 0.95); }
+  else if (noVest) c.add('vestingMonths', 0, noVest, 0.9); else c.warn('The vesting terms were not found.');
+  const cliff = body.match(/\bCliff\s*:\s*(?:Yes\s*:?\s*)?(\d{1,3})[- ]?(years?|months?)\b/i), noCliff = body.match(/\bCliff\s*:\s*No\b/i);
+  if (cliff) c.add('vestingCliff', span(cliff), cliff, 0.95); else if (noCliff) c.add('vestingCliff', 0, noCliff, 0.9);
+  const each = body.match(/an additional 1\/(\d{1,3}) of the Shares will vest/i);
+  if (each && vest && /month/i.test(vest[3] || '') && +each[1] !== span(vest)) c.warn(`The key terms vest over ${span(vest)} months but the stock purchase agreement vests 1/${each[1]} a month. Check which is right.`);
+  extractAcceleration(body, c);
+
+  // signatures: the dates printed under the signature blocks, and the audit report
+  const block = body.match(/\bADVISOR Signature\b.*?(?=Document ID|\b1\. Services\b|$)/);
+  const printed = block ? datesIn(block[0]) : [];
+  const signed = [...report.matchAll(new RegExp(`(${DATE_SRC}) (\\d{2}:\\d{2}):\\d{2} UTC ([^()]{2,80}?) signed the document \\((\\S+?@\\S+?)\\)`, 'gi'))].map((m) => ({ m: m[0], on: parseDate(m[1]), at: m[2], name: m[3].trim(), email: m[4].toLowerCase() }));
+  const id = report.match(/Document ID:\s*([0-9a-f-]{20,40})/i);
+  if (!report) c.warn("SignWell's audit report was not found in this file, so there is no record here of who signed and when.");
+  else {
+    if (id) c.add('signingId', id[1], id, 0.95);
+    if (signed.length) c.add('signatures', signed.map((s) => `${s.name} (${s.email}) ${s.on} ${s.at} UTC`).join('; '), signed[signed.length - 1].m, 0.95);
+    const missing = [co, adv].filter((p) => p && !signed.some((s) => s.email === p[3].toLowerCase())).map((p) => p[2].trim());
+    if (missing.length) c.warn(`SignWell's audit report does not show a signature by ${missing.join(' or ')}.`);
+    if (id && [...body.matchAll(/Document ID:\s*([0-9a-f-]{20,40})/gi)].some((m) => m[1] !== id[1])) c.warn("The document ID on the pages is not the one in SignWell's audit report. The report may belong to another document.");
+    const both = co && adv && !missing.length;
+    if (both) { const last = signed.reduce((a, s) => (s.on > a.on ? s : a)); c.add('date', last.on, last.m, 0.95); if (printed.length && [...printed].sort().pop() !== last.on) c.warn(`The later date printed by the signatures is ${[...printed].sort().pop()}, but SignWell's audit report shows the last signature on ${last.on}.`); }
+  }
+  if (!c.fields.date) {
+    if (!report && printed.length && (block[0].match(new RegExp(DATE_SRC, 'gi')) || []).length > 1) c.add('date', [...printed].sort().pop(), block[0].slice(-200), 0.6);
+    else c.warn('It could not be confirmed that both sides signed, so no effective date was filled in.');
+  }
   return c;
 }
 
@@ -728,7 +792,7 @@ const EXTRACTORS = {
   ein_notice: (t) => extractEinLetter(t, 'ein_notice'), ein_verification: (t) => extractEinLetter(t, 'ein_verification'),
   agent_designation: extractAgent, charter: (t) => extractCharter(t, 'charter'), charter_amendment: (t) => extractCharter(t, 'charter_amendment'),
   franchise_tax: extractFranchiseTax, bylaws: extractBylaws, written_consent: extractConsent, stock_purchase: extractStockPurchase,
-  election_83b: extractElection83b, safe: extractSafe,
+  election_83b: extractElection83b, safe: extractSafe, fast_agreement: extractFast,
   ss4: extractSs4, form_8821: extract8821, incorporator_consent: extractIncorporatorConsent, secretary_certificate: extractSecretaryCertificate, ciiaa: extractCiiaa,
   annual_report: extractAnnualReport, good_standing: extractGoodStanding,
   indemnification: extractIndemnification, escrow_instructions: extractEscrow, stock_assignment: extractStockAssignment, stock_certificate: extractStockCertificate, proof_83b: extractProof83b,
@@ -757,6 +821,7 @@ const LABELS = {
   responsibleParty: 'Responsible party', dateStarted: 'Date business started', closingMonth: 'Closing month of accounting year', entityType: 'Type of entity', taxpayerName: 'Taxpayer name', appointee: 'Appointee',
   secretary: 'Secretary', certifiesBylaws: 'Certifies the bylaws', employee: 'Employee', indemnitee: 'Indemnitee', holder: 'Holder', assignor: 'Assignor', certificateNumber: 'Certificate number', mailedOn: 'Date mailed', deliveredOn: 'Date delivered', tracking: 'Tracking number', bylawsAdopted: 'Adopts bylaws',
   investor: 'Investor', cap: 'Post-money valuation cap', discount: 'Discount (fraction, 0.2 = 20%)', safeKind: 'SAFE form',
+  advisor: 'Advisor', advisorEmail: 'Advisor email', equityForm: 'Kind of equity', includesPurchaseAgreement: 'Includes a stock purchase agreement', signatures: "Signatures in SignWell's audit report", signingId: 'SignWell document ID',
 };
 const SUBLABELS = { name: 'name', kind: 'kind', authorized: 'authorized shares', par: 'par value', holder: 'holder', shares: 'shares', price: 'price per share', class: 'class', strike: 'exercise price', type: 'type (ISO or NSO)', title: 'title' };
 export function fieldLabel(name) {
@@ -775,12 +840,13 @@ export const EXPECTED_FIELDS = {
   good_standing: ['name', 'state', 'status', 'certificateDate', 'fileNumber', 'incorporatedOn'],
   written_consent: ['consentType', 'effectiveDate'], stock_purchase: ['purchaser', 'shares', 'price', 'date', 'vestingMonths', 'vestingCliff', 'vestingStart'],
   election_83b: ['taxpayer', 'shares', 'transferDate', 'amountPaid', 'fairMarketValue', 'signedOn'], safe: ['investor', 'amount', 'cap', 'discount', 'date'],
+  fast_agreement: ['advisor', 'advisorEmail', 'date', 'equityForm', 'shares', 'price', 'vestingMonths', 'vestingCliff', 'signatures'],
   ss4: ['legalName', 'responsibleParty', 'dateStarted', 'closingMonth'], form_8821: ['taxpayerName', 'appointee', 'signedOn'], incorporator_consent: ['incorporator', 'effectiveDate'], secretary_certificate: ['secretary', 'date'], ciiaa: ['employee', 'date'],
   indemnification: ['indemnitee', 'date'], escrow_instructions: ['holder', 'date'], stock_assignment: ['assignor', 'shares', 'date'], stock_certificate: ['holder', 'shares', 'class', 'certificateNumber', 'date'], proof_83b: ['taxpayer', 'mailedOn', 'deliveredOn', 'tracking'], unknown: [],
 };
 const DATE_FIELDS = /(?:^|_)(?:date|effectiveDate|filingDate|dueDate|transferDate|vestingStart|letterDate|dateAssigned|signedOn|dateStarted|mailedOn|deliveredOn|certificateDate|incorporatedOn)$|^valuation409a_date$/;
 const NUM_FIELDS = /^(?:shares|price|amount|cap|discount|par|taxYear|reportYear|totalAuthorized|boardSize|boardMin|boardMax|vestingMonths|vestingCliff|vestingEvery|accelerationPct|accelerationAfterMonths|accelerationBeforeMonths|amountPaid|fairMarketValue|plan_reserve|valuation409a_fmv)$|_(?:shares|price|authorized|par|strike)$/;
-const BOOL_FIELDS = /^(?:repurchaseOption|valuation409a_adopted|bylawsAdopted|certifiesBylaws)$/;
+const BOOL_FIELDS = /^(?:repurchaseOption|includesPurchaseAgreement|valuation409a_adopted|bylawsAdopted|certifiesBylaws)$/;
 // 'date' | 'number' | 'bool' | 'text': the kind of input the review table shows
 export const fieldKind = (name) => BOOL_FIELDS.test(name) ? 'bool' : (DATE_FIELDS.test(name) && name !== 'date' ? 'date' : name === 'date' ? 'date' : NUM_FIELDS.test(name) ? 'number' : 'text');
 export function analyzeDocument(text, forceType = null) {

@@ -2689,7 +2689,7 @@ app.addEventListener('submit', async (ev) => {
       const problem = checkPromise(data, p); if (problem) return alert(problem);
       const list = data.promised || (data.promised = []), i = list.findIndex(x => x.id === f.dataset.id);
       if (f.dataset.id && (i < 0 || !['waiting', 'ready'].includes(promisedEquity(data, today())[i].status))) return alert('This promise can no longer be edited.');
-      if (i >= 0) list[i] = { id: list[i].id, created: list[i].created, by: list[i].by, ...p }; else list.push({ id: uid('prm'), created: new Date().toISOString(), by: user.email, ...p });
+      if (i >= 0) { const { id, created, by, every, acceleration, accelPct, importedFrom } = list[i]; list[i] = { id, created, by, ...p, every: every || 1, ...(acceleration ? { acceleration, accelPct } : {}), ...(importedFrom ? { importedFrom } : {}) }; } else list.push({ id: uid('prm'), created: new Date().toISOString(), by: user.email, ...p });
       save(); toast(i >= 0 ? 'Saved.' : 'Added to equity in waiting.'); if (i >= 0) { go('waiting'); return; } break;
     }
     case 'dr-new': {

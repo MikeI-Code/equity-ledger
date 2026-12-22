@@ -77,7 +77,7 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   export is a draft, so validate it against the OCF schema before you rely on it.
 - **Document import:** upload a PDF or image (an EIN letter, certificate of incorporation, registered, resident or
   statutory agent notice, state annual report or statement of information, certificate of good standing, franchise tax
-  notice, bylaws, board or stockholder consent, stock purchase agreement, 83(b) election or SAFE). The
+  notice, bylaws, board or stockholder consent, stock purchase agreement, 83(b) election, SAFE or signed FAST advisor agreement). The
   text is read in your browser (OCR for scans), the type is detected, fields are extracted with the sentence they came
   from, and you review and edit them. Proposed changes and conflicts are shown, and nothing is applied until you confirm.
   The original is filed under Documents (encrypted per company on the server, or in IndexedDB in a browser-only

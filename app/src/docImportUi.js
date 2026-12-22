@@ -21,7 +21,7 @@ const ACCEPT_ATTR = '.pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const when = (ms) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 const size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-const KIND_TITLE = { stakeholder: 'New stakeholders', class: 'Share classes', pool: 'Equity plans', profile: 'Company profile', draft: 'Draft sets (reviewed before anything is issued)', ledger: 'Ledger entries', election: '83(b) election', task: 'Deadlines', fmv: 'Valuations', signatory: 'Signatories', director: 'Directors', check: 'To check' };
+const KIND_TITLE = { stakeholder: 'New stakeholders', class: 'Share classes', pool: 'Equity plans', profile: 'Company profile', draft: 'Draft sets (reviewed before anything is issued)', promise: 'Equity in waiting (not issued)', ledger: 'Ledger entries', election: '83(b) election', task: 'Deadlines', fmv: 'Valuations', signatory: 'Signatories', director: 'Directors', check: 'To check' };
 const fmtValue = (name, v) => v === true ? 'yes' : v === false ? 'no' : isSensitiveField(name) ? String(maskValue(name, v)) : String(v ?? '');
 
 // ---------------------------------------------------------------------------------------------- shared pieces
@@ -87,7 +87,7 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
   const S = { resolved: new Map(), conflicts: [], file: null, bytes: null, text: '', pages: [], analysis: null, type: 'unknown', fv: {}, order: [], revealed: new Set(), touched: new Map(), proposal: null, busy: false };
   const err = (m) => { const e = root.querySelector('[data-di-err]'); if (e) e.textContent = m || ''; };
 
-  const chooseHtml = () => `<p class="muted">Choose a PDF or an image of a document: an IRS EIN notice or letter, a registered or resident agent change, a certificate of incorporation or amendment, a state annual report or statement of information, a certificate of good standing, a Delaware franchise tax notice, bylaws, a board or stockholder consent, a stock purchase agreement, an 83(b) election, or a YC post-money SAFE. Its text is read in this browser; you review what was found before anything is changed. The original is kept with the company, up to 25 MB.</p>
+  const chooseHtml = () => `<p class="muted">Choose a PDF or an image of a document: an IRS EIN notice or letter, a registered or resident agent change, a certificate of incorporation or amendment, a state annual report or statement of information, a certificate of good standing, a Delaware franchise tax notice, bylaws, a board or stockholder consent, a stock purchase agreement, an 83(b) election, a YC post-money SAFE, or a signed FAST advisor agreement (from Skala, with its SignWell page). Its text is read in this browser; you review what was found before anything is changed. The original is kept with the company, up to 25 MB.</p>
     <div class="row"><label class="btn primary">Choose a file<input type="file" accept="${ACCEPT_ATTR}" data-di-file hidden></label></div><p class="error" data-di-err role="alert"></p>`;
   root.innerHTML = chooseHtml();
 

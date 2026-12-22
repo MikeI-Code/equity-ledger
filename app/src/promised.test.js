@@ -19,6 +19,7 @@ eq(promisedSummary({ ...d, promised: [{ ...p, shares: 99000000 }] }, st).short.l
 eq(checkPromise(d, p), '', 'a complete promise is accepted');
 for (const [k, v] of [['holderId', 'nobody'], ['shares', 0], ['shares', 1.5], ['agreedOn', ''], ['waitMonths', -1], ['months', 0], ['cliffMonths', 25], ['poolId', 'x']]) eq(!!checkPromise(d, { ...p, [k]: v }), true, `refuses ${k} = ${JSON.stringify(v)}`);
 // ---- issuing
+eq(promiseDraft({ ...d }, { ...p, form: 'shares', classId: 'c', acceleration: 'single', accelPct: 100 }, { id: 'x', price: 1 }).rows[0].restricted, { vestStart: D0, months: 24, cliffMonths: 3, every: 1, acceleration: 'single', accelPct: 100 }, 'acceleration agreed up front reaches the draft');
 const set = promiseDraft(d, p, { id: 'ds1', price: 0.5 }); d.drafts = [set]; p.draftId = 'ds1';
 eq([at('2027-03-01').status, checkDraftSet(d, set)], ['drafting', []], 'the draft set it makes passes the normal checks');
 eq(at('2027-03-01').status, 'drafting', 'it is not offered twice while a draft is open');

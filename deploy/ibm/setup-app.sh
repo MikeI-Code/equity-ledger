@@ -6,7 +6,14 @@ APP=/opt/equity-ledger
 REPO=${REPO:-https://github.com/MikeI-Code/equity-ledger.git}
 
 # Code (the repo is private: deploy.sh copies a bundle instead when REPO is unreachable)
-if [ -d /tmp/equity-ledger-src ]; then rsync -a --delete --exclude .git /tmp/equity-ledger-src/ "$APP/src/"; else git clone --depth 1 "$REPO" "$APP/src"; fi
+# Built files have a new name in every build. A page that was open before an update still asks for the old names, so the
+# old files are kept for 30 days; a file that is part of this build is never removed.
+if [ -d /tmp/equity-ledger-src ]; then
+  rsync -a --delete --exclude .git --filter='P /app/dist/assets/*' /tmp/equity-ledger-src/ "$APP/src/"
+  find "$APP/src/app/dist/assets" -maxdepth 1 -type f -mtime +30 -printf '%f\0' | while IFS= read -r -d '' f; do
+    [ -e "/tmp/equity-ledger-src/app/dist/assets/$f" ] || rm -f -- "$APP/src/app/dist/assets/$f"
+  done
+else git clone --depth 1 "$REPO" "$APP/src"; fi
 cd "$APP/src/app"
 npm ci --omit=dev --no-audit --no-fund
 

@@ -197,7 +197,7 @@ const UNKNOWN = `Dear team, the offsite lunch is moved to Thursday at noon. Plea
 // ======================================================================================== helpers
 assert(parseDate('March 14, 2024') === '2024-03-14' && parseDate('03/14/2024') === '2024-03-14' && parseDate('03-14-24') === '2024-03-14' && parseDate('14th day of March, 2024') === '2024-03-14' && parseDate('the twelfth day of March A.D. 2024'.replace(/^the /, '')) === '2024-03-12' && parseDate('2024-03-14') === '2024-03-14', 'parseDate reads the date shapes used by the documents');
 assert(parseDate('February 30, 2024') === '' && parseDate('13/40/2024') === '' && parseDate('soon') === '', 'parseDate rejects impossible dates');
-assert(TYPE_IDS.length === 24 && Object.keys(DOC_TYPES).every((t) => typeof DOC_TYPES[t] === 'string'), 'twenty-four types including unknown, each with a label');
+assert(TYPE_IDS.length === 25 && Object.keys(DOC_TYPES).every((t) => typeof DOC_TYPES[t] === 'string'), 'twenty-five types including unknown, each with a label');
 
 // ======================================================================================== EIN notice (CP 575), with OCR noise
 {
@@ -353,6 +353,60 @@ assert(TYPE_IDS.length === 24 && Object.keys(DOC_TYPES).every((t) => typeof DOC_
   eq([classifyDocument(disc).type, v(rd, 'discount'), v(rd, 'safeKind'), v(rd, 'amount')], ['safe', 0.2, 'discount', 100000], 'the rendered YC discount form: Discount Rate 80% is a 20% discount');
   const mfn = plain(renderYcSafe('mfn', { company: 'Example Test, Inc.', investor: 'Harbor Test Angels', amount: 50000, date: '2025-06-10', state: 'Delaware' }));
   eq([classifyDocument(mfn).type, v(extractFields('safe', mfn), 'safeKind')], ['safe', 'mfn'], 'the rendered YC MFN form is a SAFE of kind mfn');
+}
+// ======================================================================================== FAST advisor agreement (Skala + SignWell)
+{
+  const ID = '00000000-aaaa-4bbb-8ccc-000000000001';
+  const block = (who) => `Signatures COMPANY Signature {{signature: 1:y:::::40}} Date {{autofill_date_signed:1:y:::::20}} Company Example Test, Inc Name Alex Founder Title CEO Email alex@example.test Address 1 Sample Road, Springfield ${who} Signature {{signature: 2:y:::::40}} Date {{autofill_date_signed:2:y:::::20}} Name Robin Q. Adviser Email Robin@advice.test Address 2 Sample Road, Springfield [ Remainder of Page Intentionally Left Blank ] Mar 14, 2026 Mar 09, 2026 Document ID: ${ID}`;
+  const FAST = `skala.io 1 FOUNDER ADVISOR STANDARD TEMPLATE 3.0 Version 1.0 (August 2025)
+This Founder Advisor Standard Template 3.0 (“ FAST ” or “ Agreement ”) is entered into by the parties listed below as of the date of the later signature (“ Effective Date ”). This FAST is one of the forms available at https://www.skala.io/fast.
+“ Advisor Commitment ” 5 hours per month “ Advisory Services ” General advice “ Advisor Compensation ” Equity “ Equity Terms ” Form: Restricted Stock Number of Shares: 48,000 (1 % of company capitalization as of the Effective Date) Subject to regular dilution provisions Cliff: Yes: 3 months Vesting: Yes: 2-year monthly “ Exclusive Relationships ” No
+${block('ADVISOR')} skala.io 2 1. Services. Advisor agrees to serve.
+DEFINITIVE AGREEMENTS STOCK PURCHASE AGREEMENT “ Purchaser’s Shares ” Means 48,000 shares of Company’s common stock being acquired by Purchaser. “ Per-Share Price ” means $0.0001. “ Purchase Price ” means $4.80.
+${block('P URCHASER')} 2. REPURCHASE OPTION AND VESTING 2.2. Vesting. 12.5% of the Shares will vest on the date 3 months from the Effective Date, and an additional 1/24 of the Shares will vest on the last day of each month thereafter until all of the Shares have vested. 2.3. Repurchase of Unvested Shares. Company will repurchase any unvested Shares. 2.4. Acceleration upon a Change of Control. Any unvested Shares will vest immediately prior to completion of a Change of Control. 3. RIGHT OF FIRST REFUSAL
+Document ID: ${ID}`;
+  const ev = (d, t, who, what) => `${d} ${t} UTC ${who} IP: 192.0.2.10`.replace('WHAT', what);
+  const AUDIT = `
+Completed Document Audit Report Completed with SignWell.com Title: Founder Advisor Standard Template (FAST) 3.0 Document ID: ${ID} Time Zone: (GMT+00:00) Coordinated Universal Time Files FAST 3.0.docx - 8 pages Mar 09, 2026 18:50:36 UTC Activity
+${ev('Mar 09, 2026', '18:50:36', 'Alex Founder created the document via API (alex@example.test)')} ${ev('Mar 09, 2026', '18:51:02', 'Alex Founder signed the document (alex@example.test)')}
+${ev('Mar 14, 2026', '18:38:03', 'Robin Q. Adviser first viewed document (robin@advice.test)')} ${ev('Mar 14, 2026', '18:42:56', 'Robin Q. Adviser signed the document (robin@advice.test)')} Document ID: ${ID}`;
+  const r = analyzeDocument(FAST + AUDIT);
+  eq([r.type, r.confidence >= 0.8], ['fast_agreement', true], 'FAST: recognised, not taken for the stock purchase agreement inside it');
+  eq(['advisor', 'advisorEmail', 'company', 'equityForm', 'shares', 'price', 'class', 'vestingMonths', 'vestingCliff', 'vestingEvery', 'accelerationType', 'accelerationPct', 'date', 'signingId', 'includesPurchaseAgreement'].map((n) => v(r, n)),
+    ['Robin Q. Adviser', 'robin@advice.test', 'Example Test, Inc', 'Restricted stock', 48000, 0.0001, 'Common Stock', 24, 3, 1, 'single', 100, '2026-03-14', ID, true], 'FAST: every key term, and the later signature is the date');
+  eq(v(r, 'signatures'), 'Alex Founder (alex@example.test) 2026-03-09 18:51 UTC; Robin Q. Adviser (robin@advice.test) 2026-03-14 18:42 UTC', "FAST: who signed and when, from SignWell's report");
+  eq(r.warnings, [], 'FAST: a complete file has no warnings'); snippetsOk(FAST + AUDIT, r, 'FAST');
+  eq(classifyDocument(RSPA).type, 'stock_purchase', 'FAST: an ordinary stock purchase agreement is still one');
+  // signatures that cannot be confirmed leave the date empty
+  const half = analyzeDocument(FAST + AUDIT.replace('Robin Q. Adviser signed the document', 'Robin Q. Adviser declined the document'));
+  assert(!half.fields.date && half.warnings.some((w) => /does not show a signature by Robin Q. Adviser/.test(w)), 'FAST: one side unsigned gives no date and says who');
+  const none = analyzeDocument(FAST); assert(none.warnings.some((w) => /audit report was not found/.test(w)) && none.fields.date.confidence < LOW_CONFIDENCE, 'FAST: without the audit report the printed date is marked for checking');
+  assert(!analyzeDocument(FAST.replaceAll('Mar 14, 2026 Mar 09, 2026', 'Mar 09, 2026')).fields.date, 'FAST: one printed date and no report is not both signatures');
+  assert(analyzeDocument(FAST + AUDIT.replaceAll(ID, ID.replace(/1$/, '2'))).warnings.some((w) => /may belong to another document/.test(w)), "FAST: another document's audit report is noticed");
+  assert(analyzeDocument(FAST.replace('Means 48,000', 'Means 84,000') + AUDIT).warnings.some((w) => /84,000/.test(w)), 'FAST: two different share counts are noticed');
+  eq(['vestingMonths', 'vestingCliff'].map((n) => v(analyzeDocument(FAST.replace('Cliff: Yes: 3 months Vesting: Yes: 2-year monthly', 'Cliff: No Vesting: No') + AUDIT), n)), [0, 0], 'FAST: no cliff and no vesting are read as none');
+
+  // the proposal: a stakeholder and equity in waiting, never the ledger
+  const co = () => { const d = emptyCompany('Example Test, Inc.'); d.classes = [{ id: 'cs', name: 'Common Stock', kind: 'common', authorized: 10000000, par: 0.0001 }]; return d; };
+  const go = (d, x = r) => proposeChanges('fast_agreement', x.fields, d, { filename: 'fast.pdf' });
+  const put = (d, p = go(d)) => applyChanges(d, p, { selected: defaultSelection(p), confirmed: true, by: 'a@b.test', docId: 'doc_1' });
+  let d = co(), p = go(d); const ledger = JSON.stringify(d.ledger);
+  eq(p.items.map((i) => [i.kind, i.ledger, i.blocked]), [['stakeholder', false, null], ['promise', false, null], ['check', false, null]], 'FAST: proposes a stakeholder, equity in waiting and one thing to check');
+  assert(/83\(b\) election was due by 2026-04-13/.test(p.items[2].detail), 'FAST: the signed purchase agreement raises the 83(b) date');
+  put(d); const w = d.promised[0], h = d.stakeholders[0];
+  eq([h.name, h.email, h.relationship, w.holderId === h.id, w.form, w.shares, w.classId, w.agreedOn, w.waitMonths, w.months, w.cliffMonths, w.acceleration, w.importedFrom, JSON.stringify(d.ledger) === ledger], ['Robin Q. Adviser', 'robin@advice.test', 'advisor', true, 'shares', 48000, 'cs', '2026-03-14', 3, 24, 3, 'single', 'doc_1', true], 'FAST: applying adds both and leaves the ledger alone');
+  p = go(d); eq([p.items.find((i) => i.kind === 'promise').same, defaultSelection(p)], [true, []], 'FAST: the same agreement again adds nothing');
+  d.promised[0].shares = 100; assert(/already has 100 in Equity in waiting/.test(go(d).items.find((i) => i.kind === 'promise').blocked), 'FAST: a different open promise is not added to');
+  d = co(); d.stakeholders = [{ id: 's1', name: 'Rob Adviser', email: 'ROBIN@advice.test', type: 'individual', relationship: 'advisor' }]; put(d);
+  eq([d.stakeholders.length, d.promised[0].holderId], [1, 's1'], 'FAST: someone on record under a shorter name is matched by email');
+  d.promised = []; d.ledger.push({ id: 't', type: 'issue', date: '2026-04-01', holderId: 's1', classId: 'cs', shares: 48000, price: 0.0001 });
+  assert(/already in the ledger/.test(go(d).items.find((i) => i.kind === 'promise').blocked), 'FAST: shares already issued are not promised again');
+  d = co(); d.classes = []; assert(go(d).items.find((i) => i.kind === 'promise').blocked === 'Choose a share class.', 'FAST: needs a share class');
+  const opt = analyzeDocument(FAST.replace('Form: Restricted Stock Number of Shares', 'Form: Stock Options Number of Options') + AUDIT);
+  d = co(); d.pools = []; assert(v(opt, 'equityForm') === 'Stock options' && /equity plan/.test(go(d, opt).items.find((i) => i.kind === 'promise').blocked), 'FAST: options need an equity plan');
+  d = co(); p = go(d); let threw = ''; try { applyChanges(d, p, { selected: [p.items[1].id], confirmed: true }); } catch (e) { threw = e.message; }
+  assert(/needs the stakeholder Robin/.test(threw) && !d.promised?.length, 'FAST: the equity cannot be added without the person');
+  assert(!go(co(), half).items.some((i) => i.kind === 'promise'), 'FAST: nothing is promised until both sides have signed');
 }
 // ======================================================================================== unknown, and classifier discipline
 {
