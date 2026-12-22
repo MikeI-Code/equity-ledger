@@ -12,6 +12,8 @@ import { createStore } from './portal/store.js';
 import { safeEqual } from './portal/crypto.js';
 import * as svc from './portal/service.js';
 import { PortalError } from './portal/service.js';
+import * as codes from './portal/emailCodes.js';
+import { emailConfig, sendEmail } from './email.js';
 import { portalEmbedLink, portalSignedFile } from './bridge.js';
 import { createAccountStore } from './accounts/store.js';
 import { portalAdminFor } from './accounts/service.js';
@@ -108,9 +110,11 @@ async function tell(notify, fn) {
   if (notify) try { await fn(notify); } catch (e) { console.error('[email] not queued:', e.message); }
 }
 
-const AUTH_PATHS = new Set(['/login', '/invite/accept', '/invite/inspect']);
+const mailer = (env) => { const cfg = emailConfig(env); return cfg && ((m) => sendEmail(cfg, m)); };
 
-export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now(), notify = sharedNotifier(env) } = {}) {
+const AUTH_PATHS = new Set(['/login', '/invite/accept', '/invite/inspect', '/password/forgot', '/password/reset']);
+
+export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now(), notify = sharedNotifier(env), mail = mailer(env) } = {}) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/portal/, '').replace(/\/+$/, '') || '/';
   const m = req.method;
@@ -168,8 +172,16 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (limited('auth:' + ip, 30, 600000)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
       if (path === '/invite/inspect') return json(200, await svc.inspectInvite(store, data.token, now));
       if (path === '/invite/accept') { const s = await svc.acceptInvite(store, data, now); if (s.needsCode) return json(200, { needsCode: true, email: s.email }); return json(200, { ok: true }, setSession(s, env)); }
-      const r = await svc.login(store, data, now);
-      if (r.needsCode) return json(200, { needsCode: true });
+      if (path === '/password/forgot') {
+        const portal = origins(env)[0], email = svc.normEmail(data.email);
+        if (!mail || !portal) return err(503, 'email_unavailable', 'Password links cannot be emailed here. Ask the company to send you a new invitation.');
+        // Answer first and the same way every time, so this does not show who has an account.
+        if (email.length <= 254 && !limited('forgot:' + email, 3, 3600000, now)) codes.requestReset(store, email, { mail, portal }, now).catch((e) => console.error('[email] reset link not sent:', e.message));
+        return json(200, { ok: true });
+      }
+      if (path === '/password/reset') { const s = await codes.resetPassword(store, data, { mail }, now); return s.needsCode ? json(200, s) : json(200, { ok: true }, setSession(s, env)); }
+      const r = await svc.login(store, data, now, { mail });
+      if (r.needsCode) return json(200, r);
       return json(200, { ok: true }, setSession(r.session, env));
     }
     if (path === '/logout' && m === 'POST') {
@@ -181,7 +193,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     const session = await svc.getSession(store, readCookie(req), now);
     const needSession = () => { if (!session) throw new PortalError(401, 'not_signed_in', 'Sign in to continue.'); return session; };
     if (path === '/me' && m === 'GET') {
-      const view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env) });
+      const view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env), canEmail: !!mail });
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
       return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session) } : {}) });
     }
@@ -189,6 +201,10 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (path === '/2fa/enable' && m === 'POST') {
       if (limited('2fa:' + needSession().holderId, 10, 600000)) return err(429, 'rate_limited', 'Too many attempts.');
       return json(200, await svc.enableTwoStep(store, session, data.code, now));
+    }
+    if ((path === '/2fa/email/start' || path === '/2fa/email/enable') && m === 'POST') {
+      if (limited('2fa:' + needSession().holderId, 10, 600000)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
+      return json(200, path.endsWith('start') ? await codes.startEmailStep(store, session, mail, now) : await codes.enableEmailStep(store, session, data.code, now));
     }
     if (twoStepRequired(env) && session) {
       if (path === '/2fa/disable') return err(403, 'two_step_required', 'The company requires two-step sign-in, so it cannot be turned off.');

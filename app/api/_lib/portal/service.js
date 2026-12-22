@@ -5,6 +5,7 @@
 //  - Invite tokens and session ids are random; only their SHA-256 is stored. Passwords use scrypt.
 //  - Five wrong passwords or codes lock the account for 15 minutes.
 import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify } from './crypto.js';
+import { sendCode, takeCode } from './emailCodes.js';
 import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 
 export class PortalError extends Error {
@@ -35,7 +36,7 @@ async function holderInScope(store, holderId, scope) {
   return true;
 }
 const OTHER = () => new PortalError(409, 'holder_in_other_company', 'That holder id is already used by another company on this server.');
-const checkPassword = (p) => { if (typeof p !== 'string' || p.length < MIN_PASSWORD) throw bad(`Use at least ${MIN_PASSWORD} characters for the password.`); if (p.length > 200) throw bad('That password is too long.'); };
+export const checkPassword = (p) => { if (typeof p !== 'string' || p.length < MIN_PASSWORD) throw bad(`Use at least ${MIN_PASSWORD} characters for the password.`); if (p.length > 200) throw bad('That password is too long.'); };
 
 // ---------- admin: publish, revoke ----------
 // entries = [{holderId, snapshot}]. The snapshot is stored under its holder and nothing else.
@@ -112,12 +113,12 @@ export async function acceptInvite(store, { token, password }, now = Date.now())
   // an older account for the same holder under a different email is replaced
   for (const r of await store.list('accounts', { holderId: inv.holderId })) if (r.key !== inv.email) await store.del('accounts', r.key);
   const prev = other || {};
-  const acct = { holderId: inv.holderId, ...(inv.companyId ? { companyId: inv.companyId } : {}), ...(inv.guest ? { guest: true } : {}), email: inv.email, name: inv.name, passwordHash: await hashPassword(password), totpSecret: prev.totpSecret || null, recovery: prev.recovery || [], lastCode: null, failed: 0, lockedUntil: 0, createdAt: prev.createdAt || now, acceptedAt: now };
+  const acct = { holderId: inv.holderId, ...(inv.companyId ? { companyId: inv.companyId } : {}), ...(inv.guest ? { guest: true } : {}), email: inv.email, name: inv.name, passwordHash: await hashPassword(password), totpSecret: prev.totpSecret || null, recovery: prev.recovery || [], ...(prev.emailCodes ? { emailCodes: true } : {}), lastCode: null, failed: 0, lockedUntil: 0, createdAt: prev.createdAt || now, acceptedAt: now };
   await store.put('accounts', inv.email, acct, { holderId: inv.holderId });
   await store.put('invites', sha256(token), { ...inv, usedAt: now }, { holderId: inv.holderId, expiresAt: inv.expiresAt });
   for (const r of await store.list('sessions', { holderId: inv.holderId })) await store.del('sessions', r.key); // a reset signs out old sessions
   // with two-step on, the link and a new password are not enough: the holder signs in with a code as usual
-  if (acct.totpSecret) return { needsCode: true, email: acct.email };
+  if (acct.totpSecret || acct.emailCodes) return { needsCode: true, email: acct.email };
   return startSession(store, acct, now);
 }
 
@@ -133,7 +134,7 @@ export async function getSession(store, sessionId, now = Date.now()) {
   if (typeof sessionId !== 'string' || sessionId.length < 20 || sessionId.length > 200) return null;
   const key = sha256(sessionId);
   const s = await store.get('sessions', key);
-  if (!s) return null;
+  if (!s || s.kind) return null; // a password-reset link is stored here too and is not a session
   if (s.expiresAt < now) { await store.del('sessions', key); return null; }
   const acct = await store.get('accounts', s.email);
   if (!acct || acct.holderId !== s.holderId) { await store.del('sessions', key); return null; }
@@ -142,7 +143,16 @@ export async function getSession(store, sessionId, now = Date.now()) {
 export const endSession = (store, sessionId) => typeof sessionId === 'string' ? store.del('sessions', sha256(sessionId)) : null;
 
 // ---------- sign-in ----------
-async function fail(store, acct, now = Date.now()) {
+// One sign-in at a time per account, so guesses sent together are counted one by one.
+const busy = new Map();
+export async function withAccount(email, fn) {
+  const before = busy.get(email) || Promise.resolve(), run = before.then(fn, fn), done = run.catch(() => {});
+  busy.set(email, done);
+  try { return await run; } finally { if (busy.get(email) === done) busy.delete(email); }
+}
+// code: the password was right and the code was not. Kept until a full sign-in, see resetPassword.
+export async function fail(store, acct, now = Date.now(), code = false) {
+  if (code) acct.codeFails = (acct.codeFails || 0) + 1;
   acct.failed = (acct.failed || 0) + 1;
   if (acct.failed >= MAX_FAILS) { acct.lockedUntil = now + LOCK_MS; acct.failed = 0; }
   await store.put('accounts', acct.email, acct, { holderId: acct.holderId });
@@ -150,16 +160,17 @@ async function fail(store, acct, now = Date.now()) {
 const BAD_LOGIN = () => new PortalError(401, 'bad_credentials', 'Email or password is incorrect.');
 const LOCKED = () => new PortalError(429, 'locked', 'Too many attempts. Try again in 15 minutes.');
 
-// -> {session} | {needsCode:true}. A correct password with two-step on needs `code` (an authenticator
-// code or a backup code); wrong codes count toward the same lockout.
-export async function login(store, { email, password, code }, now = Date.now()) {
+// -> {session} | {needsCode:true, by:'app'|'email', sent?}. A correct password with two-step on needs `code` (an
+// authenticator code, a backup code, or the one just emailed); wrong codes count toward the same lockout.
+export const login = (store, body, now = Date.now(), o = {}) => withAccount(normEmail(body.email), () => signIn(store, body, now, o));
+async function signIn(store, { email, password, code }, now, { mail = null } = {}) {
   email = normEmail(email);
   const acct = await store.get('accounts', email);
   if (!acct) { await dummyVerify(String(password || '')); throw BAD_LOGIN(); }
   if (acct.lockedUntil > now) throw LOCKED();
   if (!(await verifyPassword(String(password || ''), acct.passwordHash))) { await fail(store, acct, now); throw BAD_LOGIN(); }
   if (acct.totpSecret) {
-    if (!code) return { needsCode: true };
+    if (!code) return { needsCode: true, by: 'app' };
     const c = String(code).trim();
     let ok = false;
     if (/^\d{6}$/.test(c.replace(/\s/g, ''))) {
@@ -171,9 +182,12 @@ export async function login(store, { email, password, code }, now = Date.now()) 
       const i = (acct.recovery || []).indexOf(h);
       if (i >= 0) { acct.recovery.splice(i, 1); ok = true; }
     }
-    if (!ok) { await fail(store, acct, now); throw new PortalError(401, 'bad_code', 'That code is not right. Check your authenticator app and try again.'); }
+    if (!ok) { await fail(store, acct, now, true); throw new PortalError(401, 'bad_code', 'That code is not right. Check your authenticator app and try again.'); }
+  } else if (acct.emailCodes) {
+    if (!code) return { needsCode: true, by: 'email', sent: await sendCode(store, acct, 'login', mail, now) };
+    if (!takeCode(acct, 'login', code, now)) { await fail(store, acct, now, true); throw new PortalError(401, 'bad_code', 'That code is not right or has expired. Use the newest one we sent.'); }
   }
-  acct.failed = 0; acct.lockedUntil = 0; acct.lastLogin = now;
+  acct.codeFails = 0; acct.failed = 0; acct.lockedUntil = 0; acct.lastLogin = now;
   await store.put('accounts', acct.email, acct, { holderId: acct.holderId });
   return { session: await startSession(store, acct, now) };
 }
@@ -181,7 +195,7 @@ export async function login(store, { email, password, code }, now = Date.now()) 
 // ---------- two-step sign-in ----------
 export async function twoStepStatus(store, session) {
   const a = await store.get('accounts', session.email);
-  return { enabled: !!a?.totpSecret, backupLeft: (a?.recovery || []).length };
+  return { enabled: !!(a?.totpSecret || a?.emailCodes), by: a?.totpSecret ? 'app' : a?.emailCodes ? 'email' : null, backupLeft: (a?.recovery || []).length };
 }
 export async function startTwoStep(store, session) {
   const a = await store.get('accounts', session.email);
@@ -196,7 +210,7 @@ export async function enableTwoStep(store, session, code, now = Date.now()) {
   if (!a.pendingSecret) throw bad('Start two-step setup first.');
   if (!(await verifyTotp(a.pendingSecret, code, now))) throw new PortalError(400, 'bad_code', 'That code does not match. Check the key and try the newest code.');
   const codes = Array.from({ length: 8 }, () => randomToken(6).replace(/[^A-Za-z0-9]/g, 'x').slice(0, 8).toUpperCase());
-  a.totpSecret = a.pendingSecret; a.pendingSecret = null; a.lastCode = String(code).replace(/\s/g, '');
+  a.totpSecret = a.pendingSecret; a.pendingSecret = null; a.emailCodes = false; a.emailCode = null; a.lastCode = String(code).replace(/\s/g, '');
   a.recovery = codes.map(c => sha256(c));
   await store.put('accounts', a.email, a, { holderId: a.holderId });
   return { backupCodes: codes };
@@ -204,13 +218,13 @@ export async function enableTwoStep(store, session, code, now = Date.now()) {
 export async function disableTwoStep(store, session, password) {
   const a = await store.get('accounts', session.email);
   if (!(await verifyPassword(String(password || ''), a.passwordHash))) { await fail(store, a); throw BAD_LOGIN(); }
-  a.totpSecret = null; a.pendingSecret = null; a.recovery = [];
+  a.totpSecret = null; a.pendingSecret = null; a.recovery = []; a.emailCodes = false; a.emailCode = null;
   await store.put('accounts', a.email, a, { holderId: a.holderId });
 }
 
 // ---------- reads for the signed-in holder ----------
-export async function holderView(store, session, { requireTwoStep = false } = {}) {
-  const twoStep = { ...await twoStepStatus(store, session), required: requireTwoStep };
+export async function holderView(store, session, { requireTwoStep = false, canEmail = false } = {}) {
+  const twoStep = { ...await twoStepStatus(store, session), required: requireTwoStep, canEmail };
   // nothing about the holding leaves the server before the required second step is set up
   if (requireTwoStep && !twoStep.enabled) return { email: session.email, guest: !!session.guest, snapshot: null, publishedAt: null, requests: [], twoStep, mustSetUpTwoStep: true };
   if (session.guest) return { email: session.email, name: session.name, guest: true, snapshot: null, publishedAt: null, requests: [], twoStep };
@@ -284,6 +298,6 @@ export async function holderStatuses(store, now = Date.now(), scope) {
   const row = (id) => rows.get(id) || rows.set(id, { holderId: id, email: '', accepted: false, invitedAt: null, inviteExpiresAt: null, inviteLive: false, lastLogin: null, twoStep: false, publishedAt: null, guest: false, name: '' }).get(id);
   for (const r of (await store.list('snapshots')).filter(r => inScope(r.value, scope))) row(r.value.holderId).publishedAt = r.value.publishedAt;
   for (const r of (await store.list('invites')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email ||= v.email; x.name ||= v.name || ''; x.guest ||= !!v.guest; if (!v.usedAt) { x.invitedAt = v.createdAt; x.inviteExpiresAt = v.expiresAt; x.inviteLive = v.expiresAt > now; } }
-  for (const r of (await store.list('accounts')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email = v.email; x.name = v.name || x.name; x.guest = !!v.guest; x.accepted = true; x.lastLogin = v.lastLogin || null; x.twoStep = !!v.totpSecret; }
+  for (const r of (await store.list('accounts')).filter(r => inScope(r.value, scope))) { const v = r.value; const x = row(v.holderId); x.email = v.email; x.name = v.name || x.name; x.guest = !!v.guest; x.accepted = true; x.lastLogin = v.lastLogin || null; x.twoStep = !!(v.totpSecret || v.emailCodes); }
   return [...rows.values()];
 }

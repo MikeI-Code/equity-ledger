@@ -13,7 +13,7 @@ const API = '/api/portal';
 const app = document.getElementById('app');
 installUi();
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '?';
-let view = null, setup = null, codes = null, pendingLogin = null, notice = '';
+let view = null, setup = null, codes = null, pendingLogin = null, resetToken = null, notice = '';
 
 async function api(path, body) {
   const res = await fetch(API + path, body === undefined ? { credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -45,8 +45,8 @@ function showDashboard() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// When two-step sign-in is required and not set up yet, go straight to its set-up card.
-async function fetchView() { view = await api('/me'); if (view.mustSetUpTwoStep) setup ||= await api('/2fa/start', {}); }
+// When two-step sign-in is required and there is only one kind to choose, go straight to its set-up card.
+async function fetchView() { view = await api('/me'); if (view.mustSetUpTwoStep && !view.twoStep.canEmail) setup ||= await api('/2fa/start', {}); }
 
 async function load() {
   try { await fetchView(); showDashboard(); }
@@ -61,7 +61,16 @@ async function boot() {
     try { const inv = await api('/invite/inspect', { token }); globalThis.__inviteToken = token; showAuth('invite', inv); return; }
     catch (e) { showAuth('expired', { error: e.message }); return; }
   }
+  const rm = location.hash.match(/reset=([A-Za-z0-9_-]+)/);
+  if (rm) { resetToken = rm[1]; history.replaceState(null, '', location.pathname); showAuth('reset'); return; }
   await load();
+}
+// The password is right; ask for the code (for emailed codes this is also what sends one).
+async function askCode(email, password, r) {
+  pendingLogin = { email, password };
+  r ||= await api('/login', pendingLogin);
+  if (!r.needsCode) { pendingLogin = null; return load(); }
+  showAuth('code', { by: r.by, email });
 }
 
 document.addEventListener('submit', async (ev) => {
@@ -73,10 +82,16 @@ document.addEventListener('submit', async (ev) => {
     if (kind === 'accept') {
       if (d.password !== d.confirm) throw new Error('The two passwords do not match.');
       const r = await api('/invite/accept', { token: globalThis.__inviteToken, password: d.password }); globalThis.__inviteToken = null;
-      if (r.needsCode) { pendingLogin = { email: r.email, password: d.password }; showAuth('code'); } else await load();
+      if (r.needsCode) await askCode(r.email, d.password); else await load();
+    } else if (kind === 'forgot') {
+      await api('/password/forgot', { email: d.email }); showAuth('forgot-sent', { email: d.email });
+    } else if (kind === 'reset') {
+      if (d.password !== d.confirm) throw new Error('The two passwords do not match.');
+      const r = await api('/password/reset', { token: resetToken, password: d.password }); resetToken = null;
+      if (r.needsCode) await askCode(r.email, d.password); else await load();
     } else if (kind === 'login') {
       const r = await api('/login', { email: d.email, password: d.password });
-      if (r.needsCode) { pendingLogin = { email: d.email, password: d.password }; showAuth('code'); } else await load();
+      if (r.needsCode) await askCode(d.email, d.password, r); else await load();
     } else if (kind === 'login-code') {
       try { await api('/login', { ...pendingLogin, code: d.code }); pendingLogin = null; await load(); } catch (e) { if (e.status === 429) pendingLogin = null; throw e; }
     } else if (kind === 'exercise') {
@@ -92,6 +107,8 @@ document.addEventListener('submit', async (ev) => {
       notice = `Sent ${sent} file${sent === 1 ? '' : 's'}. The company will review ${sent === 1 ? 'it' : 'them'}.`; await refresh();
     } else if (kind === '2fa-enable') {
       const r = await api('/2fa/enable', { code: d.code }); setup = null; codes = r.backupCodes; await refresh();
+    } else if (kind === '2fa-email-enable') {
+      await api('/2fa/email/enable', { code: d.code }); setup = null; notice = 'Two-step sign-in is on.'; await refresh();
     } else if (kind === '2fa-disable') {
       await api('/2fa/disable', { password: d.password }); notice = 'Two-step sign-in is off.'; await refresh();
     }
@@ -113,6 +130,13 @@ document.addEventListener('click', async (ev) => {
     if (act === 'logout') { await api('/logout', {}); view = null; setup = null; codes = null; showAuth('login'); }
     else if (act === 'cancel') { await api(`/requests/${encodeURIComponent(b.dataset.id)}/cancel`, {}); await refresh(); }
     else if (act === 'withdraw') { b.disabled = true; await api(`/uploads/${encodeURIComponent(b.dataset.id)}/withdraw`, {}); notice = 'Withdrawn. The file was deleted.'; await refresh(); }
+    else if (act === 'forgot') showAuth('forgot', { email: document.querySelector('input[name=email]')?.value || '' });
+    else if (act === 'resend') {
+      const say = document.querySelector('.auth-card .error'); b.disabled = true;
+      try { const r = await api('/login', pendingLogin); say.textContent = r.sent ? 'A new code is on its way.' : 'We sent one less than a minute ago. Wait a moment, then try again.'; } catch (e) { say.textContent = e.message; } finally { b.disabled = false; }
+    }
+    else if (act === '2fa-back') { setup = null; showDashboard(); }
+    else if (act === '2fa-email') { const r = await api('/2fa/email/start', {}); if (setup?.by === 'email') notice = r.sent ? 'A new code is on its way.' : 'We sent one less than a minute ago. Wait a moment, then try again.'; setup = { by: 'email', email: r.email }; showDashboard(); }
     else if (act === '2fa-start') { setup = await api('/2fa/start', {}); showDashboard(); }
     else if (act === 'sign') {
       // The same drawer as in the admin app. The dashboard is not redrawn while it is open (a redraw would reload the frame).

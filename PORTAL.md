@@ -136,7 +136,8 @@ admin app, MCP and share links answer 404 there, with or without the admin token
 - Keep the app's own port (`PORT`) off the public hostname.
 - "Sign here" opens SignuDoc in a frame, so holders outside your network can sign only if `SIGNUDOC_URL` is reachable
   for them and SignuDoc allows the portal's address for embedded signing.
-- There is no "forgot password" page: send a new invitation, which resets the password.
+- "Forgot password" and emailed codes need email to be set up (below). Without it, send a new invitation, which resets the
+  password.
 
 ## Endpoints (`/api/portal`)
 
@@ -156,7 +157,9 @@ Holder (cookie `portal_session`):
 | Method and path | Meaning |
 | --- | --- |
 | `POST /invite/inspect`, `POST /invite/accept` | Token in the JSON body. Accept sets the password and signs in. |
-| `POST /login` | `{email, password, code?}` -> `{needsCode:true}` when two-step is on. |
+| `POST /login` | `{email, password, code?}` -> `{needsCode:true, by:'app' or 'email'}` when two-step is on. With emailed codes, a call without `code` sends one (at most one a minute). |
+| `POST /password/forgot`, `POST /password/reset` | `{email}` always answers the same. `{token, password}` sets the password; the second step still applies. |
+| `POST /2fa/email/start`, `/2fa/email/enable` | Choose emailed codes as the second step: send a code, then confirm it. |
 | `POST /logout`, `GET /me` | `/me` returns `{email, snapshot, publishedAt, requests, twoStep}` for the signed-in holder only. |
 | `POST /2fa/start`, `/2fa/enable`, `/2fa/disable` | Authenticator app setup; 8 backup codes shown once. |
 | `POST /requests`, `POST /requests/:id/cancel` | Exercise request `{grantId, shares, note}`. |
@@ -176,7 +179,14 @@ Holder (cookie `portal_session`):
 - **Lockout.** Five wrong passwords or codes lock the account for 15 minutes (stored in the database, so it works
   across serverless instances). A per-address limiter (30 attempts per 10 minutes) is in memory only, so treat it as a
   speed bump; the account lockout is the real control.
-- **Two-step.** TOTP (RFC 6238, the same `totp.js` as the admin app), each code usable once, 8 hashed backup codes.
+- **Two-step.** Each person chooses an authenticator app (recommended) or codes by email.
+  - App: TOTP (RFC 6238, the same `totp.js` as the admin app), each code usable once, 8 hashed backup codes.
+  - Email: 6 random digits, stored only as a salted hash, usable once for 10 minutes, sent only after the right password.
+    It protects as well as the person's mailbox does.
+  - App users are never offered an emailed code instead. Someone on emailed codes can move to the app, not back.
+- **Forgot password.** A link by email, usable once for 30 minutes, three an hour per address. It changes the password only,
+  signs out every device and tells the person. With emailed codes, someone who controls the mailbox can therefore get in.
+  A lockout caused by wrong codes is not lifted by a reset.
 - **Sessions.** Cookie `portal_session`: `HttpOnly; Secure; SameSite=Lax; Path=/api/portal`, 12 hours, stored server side
   so revoke and logout take effect at once. State-changing calls need a JSON content type and an `Origin` that
   matches the host or `APP_ORIGIN`.
