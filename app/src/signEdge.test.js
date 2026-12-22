@@ -255,5 +255,12 @@ assert(edge.sign?.address().address === '127.0.0.1' && edge.relay?.address().add
 if (edge.sign) { stop(edge.sign); stop(edge.relay); }
 assert((await startEdge({ PUBLIC_SIGN_URL: `https://${HOST}` }).catch((e) => e.message)).includes('RESEND_API_KEY'), 'service: refuses to start half-configured');
 
+{ // private links must not pass through click tracking
+  const m = buildMessage({ to: 'a@example.test', from: 'sign@example.test', subject: 's', html: '<p><a href="https://sign.example.test/sign/x">Sign</a> <A\nclass="b" href="y">z</A> <abbr>n</abbr> <a ses:no-track href="q">q</a></p>' }, 'sign@example.test').mime;
+  const html = Buffer.from(m.split('\r\n\r\n').slice(1).join('').replace(/\s/g, ''), 'base64').toString();
+  assert((html.match(/ses:no-track/g) || []).length === 3 && html.includes('<a ses:no-track href="https://sign.example.test/sign/x">') && html.includes('<abbr>'), 'relay: every link is marked untracked, once');
+  assert(/^From: "?Equity Ledger"? <sign@example\.test>/m.test(m), 'relay: a bare sender gets a name');
+}
+
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
 console.log('all sign edge tests passed');

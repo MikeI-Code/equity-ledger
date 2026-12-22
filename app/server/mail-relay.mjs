@@ -85,6 +85,9 @@ function attachmentPart(a) {
   return [`Content-Type: ${type};\r\n name="${ascii}"`, `Content-Disposition: ${cid ? 'inline' : 'attachment'};\r\n filename="${ascii}";\r\n filename*=UTF-8''${star}`,
     ...(cid ? [`Content-ID: <${cid}>`] : []), 'Content-Transfer-Encoding: base64', '', wrap(Buffer.from(a.content, 'base64').toString('base64'))].join('\r\n');
 }
+// SES click tracking would send a private signing link through a tracking address and log it. ses:no-track turns that off
+// for the link; SES removes the mark before delivery. Links in plain text are never tracked.
+const untracked = (html) => html.replace(/<a(?=\s)(?![^>]*\sses:no-track)/gi, '<a ses:no-track');
 // One message of the Resend API -> {to, cc, bcc, mime}
 export function buildMessage(m, from) {
   if (!m || typeof m !== 'object' || Array.isArray(m)) throw invalid('Invalid message.');
@@ -94,14 +97,14 @@ export function buildMessage(m, from) {
   if (typeof m.subject !== 'string' || !m.subject.trim()) throw invalid('A subject is required.');
   const alt = [];
   if (typeof m.text === 'string' && m.text) alt.push(textPart('text/plain', m.text));
-  if (typeof m.html === 'string' && m.html) alt.push(textPart('text/html', m.html));
+  if (typeof m.html === 'string' && m.html) alt.push(textPart('text/html', untracked(m.html)));
   if (!alt.length) throw invalid('A text or html body is required.');
   if (m.attachments != null && !Array.isArray(m.attachments)) throw invalid('Invalid attachments.');
   const files = (m.attachments || []).map(attachmentPart);
   const body = alt.length > 1 ? multipart('alternative', alt) : alt[0];
   const subject = clean(m.subject, 500);
   const people = (l) => l.map(mailbox).join(',\r\n ');
-  const head = [`From: ${mailbox({ name: parseAddress(m.from).name, address: from })}`, `To: ${people(to)}`, ...(cc.length ? [`Cc: ${people(cc)}`] : []),
+  const head = [`From: ${mailbox({ name: parseAddress(m.from).name || 'Equity Ledger', address: from })}`, `To: ${people(to)}`, ...(cc.length ? [`Cc: ${people(cc)}`] : []),
     ...(replyTo.length ? [`Reply-To: ${people(replyTo)}`] : []), `Subject: ${plain(subject, 70) ? subject : encodedWords(subject)}`, ...customHeaders(m.headers), 'MIME-Version: 1.0'];
   const mime = head.join('\r\n') + '\r\n' + (files.length ? multipart('mixed', [body, ...files]) : body) + '\r\n';
   if (mime.length > MAX_MESSAGE_BYTES) throw invalid('The message is larger than 40 MB.');
