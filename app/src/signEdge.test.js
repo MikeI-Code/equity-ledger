@@ -190,7 +190,7 @@ assert((await api('/emails', { body: msg, key: 'wrong' })).status === 401 && (aw
 r = await api('/emails', { body: msg });
 assert(r.status === 200 && r.json.id === 'ses-1', 'relay: one email is sent and answers its id');
 let s = sesCalls[0];
-assert(s.url === 'https://email.us-east-1.amazonaws.com/v2/email/outbound-emails' && /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/20260101\/us-east-1\/ses\/aws4_request/.test(s.headers.authorization) && s.json.FromEmailAddress === FROM && s.json.Destination.ToAddresses[0] === 'ann@example.test'
+assert(s.url === 'https://email.us-east-1.amazonaws.com/v2/email/outbound-emails' && /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/20260101\/us-east-1\/ses\/aws4_request/.test(s.headers.authorization) && !('FromEmailAddress' in s.json) && s.json.Destination.ToAddresses[0] === 'ann@example.test'
   && Buffer.from(s.json.Content.Raw.Data, 'base64').toString().includes('Subject: Please sign'), 'relay: a signed SES v2 raw send');
 r = await api('/domains?limit=100');
 assert(r.json.data.length === 1 && r.json.data[0].name === 'mail.example.test' && r.json.data[0].status === 'verified' && r.json.has_more === false, 'relay: the sender domain is reported verified');

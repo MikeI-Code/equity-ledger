@@ -125,7 +125,7 @@ export function sesError(status, type, message) {
 async function sesSend(cfg, msg, { fetch: f, now }) {
   const host = `email.${cfg.region}.amazonaws.com`, path = '/v2/email/outbound-emails';
   const body = JSON.stringify({
-    FromEmailAddress: cfg.from,
+    // no FromEmailAddress: it would replace the message's own From line (always cfg.from) and drop the sender's name
     Destination: { ToAddresses: msg.to, ...(msg.cc.length ? { CcAddresses: msg.cc } : {}), ...(msg.bcc.length ? { BccAddresses: msg.bcc } : {}) },
     Content: { Raw: { Data: Buffer.from(msg.mime).toString('base64') } },
   });
