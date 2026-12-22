@@ -12,6 +12,7 @@ import { createStore } from './portal/store.js';
 import { safeEqual } from './portal/crypto.js';
 import * as svc from './portal/service.js';
 import { PortalError } from './portal/service.js';
+import * as rooms from './portal/rooms.js';
 import * as codes from './portal/emailCodes.js';
 import { emailConfig, sendEmail } from './email.js';
 import { portalEmbedLink, portalSignedFile } from './bridge.js';
@@ -112,6 +113,9 @@ async function tell(notify, fn) {
 
 const mailer = (env) => { const cfg = emailConfig(env); return cfg && ((m) => sendEmail(cfg, m)); };
 
+// Always a download, never shown inside this site.
+const fileResponse = (f) => new Response(f.bytes, { status: 200, headers: { 'content-type': f.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.filename).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}` } });
+
 const AUTH_PATHS = new Set(['/login', '/invite/accept', '/invite/inspect', '/password/forgot', '/password/reset']);
 
 export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now(), notify = sharedNotifier(env), mail = mailer(env) } = {}) {
@@ -122,13 +126,14 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (m !== 'GET' && !originOk(req, env)) return err(403, 'forbidden_origin', 'This origin may not use the portal.');
     const store = given || await createStore(env);
     const ip = clientIp(req);
-    const sendingFile = path === '/uploads' && m === 'POST'; // its body is a file, read further down once the sender is known
+    const roomPost = path.match(/^\/admin\/rooms\/([A-Za-z0-9_-]{1,80})\/files$/);
+    const sendingFile = (path === '/uploads' || !!roomPost) && m === 'POST'; // its body is a file, read further down once the sender is known
     const data = sendingFile ? {} : await body(req);
 
     // ---------- admin routes ----------
-    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads');
+    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads') || /^\/admin\/rooms(\/|$)/.test(path);
     if (adminRoute) {
-      if (limited('admin:' + ip, 120, 60000)) return err(429, 'rate_limited', 'Too many requests.');
+      if (roomPost && m === 'POST' ? limited('adminfile:' + ip, 600, 60000) : limited('admin:' + ip, 120, 60000)) return err(429, 'rate_limited', 'Too many requests.');
       const scope = await adminScope(req, env, accounts, now);
       if (!scope) { limited('adminfail:' + ip, 10, 600000); return err(401, 'unauthorized', 'Sign in as an owner or admin of this company, or use the admin token.'); }
       if (path === '/publish' && m === 'POST') return json(200, await svc.publishSnapshots(store, data.snapshots, now, scope));
@@ -137,9 +142,29 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         const base = origins(env)[0] || url.origin;
         return json(200, { ...inv, link: `${base}/portal.html#invite=${inv.token}` });
       }
+      if (path === '/revoke' && m === 'POST') {
+        const ctx = await uploadContext(env, accounts, { companyId: scope.companyId });
+        if (ctx) await rooms.endAllFor(ctx.accounts, ctx.companyId, String(data.holderId || ''), now);
+      }
       if (path === '/revoke' && m === 'POST') return json(200, await svc.revokeHolder(store, data.holderId, scope));
       if (path === '/admin/status' && m === 'GET') return json(200, { holders: await svc.holderStatuses(store, now, scope), companyId: scope.companyId || null, via: scope.via });
       if (path === '/requests' && m === 'GET') return json(200, { requests: await svc.listRequests(store, { status: url.searchParams.get('status') || undefined }, scope) });
+      if (path.startsWith('/admin/rooms')) {
+        if (scope.via !== 'session') return err(403, 'account_required', 'Sign in as an owner or admin of this company to manage deal rooms.');
+        const acc = accounts || await createAccountStore(env), keys = loadKeys(env), co = scope.companyId, me = scope.userId;
+        const [, , , id, what, sub, op] = path.split('/'), post = m === 'POST';
+        if (!id && m === 'GET') return json(200, { rooms: await rooms.listRooms(acc, keys, co, await svc.holderStatuses(store, now, scope)) });
+        if (!id && post) return json(200, await rooms.createRoom(acc, keys, co, me, data, now));
+        if (id && !what && post) return json(200, await rooms.updateRoom(acc, keys, co, me, id, data, now));
+        if (what === 'files' && !sub && post) return json(200, await rooms.addFile(acc, keys, co, me, id, { filename: headerText(req, 'x-file-name'), folder: headerText(req, 'x-folder'), bytes: await up.readCapped(req, rooms.MAX_ROOM_FILE) }, now));
+        if (what === 'files' && sub && !op && post) return json(200, await rooms.changeFile(acc, keys, co, me, id, sub, data, now));
+        if (what === 'files' && sub && !op && m === 'GET') return fileResponse(await rooms.adminFile(acc, keys, co, id, sub));
+        if (what === 'documents' && !sub && m === 'GET') return json(200, { documents: await rooms.listSources(acc, keys, co, id) });
+        if (what === 'documents' && !sub && post) return json(200, await rooms.addDocument(acc, keys, co, me, id, data, now));
+        if (what === 'members' && !sub && post) return json(200, await rooms.addMember(acc, keys, store, co, me, id, data, { mail, portal: origins(env)[0] || url.origin, companyName: (await acc.getCompany(co))?.name, scope }, now));
+        if (what === 'members' && sub && op === 'end' && post) return json(200, await rooms.endMember(acc, co, me, id, sub, now));
+        return err(404, 'not_found', 'No such route.');
+      }
       if (path.startsWith('/admin/uploads')) {
         if (scope.via !== 'session') return err(403, 'account_required', 'Sign in as an owner or admin of this company to review uploads.');
         const acc = accounts || await createAccountStore(env), keys = loadKeys(env);
@@ -152,7 +177,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         }
         if (um && um[2] === 'file' && m === 'GET') {
           const f = await up.reviewFile(acc, keys, scope.companyId, um[1]);
-          return new Response(f.bytes, { status: 200, headers: { 'content-type': f.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.filename).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}` } });
+          return fileResponse(f);
         }
         return err(404, 'not_found', 'No such route.');
       }
@@ -195,7 +220,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (path === '/me' && m === 'GET') {
       const view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env), canEmail: !!mail });
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
-      return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session) } : {}) });
+      return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session) } : {}) });
     }
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
@@ -211,6 +236,13 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (!(await svc.twoStepStatus(store, session)).enabled) return err(403, 'two_step_required', 'Set up two-step sign-in first.');
     }
     if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password); return json(200, { ok: true }); }
+    const rm = path.match(/^\/rooms\/([A-Za-z0-9_-]{1,80})\/files\/([A-Za-z0-9_-]{1,80})$/);
+    if (rm && m === 'GET') {
+      needSession();
+      if (limited('room:' + session.holderId, 600, 3600000, now)) return err(429, 'rate_limited', 'Too many downloads. Try again in an hour.');
+      const ctx = await uploadContext(env, accounts, session);
+      return ctx ? fileResponse(await rooms.memberFile(ctx.accounts, ctx.keys, ctx.companyId, session, rm[1], rm[2], now)) : err(404, 'not_found', 'Not found.');
+    }
     const wm = path.match(/^\/uploads\/([A-Za-z0-9_-]{1,80})\/withdraw$/);
     if ((sendingFile || wm) && m === 'POST') {
       needSession();

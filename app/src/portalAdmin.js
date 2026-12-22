@@ -100,7 +100,7 @@ function guestsHtml(loaded) {
   if (!companyId()) return '';
   const guests = (loaded.holders || []).filter(h => h.guest);
   const state = (h) => h.accepted ? `Signed up${h.lastLogin ? ', last sign-in ' + day(h.lastLogin) : ''}${h.twoStep ? ', two-step on' : ''}` : h.inviteLive ? 'Invited, link expires ' + day(h.inviteExpiresAt) : 'Invitation expired';
-  return `<section class="card"><h2>Outside contributors</h2><p class="muted">For people who hold no shares, such as a lawyer or an accountant. They can send you documents and see only what they sent: no holdings, no cap table.</p>
+  return `<section class="card"><h2>Outside contributors</h2><p class="muted">For people who hold no shares, such as a lawyer or an accountant. They can send you documents, and see only what they sent and any deal room you invited them to: no holdings, no cap table.</p>
     ${guests.length ? `<table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th></th></tr></thead><tbody>${guests.map(h => `<tr><td>${esc(h.name)}</td><td>${esc(h.email)}</td><td class="muted">${esc(state(h))}</td><td><button class="btn small" data-portal-act="guest-invite" data-id="${esc(h.holderId)}">Send new invite</button> <button class="btn small danger" data-portal-act="revoke" data-id="${esc(h.holderId)}">Revoke access</button></td></tr>`).join('')}</tbody></table>` : ''}
     <form class="stack" data-portal-form="guest"><div class="row"><label>Name<input name="name" maxlength="200" required></label><label>Email<input name="email" type="email" required></label><button class="btn primary">Create invitation</button></div></form></section>`;
 }

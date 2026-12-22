@@ -21,7 +21,7 @@ export const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 export const MIN_PASSWORD = 10;
 
 export const normEmail = (e) => String(e || '').trim().toLowerCase();
-const validEmail = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length <= 254;
+export const validEmail = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length <= 254;
 const validId = (s) => typeof s === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(s);
 
 // ---------- company scope ----------

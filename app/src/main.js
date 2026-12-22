@@ -22,6 +22,7 @@ import { openSignedImport, openSignedReview, signedImportsSection, handleSignedA
 import { linksFor } from './signedImport.js';
 import { exportableData, maskEin } from './docSensitive.js';
 import { applyDraftToData } from './pendingImport.js';
+import { dealRoomsPage, installDealRooms, resetDealRooms } from './dealRooms.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm, handleGuestForm, uploadInboxHtml, waitingUploads } from './portalAdmin.js';
 import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
@@ -197,7 +198,7 @@ const NAV_GROUPS = [
   ['Overview', [['dashboard', 'Overview']]],
   ['Ownership', [['captable', 'Ownership table'], ['voting', 'Voting power'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity'], ['slips', 'Equity statements']]],
   ['Equity', [['issue', 'Issue equity'], ['waiting', 'Equity in waiting'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
-  ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Data room']]],
+  ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Deal room']]],
   ['Modeling', [['safemodel', 'Model SAFEs'], ['round', 'Model a round'], ['waterfall', 'Exit payout'], ['sale', 'Sale & acceleration'], ['scenarios', 'Scenarios'], ['valuation', 'Valuation']]],
   ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['consents', 'Consents'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
   ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
@@ -564,7 +565,7 @@ function dashboard() {
   ${tab === 'awards' ? awards : `${show('overview')}${show('strata')}${pair('classes', 'investors')}${show('journey')}${show('rounds')}${show('activity')}`}`;
 }
 const DASH_WIDGETS = [['tasks', 'Tasks and recommendations'], ['quick', 'Quick actions'], ['overview', 'Ownership overview'], ['classes', 'Ownership by share class'], ['investors', 'Top investors'], ['journey', 'Journey so far'], ['rounds', 'Funding rounds'], ['donut', 'Ownership scale'], ['strata', 'Ownership over time'], ['activity', 'Recent activity']];
-const QUICK_ACTIONS = [['Add stakeholder', 'stakeholders'], ['Issue shares or options', 'issue'], ['Record a SAFE', 'safes'], ['Model a raise', 'raise'], ['Send investor update', 'updates'], ['Open data room', 'dataroom'], ['Add a reminder', 'deadlines'], ['Create an agreement', 'templates']];
+const QUICK_ACTIONS = [['Add stakeholder', 'stakeholders'], ['Issue shares or options', 'issue'], ['Record a SAFE', 'safes'], ['Model a raise', 'raise'], ['Send investor update', 'updates'], ['Open deal room', 'dataroom'], ['Add a reminder', 'deadlines'], ['Create an agreement', 'templates']];
 const ROUND_KIND = { common: 'Founding stock', priced: 'Priced round', safe: 'SAFE', note: 'Convertible note' };
 function roundsTable(fr) {
   return `<table><thead><tr><th>Round</th><th>Type</th><th>Date</th><th class="r">Price / share</th><th class="r">Cash raised</th><th class="r">Post-money</th><th class="r">Fully diluted after</th></tr></thead><tbody>
@@ -602,7 +603,7 @@ function raiseView() {
   <section class="card"><h2>Raise with SAFEs, start to finish</h2><ol class="steps">
     <li><b>Model it</b><span class="muted">See what investors would own and what you keep at different caps and discounts.</span><a href="#/safemodel">Model SAFEs →</a></li>
     <li><b>Run the fundraise</b><span class="muted">Set a target and standard terms, create a SAFE per investor and track it from sent to signed to funded.</span><a href="#/fundraise">SAFE fundraise →</a></li>
-    <li><b>Share the paperwork</b><span class="muted">Put the documents investors ask for into one data room file.</span><a href="#/dataroom">Data room →</a></li>
+    <li><b>Share the paperwork</b><span class="muted">Put the documents investors ask for in one place.</span><a href="#/dataroom">Deal room →</a></li>
     <li><b>Keep investors posted</b><span class="muted">Write a short update with your key numbers filled in from the records.</span><a href="#/updates">Investor updates →</a></li>
     <li><b>Price the round</b><span class="muted">When you raise a priced round, the SAFEs convert and the pool is topped up.</span><a href="#/round">Model a priced round →</a></li></ol></section>
   <div class="grid2">
@@ -987,7 +988,8 @@ function roomSection(key) {
     if (key === 'incumbency') { const total = st.certs.reduce((a, c) => a + c.shares, 0); const by = {}; for (const c of st.certs) by[c.holderId] = (by[c.holderId] || 0) + c.shares; return { title: 'Certificate of incumbency', html: incumbencyDoc(data, Object.entries(by).map(([holderId, shares]) => ({ holderId, shares, pct: total ? shares / total : 0 })).sort((a, b) => b.shares - a.shares), today()) }; }
   return null;
 }
-function dataroomView() { return packagesPage(pkgCtx(), DATA_ROOM_PRESET); }
+// Deal rooms need the server's portal; a browser-only company keeps the zip preset.
+function dataroomView() { return serverMode() && storeCanWrite() && currentCompany() ? dealRoomsPage({ data, companyId: currentCompany().id, render: () => render() }) : packagesPage(pkgCtx(), DATA_ROOM_PRESET); }
 const kpi = (l, v) => `<div class="kpi"><span>${l}</span><b>${v}</b></div>`;
 
 // Sorting, search and paging live in the address (?ordering=-fd&page=1&page_size=50&search=),
@@ -2221,6 +2223,7 @@ app.addEventListener('submit', (ev) => {
   ev.preventDefault(); ev.stopImmediatePropagation();
   handleGuestForm(f).then(r => { ui.portalMsg = r.message; if (r.reload) return reloadPortal(); render(); });
 });
+installDealRooms(app);
 let signPoll = 0;
 function pollSignatures() { // browser-only mode; server mode has the live loop in signsync.js
   if (serverMode() || document.visibilityState !== 'visible') return;
@@ -2233,7 +2236,7 @@ app.addEventListener('click', async (ev) => {
   const act = b.dataset.act;
   if (act.startsWith('pkg-') && await handlePackagesAct(act, b, pkgCtx())) return;
   if (act.startsWith('val-') && await handleValuationAct(act, b, valCtx())) return;
-  if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { resetAccountUi(); portalLoaded = null; data = null; go('login'); render(); }); }
+  if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render(); }); }
   else if (act === 'menu') { const side = document.getElementById('side'); const open = side?.classList.toggle('open'); app.querySelector('.menu')?.setAttribute('aria-expanded', String(!!open)); if (open) side.querySelector('a.on, a')?.focus(); }
   else if (act === 'dash-custom') { const hidden = new Set(data.dashboard?.hidden || []); openDrawer({ title: 'Customize the overview', root: app, sticky: true, html: `<p class="muted">Choose what the overview shows. Changes apply straight away and are saved with the company.</p><div class="stack">${DASH_WIDGETS.map(([k, l]) => `<label class="check"><input type="checkbox" data-dashw="${k}" ${hidden.has(k) ? '' : 'checked'}> ${l}</label>`).join('')}</div>` }); }
   else if (act === 'sample') { data = sampleCompany(); save(); go('dashboard'); render(); }
@@ -3056,5 +3059,5 @@ setHotkeys({
   chords: { g: Object.fromEntries(Object.entries(GO_KEYS).map(([p, k]) => [k, () => { if (user && data) go(p); }])) },
 });
 
-installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { resetValuationUi(); resetPackagesUi(); portalLoaded = null; ui.expanded.clear(); uploads.key = null; } });
+installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { resetDealRooms(); resetValuationUi(); resetPackagesUi(); portalLoaded = null; ui.expanded.clear(); uploads.key = null; } });
 initStore().then((mode) => { if (mode === 'server') installSyncBar(render); }).finally(render);

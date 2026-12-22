@@ -2,7 +2,7 @@
 // from GET /api/portal/me for the signed-in holder. Read-only apart from: accept invite / set password,
 // two-step sign-in, "Sign here", and exercise requests.
 import './style.css';
-import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml } from './portalView.js';
+import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml, roomsHtml } from './portalView.js';
 import { openEmbeddedDrawer } from './signing.js';
 import { installUi, afterRender, themeToggleHtml, toast } from './ui.js';
 import { vizDefs, installViz } from './viz.js';
@@ -37,8 +37,8 @@ function showDashboard() {
   <header class="top"><div class="brand"><span class="logo"></span><span class="brand-name">Equity Ledger</span></div>
     <div class="company">${s ? `<span class="co-chip" title="${esc(s.company.name)}"><span class="co-avatar" aria-hidden="true">${esc(initials(s.company.name))}</span>${esc(s.company.name)}</span>` : ''}</div>
     <div class="ctx">${themeToggleHtml()}<span class="who-name">${esc(who)}</span><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><button type="button" class="btn ghost small" data-portal-act="logout">Sign out</button></div></header>${vizDefs()}
-  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : (view.guest ? '' : dashboardHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
-  <footer class="foot">${view.guest ? 'You see only what you send.' : 'Your holdings are private to you.'} The company cannot see your password.</footer></div>`;
+  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : roomsHtml(view) + (view.guest ? '' : dashboardHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
+  <footer class="foot">${view.guest ? 'You see only what you send and what the company shares with you.' : 'Your holdings are private to you.'} The company cannot see your password.</footer></div>`;
   afterRender(app, null);
   if (notice) toast(notice, 'info', 8000);
   notice = '';
@@ -130,6 +130,14 @@ document.addEventListener('click', async (ev) => {
     if (act === 'logout') { await api('/logout', {}); view = null; setup = null; codes = null; showAuth('login'); }
     else if (act === 'cancel') { await api(`/requests/${encodeURIComponent(b.dataset.id)}/cancel`, {}); await refresh(); }
     else if (act === 'withdraw') { b.disabled = true; await api(`/uploads/${encodeURIComponent(b.dataset.id)}/withdraw`, {}); notice = 'Withdrawn. The file was deleted.'; await refresh(); }
+    else if (act === 'room-file') {
+      b.disabled = true;
+      try {
+        const res = await fetch(`${API}/rooms/${encodeURIComponent(b.dataset.room)}/files/${encodeURIComponent(b.dataset.id)}`, { credentials: 'same-origin' });
+        if (!res.ok) throw Object.assign(new Error(res.status === 404 ? 'That file is no longer shared with you.' : 'The file could not be downloaded.'), { status: res.status });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await res.blob()); a.download = b.dataset.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      } catch (e) { if (e.status === 404) { notice = e.message; return void await refresh(); } throw e; } finally { b.disabled = false; }
+    }
     else if (act === 'forgot') showAuth('forgot', { email: document.querySelector('input[name=email]')?.value || '' });
     else if (act === 'resend') {
       const say = document.querySelector('.auth-card .error'); b.disabled = true;

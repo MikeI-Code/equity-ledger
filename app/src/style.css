@@ -911,3 +911,10 @@ label.from-doc input, label.from-doc select { outline: 2px solid color-mix(in sr
 .ps-box span { font-weight: 400; margin-left: .4rem; }
 .ps-box:focus-visible { outline: 3px solid var(--c); outline-offset: 2px; }
 @media (max-width: 800px) { .ps { grid-template-columns: 1fr; } }
+/* deal rooms */
+.room-folder { padding: var(--s3); margin: 0 calc(var(--s3) * -1); border: 1px dashed transparent; border-top: 1px solid var(--line); }
+.room-folder.over { border: 1px dashed var(--accent); background: var(--surface-3); }
+.room-folder h3 { margin: 0; }
+.room-folder select { width: auto; }
+td.room-file { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+td.room-file .muted { min-width: 0; }

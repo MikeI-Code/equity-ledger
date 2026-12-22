@@ -118,6 +118,15 @@ export class MemoryAccountStore {
   async purgeSignedUploads(companyId, before) { for (const [k, d] of Object.entries(this.d.signedImports || {})) if (d.companyId === companyId && d.status === 'uploading' && d.createdAt < before) delete this.d.signedImports[k]; }
   // package share links (schema in server/migrations/007_package_shares.sql): only the token's hash is kept
   // files sent in through the holder portal; lists carry everything except the file itself
+  // deal rooms: rooms, their files, members and history (schema in server/migrations/010_deal_rooms.sql)
+  async insertRoomItem(x) {
+    const all = (this.d.roomItems || (this.d.roomItems = {}));
+    if (x.kind === 'member' && Object.values(all).some(y => y.kind === 'member' && y.status === 'active' && y.companyId === x.companyId && y.roomId === x.roomId && y.personId === x.personId)) return;
+    all[x.id] = clone(x); this._changed();
+  }
+  async getRoomItem(companyId, id) { const x = (this.d.roomItems || {})[id]; return x && x.companyId === companyId ? clone(x) : null; }
+  async listRoomItems(companyId, { roomId, kind, personId } = {}) { return Object.values(this.d.roomItems || {}).filter(x => x.companyId === companyId && (roomId == null || x.roomId === roomId) && (kind == null || x.kind === kind) && (personId == null || x.personId === personId)).sort((a, b) => a.createdAt - b.createdAt).map(x => clone({ ...x, file: null })); }
+  async updateRoomItem(x, { dropFile = false } = {}) { const cur = (this.d.roomItems || {})[x.id]; if (!cur || cur.companyId !== x.companyId) return false; Object.assign(cur, { status: x.status, endedAt: x.endedAt, rec: clone(x.rec) }, dropFile ? { file: null } : {}); this._changed(); return true; }
   async insertUpload(u) { (this.d.uploads || (this.d.uploads = {}))[u.id] = clone(u); this._changed(); }
   async getUpload(companyId, id) { const u = (this.d.uploads || {})[id]; return u && u.companyId === companyId ? clone(u) : null; }
   async listUploads(companyId, { personId } = {}) { return Object.values(this.d.uploads || {}).filter(u => u.companyId === companyId && (personId == null || u.personId === personId)).map(u => clone({ ...u, file: null })); }
@@ -292,6 +301,24 @@ export class PgAccountStore {
     const r = await this.q(`UPDATE portal_uploads SET status=$3, decided_at=$4, rec_ciphertext=$5, rec_iv=$6, rec_tag=$7, rec_key_id=$8,
       file_ciphertext=NULL, file_iv=NULL, file_tag=NULL, file_key_id=NULL WHERE company_id=$1 AND id=$2 AND status='pending'`,
       [u.companyId, u.id, u.status, ts(u.decidedAt), buf(u.rec.ciphertext), buf(u.rec.iv), buf(u.rec.tag), u.rec.keyId]);
+    return r.rowCount === 1;
+  }
+  // deal rooms (schema in server/migrations/010_deal_rooms.sql). Lists never read file bytes.
+  _room(x) { return x ? { ...this._upload(x), decidedAt: undefined, roomId: x.room_id, kind: x.kind, endedAt: ms(x.ended_at) } : null; }
+  async insertRoomItem(x) {
+    const f = x.file || {}, r = x.rec;
+    await this.q(`INSERT INTO deal_room_items (id, company_id, room_id, kind, person_id, status, size, mime, created_at, file_ciphertext, file_iv, file_tag, file_key_id, rec_ciphertext, rec_iv, rec_tag, rec_key_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT (company_id, room_id, person_id) WHERE kind = 'member' AND status = 'active' DO NOTHING`,
+      [x.id, x.companyId, x.roomId, x.kind, x.personId, x.status, x.size, x.mime, ts(x.createdAt), buf(f.ciphertext), buf(f.iv), buf(f.tag), f.keyId ?? null, buf(r.ciphertext), buf(r.iv), buf(r.tag), r.keyId]);
+  }
+  async getRoomItem(companyId, id) { const r = await this.q('SELECT * FROM deal_room_items WHERE company_id=$1 AND id=$2', [companyId, id]); return this._room(r.rows[0]); }
+  async listRoomItems(companyId, { roomId, kind, personId } = {}) {
+    const r = await this.q('SELECT id, company_id, room_id, kind, person_id, status, size, mime, created_at, ended_at, rec_ciphertext, rec_iv, rec_tag, rec_key_id FROM deal_room_items WHERE company_id=$1 AND ($2::text IS NULL OR room_id=$2) AND ($3::text IS NULL OR kind=$3) AND ($4::text IS NULL OR person_id=$4) ORDER BY created_at', [companyId, roomId ?? null, kind ?? null, personId ?? null]);
+    return r.rows.map(x => this._room(x));
+  }
+  async updateRoomItem(x, { dropFile = false } = {}) {
+    const r = await this.q(`UPDATE deal_room_items SET status=$3, ended_at=$4, rec_ciphertext=$5, rec_iv=$6, rec_tag=$7, rec_key_id=$8${dropFile ? ', file_ciphertext=NULL, file_iv=NULL, file_tag=NULL, file_key_id=NULL' : ''} WHERE company_id=$1 AND id=$2`,
+      [x.companyId, x.id, x.status, ts(x.endedAt), buf(x.rec.ciphertext), buf(x.rec.iv), buf(x.rec.tag), x.rec.keyId]);
     return r.rowCount === 1;
   }
   // signed envelopes imported from another SignuDoc instance (schema in server/migrations/008_signed_imports.sql)

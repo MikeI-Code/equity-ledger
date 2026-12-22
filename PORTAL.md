@@ -99,7 +99,27 @@ only send files, and see only what they sent.
 | `POST /uploads` | signed-in person | the file as the body; name and note URL-encoded in `X-File-Name` and `X-File-Note` |
 | `POST /uploads/:id/withdraw` | the sender | deletes a file that is still waiting |
 | `POST /guests` | owner, admin | `{name, email}`: invite a contributor |
+| `GET, POST /admin/rooms...` | owner, admin | deal rooms: files, folders, people (see Deal rooms) |
+| `GET /rooms/:room/files/:file` | a member of that room | download one file; recorded |
 | `GET /admin/uploads`, `GET /admin/uploads/:id/file`, `POST /admin/uploads/:id/decide` | owner, admin (account session) | list, download, `{decision: accepted or declined, note}` |
+
+
+## Deal rooms
+
+**Fundraising > Deal room** (server mode, owners and admins) shares folders of documents with people you invite.
+
+- Files: PDF, Word, Excel, PowerPoint, CSV, text, PNG or JPEG, up to 50 MB each, 1 GB a room. Files with macros and older Office
+  files are refused. A room keeps its own copy, so changing or deleting the original document does not change the room.
+- "Add from your documents" marks documents that look like they show a tax ID, or whose text could not be read, and asks first.
+  Files added from a computer are not checked.
+- Someone new gets an invitation by email. Someone who already signs in to the portal keeps their account and password and only
+  gains the room. The email never names the room or its files. If email is off or fails, the page shows the link to send.
+- Members see only the rooms they are in, after two-step sign-in. Each download is recorded with the person and time before the
+  file is sent. Files are downloads, so a copy already taken cannot be called back; there is no watermark.
+- Ending someone's access, closing the room or removing a file works at once. Removing portal access takes the person out of every
+  room. Removed files are deleted; the history stays.
+- Encrypted per company in `deal_room_items` (migration `010_deal_rooms.sql`). Code: `app/api/_lib/portal/rooms.js`,
+  `app/src/dealRooms.js`. Tests: `app/src/dealRooms.test.js` (also runs on Postgres with `DEAL_ROOM_TEST_DB`).
 
 ## Email notifications (Amazon SES)
 
