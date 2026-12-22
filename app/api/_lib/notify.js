@@ -2,6 +2,7 @@
 // notes, share numbers or prices: those stay behind the sign-in.
 //   to the company's owners and admins:  a file was sent in; someone asked to exercise
 //   to the person who asked:             their file or request was answered
+//   daily reminders (reminders.js):      equity ready to issue, 83(b) deadlines, late backups
 // Events for the same reader are held for a minute and sent as one email. A failed email is logged and never fails the
 // action that caused it. EMAIL_APP_URL is the app's address for links (otherwise the first APP_ORIGIN).
 import { emailConfig, sendEmail, oneLine } from './email.js';
@@ -19,6 +20,19 @@ const TEXTS = {
   },
   answered: (l, x) => [`${x.company} answered your exercise request`, `${x.company} answered your request to exercise.\n\nSee the details: ${x.portal}`],
 };
+
+// Reminders name a person and a date, never share numbers, prices, labels or file names. Sent one at a time by
+// reminders.js, which needs to know when a send fails.
+const REMINDERS = {
+  ready: (x) => [`Ready to issue: equity for ${x.who}`, `The equity ${x.company} promised to ${x.who} can be issued from ${x.date}, when the waiting period ends.\n\nIssue it or cancel the promise: ${x.app}/#/waiting`],
+  election: (x) => [`83(b) election for ${x.who}: mail by ${x.date}`, `${x.company} issued restricted shares to ${x.who}. To make an 83(b) election, ${x.who} must mail it to the IRS by ${x.date}. That date can't be extended.\n\nOnce it is mailed, record it: ${x.app}/#/manage?tab=83b`],
+  electionTracked: (x) => [`83(b) election for ${x.who}: mail by ${x.date}`, `${x.company} is tracking an 83(b) election for ${x.who}. To make it, ${x.who} must mail it to the IRS by ${x.date}. That date can't be extended.\n\nOnce it is mailed, record it: ${x.app}/#/manage?tab=83b`],
+  electionPacket: (x) => [`83(b) election for ${x.who}: mail by ${x.date}`, `${x.who}'s co-founder share purchase from ${x.company} is not recorded as issued yet, and the time for an 83(b) election is already running. To make one, ${x.who} must mail it to the IRS by ${x.date}. That date can't be extended.\n\nOnce it is mailed, record it: ${x.app}/${x.link}`],
+  backupLate: (x) => ['Equity Ledger backups are late', `${x.date ? `The last backup finished on ${x.date}, more than 30 hours ago.` : 'No record of a finished backup was found.'}\n\nCheck the backup job on the server. The app is at ${x.app}`],
+  backupOk: (x) => ['Equity Ledger backups are running again', `A backup finished on ${x.date}. Nothing else to do.\n\nThe app is at ${x.app}`],
+};
+
+export const membersWith = async (accounts, companyId, roles) => (await accounts.listMembers(companyId)).filter((m) => roles.includes(m.role) && m.email);
 
 export function createNotifier(env = process.env, { send, holdMs = HOLD_MS, log = console.error } = {}) {
   const cfg = emailConfig(env); if (!cfg && !send) return null;
@@ -38,12 +52,17 @@ export function createNotifier(env = process.env, { send, holdMs = HOLD_MS, log 
     const timer = setTimeout(() => flushOne(key), holdMs); timer.unref?.();
     held.set(key, { kind, about: { who: oneLine(about.who, 100) || 'Someone', company: oneLine(about.company, 100) || 'the company' }, to, events: [event], timer });
   };
-  const admins = (accounts, companyId) => async () => (await accounts.listMembers(companyId)).filter((m) => m.role === 'owner' || m.role === 'admin').map((m) => m.email);
+  const admins = (accounts, companyId) => async () => (await membersWith(accounts, companyId, ['owner', 'admin'])).map((m) => m.email);
   return {
     uploadReceived: (accounts, company, person) => add('received', `${company.id}:${person.id}`, { who: person.name, company: company.name }, admins(accounts, company.id)),
     uploadReviewed: (company, email, outcome) => add('reviewed', `${company.id}:${email}`, { company: company.name }, async () => [email], { outcome }),
     exerciseAsked: (accounts, company, person) => add('asked', `${company.id}:${person.id}`, { who: person.name, company: company.name }, admins(accounts, company.id)),
     exerciseAnswered: (company, email) => add('answered', `${company.id}:${email}`, { company: company.name }, async () => [email]),
+    // Sends now and rejects when the email did not go, unlike the events above.
+    remind: async (kind, to, about = {}) => {
+      const [subject, text] = REMINDERS[kind]({ date: about.date, who: oneLine(about.who, 100) || 'Someone', company: oneLine(about.company, 100) || 'the company', link: about.link, app });
+      await deliver({ to, subject, text: text + '\n' });
+    },
     flush: () => Promise.all([...held.keys()].map(flushOne)),
   };
 }

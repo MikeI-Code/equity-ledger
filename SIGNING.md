@@ -46,7 +46,8 @@ What `server/connect-signudoc.mjs` does, in order (no dependencies; reads `/etc/
    with that name exists but its secret is lost (SignuDoc shows it once), it is revoked and a new one made.
 5. Allows `APP_ORIGIN` for embedded signing.
 6. Makes the webhook `<APP_ORIGIN>/api/sign/webhook` for all envelope events and keeps its signing secret.
-7. Writes `SIGNUDOC_URL` (the public tailnet address from SignuDoc's `APP_URL`), `SIGNUDOC_API_KEY` and
+7. Writes `SIGNUDOC_URL` (SignuDoc's tailnet address: `BETTER_AUTH_URL` when set, else `APP_URL`), `SIGNUDOC_PUBLIC_URL`
+   (`APP_URL`, only when it differs: see "Signing from outside"), `SIGNUDOC_API_KEY` and
    `SIGNUDOC_WEBHOOK_SECRET` into `/etc/equity-ledger.env`, editing those lines in place and keeping every other line (file stays 0600).
 8. Restarts `equity-ledger` when that changed anything.
 9. Checks that the app's `/api/sign/config` says configured, and has SignuDoc send a signed `webhook.test` event to the app.
@@ -93,6 +94,81 @@ and run `systemctl restart equity-ledger`:
    set up by hand and the script says "already has an administrator, but no login is stored here".
 
 The numbered sections below describe the same steps for other hosts (Vercel and local development).
+
+## Signing from outside, and email (deploy/ibm)
+
+By default SignuDoc is on the tailnet only and sends no email. `deploy/ibm/setup-sign-edge.sh` adds one small service,
+`signudoc-edge` (`app/server/sign-edge.mjs`, its own unprivileged user, loopback only), with two listeners:
+
+| Listener | What it is |
+| --- | --- |
+| `127.0.0.1:3010` | the public signing pages: an allowlist proxy to SignuDoc (`public-sign.mjs`), for a Cloudflare Tunnel |
+| `127.0.0.1:3011` | a Resend-compatible mail relay that sends through Amazon SES (`mail-relay.mjs`) |
+
+Do these in order:
+
+1. Deploy the current app (it must read `SIGNUDOC_PUBLIC_URL`; the script stops if it does not).
+2. In Cloudflare, add a tunnel public hostname for the public address with service `http://127.0.0.1:3010`. Never point
+   it at port 3000. It answers with an error until step 3. Doing this first means no emailed link ever leads nowhere;
+   the script stops if the host name does not resolve.
+3. On the server, as root:
+
+```sh
+cd /opt/equity-ledger/src/deploy/ibm
+PUBLIC_SIGN_URL=https://sign.example.com bash setup-sign-edge.sh     # EDGE_EMAIL_FROM=... to choose the sender
+```
+
+It copies `SES_*` and the sender (`EMAIL_FROM`) from `/etc/equity-ledger.env` without printing them into
+`/etc/signudoc-edge.env` (0600), and edits these lines of `/etc/signudoc.env` (still 0600; the original is kept once as
+`/etc/signudoc.env.before-sign-edge`):
+
+| Line | Value | Why |
+| --- | --- | --- |
+| `APP_URL` | the public address | signing, download and logo links in emails, and embedded signing links |
+| `BETTER_AUTH_URL` | the old tailnet address | administrators keep signing in there; SignuDoc trusts both origins |
+| `RESEND_API_KEY` | a random key for the relay (replaces a real Resend key) | only SignuDoc may send through it |
+| `RESEND_BASE_URL` | `http://127.0.0.1:3011` | where SignuDoc's Resend library sends |
+| `RESEND_FROM_EMAIL` | the SES sender | so Settings, Email, reports the domain as verified |
+
+(The app also needs the holder portal's address allowed to frame signing pages; `connect-signudoc` adds `PORTAL_URL`.)
+
+Then it restarts SignuDoc and runs `connect-signudoc`. The app keeps calling the API at `SIGNUDOC_URL` (tailnet) and
+needs `SIGNUDOC_PUBLIC_URL` for the signing frame and its `frame-src`; an app version that does not read it cannot show
+signing on screen once the split is made (`connect-signudoc` warns). If `connect-signudoc` cannot run (no
+`/etc/signudoc-admin.cred`, or it fails), the script writes the app's two addresses itself; run it later to allow the
+signing frame. Cloudflare is configured by hand (step 2); the script does not touch it.
+
+SES needs the sender (or its domain) verified, production access to reach addresses that are not verified, and an IAM
+user allowed to send **raw** messages (`ses:SendEmail` and `ses:SendRawEmail`).
+
+### Operations
+
+- **Address:** `PUBLIC_SIGN_URL` in `/etc/signudoc-edge.env`. Health, on the server only: `curl http://127.0.0.1:3010/healthz`.
+- **Public:** signer pages (`/sign/...`, `/embed/sign/...`), download pages and links, the signer's API calls
+  (`/api/signing/...`, `/api/download/...`), the logo, page assets, `/signer-privacy`, `/electronic-signatures`,
+  `/accessibility`, `/terms` and `/privacy`. **Everything else is 404**, including sign-in, sign-up, setup, the dashboard,
+  templates, `/verify`, and the admin, v1 and internal APIs. `/` (where the logo links) is a one-line "use the link in
+  your email" page. Request headers are an allowlist, the only cookie is the signer's passed-check cookie, and the
+  visitor's address is Cloudflare's `CF-Connecting-IP` (a request without one is refused).
+- **Emails to senders** that link to `/envelopes/...` point at the public address, where they get a plain "use the
+  internal address" page. Sign-in, verification and password-reset emails to SignuDoc users link to the tailnet address.
+- **Email:** always from `EDGE_EMAIL_FROM`; only the display name SignuDoc asks for is kept. The same
+  `Idempotency-Key` is sent once for 24 hours, remembered in memory only (a restart forgets it; if SES never answers, a
+  retry can send twice). Messages over 2 MB are handled one at a time. Addresses and content are not logged. Open and click tracking and Resend webhooks do not exist
+  here, and bounces go to whatever SES is set up to do with them.
+- **A slow last signature:** SignuDoc answers the last signer's Finish only after sending every completion email. The
+  service waits 10 minutes for that, but Cloudflare gives up sooner (about 100 seconds by default; not tested here). The
+  signer then sees an error although the signature is recorded; reloading the page shows it.
+- **Logs:** `journalctl -u signudoc-edge`.
+- **After deploying new app code:** run `setup-sign-edge.sh` again (the service runs a copy in `/opt/signudoc-edge`).
+- **Turn off:** remove the tunnel's public hostname (outside access only, email keeps working), or
+  `systemctl disable --now signudoc-edge` (public pages and email). To go back entirely:
+  `cp -p /etc/signudoc.env.before-sign-edge /etc/signudoc.env && systemctl restart signudoc`, then run `connect-signudoc`,
+  then disable the service. If `connect-signudoc` cannot run (no `/etc/signudoc-admin.cred`), delete the
+  `SIGNUDOC_PUBLIC_URL` line from `/etc/equity-ledger.env` and run `systemctl restart equity-ledger` instead. Links
+  already emailed with the public address stop working. The copy is from before the first run, so later edits to the file
+  are lost: to keep them, instead set `APP_URL` to the `BETTER_AUTH_URL` value and remove `BETTER_AUTH_URL`,
+  `RESEND_BASE_URL`, `RESEND_FROM_EMAIL` and the relay's `RESEND_API_KEY`.
 
 ## 0. Get the SignuDoc code
 
@@ -255,7 +331,8 @@ delivery sends no invitation emails.
 
 ## What was verified
 
-`npm test` in `app/` runs `src/signing-server.test.js` (server mode: auth and roles, metadata injection, webhook
+`node src/signEdge.test.js` in `app/` covers the public pages' allowlist (against a stub SignuDoc) and the mail relay
+(against a fake SES). `npm test` in `app/` runs `src/signing-server.test.js` (server mode: auth and roles, metadata injection, webhook
 idempotency, encrypted files, list filtering, long-poll, with a fake SignuDoc and in-memory stores) and
 `src/esign.test.js` (no network): role mapping for every template, PDF
 rendering of every template with field placement inside page bounds, webhook signature checks (valid,

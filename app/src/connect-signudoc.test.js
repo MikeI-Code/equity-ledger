@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { parseEnv, setEnvValues, writeEnvFile, decideKey, decideOrigins, decideWebhook, requests, signudocEnvNeeds, isPrivateHost, webhookUrlFor, wantedOrigins, parseArgs, run, WEBHOOK_EVENTS, KEY_NAME } from '../server/connect-signudoc.mjs';
+import { parseEnv, setEnvValues, writeEnvFile, decideKey, decideOrigins, decideWebhook, requests, signudocEnvNeeds, isPrivateHost, webhookUrlFor, wantedOrigins, parseArgs, run, signudocAddresses, nodeTransport, WEBHOOK_EVENTS, KEY_NAME } from '../server/connect-signudoc.mjs';
 import { handleSign, toRequest, sendResponse } from '../api/_lib/bridge.js';
 import { signWebhook, _resetSeen, _resetLastWebhook } from '../api/_lib/webhook.js';
 import { statusView, ago, testRequest } from './esignStatus.js';
@@ -203,8 +203,19 @@ function makeApp(envFile) {
   const holder = { env: {} };
   const reload = () => { holder.env = { ...parseEnv(fs.readFileSync(envFile, 'utf8')) }; };
   reload();
-  const server = http.createServer(async (req, res) => { try { await sendResponse(res, await handleSign(toRequest(req), holder.env)); } catch (e) { res.statusCode = 500; res.end(String(e.message)); } });
-  return { server, reload };
+  const app = { reload, oldBridge: false };
+  app.server = http.createServer(async (req, res) => {
+    try {
+      // stand-in for the /config of a bridge from before SIGNUDOC_PUBLIC_URL
+      if (app.oldBridge && req.url === '/api/sign/config') {
+        const at = holder.env.SIGNUDOC_URL;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ configured: !!at, signudocOrigin: at || null }));
+      }
+      await sendResponse(res, await handleSign(toRequest(req), holder.env));
+    } catch (e) { res.statusCode = 500; res.end(String(e.message)); }
+  });
+  return app;
 }
 const listen = (srv) => new Promise(r => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const sha = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
@@ -234,7 +245,7 @@ await scenario('full', async ({ files, stub, app, mk, deps, restarts, lines, SET
   const out = lines.join('\n');
   assert(code === 0, 'run 1: succeeds (exit 0)');
   const app1 = parseEnv(fs.readFileSync(files.aEnv, 'utf8')), cred = parseEnv(fs.readFileSync(files.cred, 'utf8'));
-  assert(app1.SIGNUDOC_URL === SIGNUDOC_PUBLIC, 'run 1: SIGNUDOC_URL is the public tailnet address from APP_URL');
+  assert(app1.SIGNUDOC_URL === SIGNUDOC_PUBLIC && !('SIGNUDOC_PUBLIC_URL' in app1), 'run 1: SIGNUDOC_URL is the public tailnet address from APP_URL, and one address writes no second one');
   assert(/^sdk_[A-Za-z0-9_-]{43}$/.test(app1.SIGNUDOC_API_KEY), 'run 1: a real-looking API key was written to the app env');
   assert(/^whsec_/.test(app1.SIGNUDOC_WEBHOOK_SECRET), 'run 1: the webhook secret was written to the app env');
   const keptLines = before.split('\n').filter(l => !/^SIGNUDOC_/.test(l));
@@ -310,6 +321,45 @@ await scenario('norestart', async ({ files, mk, deps, restarts, lines, stub }) =
   assert(/restart signudoc/.test(out) && /restart equity-ledger/.test(out), '--no-restart: says what to restart');
   assert(code === 3 && /final check failed/.test(out), '--no-restart: everything is set up but the check fails (exit 3) until the services are restarted');
   assert(stub.S.keys.length === 1 && stub.S.hooks.length === 1, '--no-restart: SignuDoc was still set up');
+});
+
+// ---- signing links at a public address, administrators at the internal one ----
+assert(signudocAddresses({ APP_URL: 'https://a.test/' }).admin === 'https://a.test' && signudocAddresses({ APP_URL: 'https://p.test', BETTER_AUTH_URL: 'https://i.test' }).admin === 'https://i.test'
+  && signudocAddresses({ APP_URL: 'https://p.test', BETTER_AUTH_URL: 'junk' }) === null && signudocAddresses({}) === null, 'addresses: BETTER_AUTH_URL is the internal one when set, else APP_URL is both');
+const OUTSIDE = 'https://sign.example.test';
+await scenario('split', async ({ files, stub, app, mk, deps, restarts, lines }) => {
+  _resetSeen(); _resetLastWebhook();
+  const sOrig = fs.readFileSync(files.sEnv, 'utf8');
+  fs.writeFileSync(files.sEnv, sOrig.replace(/APP_URL=.*/, `APP_URL=${OUTSIDE}\nBETTER_AUTH_URL=${SIGNUDOC_PUBLIC}`));
+  const urls = [], transport = (q) => { urls.push(q.url); return nodeTransport(q); };
+  let code = await run(mk(), { ...deps, transport });
+  let env = parseEnv(fs.readFileSync(files.aEnv, 'utf8'));
+  assert(code === 0 && env.SIGNUDOC_URL === SIGNUDOC_PUBLIC && env.SIGNUDOC_PUBLIC_URL === OUTSIDE, 'split: SIGNUDOC_URL is the internal address, SIGNUDOC_PUBLIC_URL the public one');
+  assert(urls.some((u) => u.startsWith(SIGNUDOC_PUBLIC + '/api/v1/me')) && !urls.some((u) => u.startsWith(OUTSIDE)), 'split: sign-in passed the Origin check and nothing calls the public address');
+  assert(!lines.some((l) => /does not read SIGNUDOC_PUBLIC_URL/.test(l)), 'split: an app that reads the public address gets no warning');
+  const h = sha(files.aEnv), n = restarts.length; lines.length = 0;
+  code = await run(mk({ adminEmail: '' }), deps);
+  assert(code === 0 && sha(files.aEnv) === h && restarts.length === n && /Nothing needed changing/.test(lines.join('\n')), 'split: a rerun keeps both values');
+  app.oldBridge = true; lines.length = 0;
+  code = await run(mk({ adminEmail: '' }), deps);
+  assert(code === 0 && lines.some((l) => /warning.*does not read SIGNUDOC_PUBLIC_URL/.test(l)), 'split: an app that does not read it is warned about, not failed');
+  // rolled back to one address: the public value left in the app env is brought back in line
+  fs.writeFileSync(files.sEnv, fs.readFileSync(files.sEnv, 'utf8').replace(/APP_URL=.*/, `APP_URL=${SIGNUDOC_PUBLIC}`).replace(/BETTER_AUTH_URL=.*\n/, ''));
+  app.oldBridge = false; stub.reloadEnv();
+  code = await run(mk({ adminEmail: '' }), deps);
+  env = parseEnv(fs.readFileSync(files.aEnv, 'utf8'));
+  assert(code === 0 && env.SIGNUDOC_PUBLIC_URL === SIGNUDOC_PUBLIC && env.SIGNUDOC_URL === SIGNUDOC_PUBLIC, 'split: after a rollback the signing frame goes back to the one address');
+});
+
+// ---- a holder portal at its own address frames the signing page too ----
+await scenario('portalorigin', async ({ files, stub, mk, deps, restarts, lines }) => {
+  _resetSeen(); _resetLastWebhook();
+  fs.appendFileSync(files.aEnv, 'PORTAL_URL=https://holders.example.test/portal.html\n');
+  let code = await run(mk(), deps);
+  assert(code === 0 && stub.S.origins.join() === `${APP_PUBLIC},https://holders.example.test` && stub.S.hooks.length === 1 && stub.S.hooks[0].url === APP_PUBLIC + '/api/sign/webhook', 'portal: its origin is allowed to frame signing; the webhook stays on the app');
+  const n = restarts.length; lines.length = 0;
+  code = await run(mk({ adminEmail: '' }), deps);
+  assert(code === 0 && stub.S.origins.length === 2 && restarts.length === n && /Nothing needed changing/.test(lines.join('\n')), 'portal: a rerun changes nothing');
 });
 
 // ---- the bridge: status route and last-webhook tracking ----

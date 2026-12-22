@@ -135,7 +135,30 @@ Off until all four are set: `EMAIL_FROM` (an address SES may send from), `SES_RE
 
 Emails name the person and the company and link to the page. They leave out file names, notes, share numbers and prices.
 Events for the same reader within a minute go out as one email. If an email fails, the server logs it and the action
-still succeeds; it is not retried.
+still succeeds; it is not retried (reminders, below, are).
+
+### Reminders
+
+The server process (`server/serve.mjs`) checks shortly after it starts and then every hour. Run
+`node server/migrate.mjs` first (`011_reminders.sql`). Code: `app/api/_lib/reminders.js`; tests:
+`app/src/reminders.test.js` (also runs on Postgres with `REMINDERS_TEST_DB`, an empty, throwaway database that it wipes).
+
+| When | Who is emailed |
+| --- | --- |
+| The waiting period of equity in waiting is over and nothing has been issued or drafted | owners and admins |
+| Restricted shares, or a co-founder purchase not yet issued, have no 83(b) election recorded: when first seen, 14 and 3 days before the deadline | owners and admins |
+| `BACKUP_MARKER_FILE` is missing or older than 30 hours (once a day), and when it recovers | owners of the first company |
+
+- A reminder is not repeated once its send has succeeded (table `reminders_sent`). A failed send is tried again at the
+  next check; one cut off by a restart, at the first check more than 10 minutes later. An email whose outcome is unknown (for example SES accepted it but the
+  answer never arrived) may be sent again.
+- Whatever is still open is emailed at the first check too, so expect one email for each open item when you switch this
+  on. Nothing is sent for what is over: filed, issued, cancelled, or past its deadline.
+- Two items that would read exactly the same (two issues to one person on one date) go out as one email.
+- "Today" is the date in the server process's time zone (`TZ`). On a UTC server the last day of a deadline ends during
+  the US evening before.
+- `BACKUP_MARKER_FILE` is a file your backup job touches when it succeeds. Leave it unset to turn that check off. The
+  service must be able to see it: under the unit in `deploy/`, not in `/home` or `/tmp`.
 
 ## A public portal, with the app kept private
 

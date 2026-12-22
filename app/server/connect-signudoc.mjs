@@ -5,10 +5,13 @@
 //
 //   1. waits for SignuDoc, 2. creates its administrator on first run (POST /api/setup, with SETUP_TOKEN) and keeps the
 //   password in a root-only file, 3. signs in as that administrator (POST /api/auth/sign-in/email), 4. makes (or
-//   reuses) the "Equity Ledger" API key (/api/admin/api-keys), 5. allows APP_ORIGIN for embedded signing
+//   reuses) the "Equity Ledger" API key (/api/admin/api-keys), 5. allows APP_ORIGIN (and PORTAL_URL) for embedded signing
 //   (/api/admin/embed-origins), 6. makes (or reuses) the webhook to <APP_ORIGIN>/api/sign/webhook
 //   (/api/admin/webhooks), 7. writes SIGNUDOC_URL, SIGNUDOC_API_KEY and SIGNUDOC_WEBHOOK_SECRET into the app env,
 //   8. restarts the app if that changed anything, 9. checks the bridge and sends a signed test event.
+// When signers reach SignuDoc at another address than administrators (APP_URL public, BETTER_AUTH_URL internal: see
+// SIGNING.md, "Signing from outside"), SIGNUDOC_URL stays the internal one, which the app's API calls need, and
+// SIGNUDOC_PUBLIC_URL is the public one, which the signing frame loads.
 // Nothing secret is ever printed. Exit codes: 0 done, 1 a step failed (the message says which and why), 2 bad usage,
 // 3 everything is set up but the final check failed.
 import http from 'node:http';
@@ -22,7 +25,6 @@ import path from 'node:path';
 export const KEY_NAME = 'Equity Ledger';
 export const WEBHOOK_EVENTS = ['envelope.sent', 'signer.viewed', 'signer.signed', 'envelope.completed', 'envelope.declined', 'envelope.voided', 'envelope.expired'];
 export const WEBHOOK_PATH = '/api/sign/webhook';
-const MANAGED = ['SIGNUDOC_URL', 'SIGNUDOC_API_KEY', 'SIGNUDOC_WEBHOOK_SECRET'];
 
 export class StepError extends Error {
   constructor(message, { hint = '', code = 1 } = {}) { super(message); this.hint = hint; this.code = code; }
@@ -112,6 +114,13 @@ export function wantedOrigins(appOrigin) {
   const out = [];
   for (const o of origins(appOrigin)) { let u; try { u = new URL(o); } catch { continue; } if (!out.includes(u.origin)) out.push(u.origin); }
   return out;
+}
+// SignuDoc's two addresses. APP_URL goes into signing links (and so the signing frame); administrators sign in and the
+// API is called at BETTER_AUTH_URL when that is set, else at APP_URL too. -> {admin, public} origins, or null.
+export function signudocAddresses(signudocEnv) {
+  const origin = (v) => { try { return new URL(v).origin; } catch { return null; } };
+  const pub = origin(signudocEnv.APP_URL), admin = signudocEnv.BETTER_AUTH_URL ? origin(signudocEnv.BETTER_AUTH_URL) : pub;
+  return pub && admin ? { admin, public: pub } : null;
 }
 // SignuDoc refuses to send webhooks to private addresses (a tailnet name resolves to 100.64.0.0/10) unless
 // WEBHOOK_ALLOW_PRIVATE_URLS=1, and refuses http:// embed origins unless EMBED_ALLOW_HTTP_ORIGINS=1. Which of those this install needs:
@@ -251,10 +260,13 @@ export async function run(opts, deps = {}) {
   let aEnv = parseEnv(readText(opts.appEnv, 'the app env file'));
   for (const v of [sEnv.SETUP_TOKEN, sEnv.BETTER_AUTH_SECRET, sEnv.CRON_SECRET, sEnv.DATABASE_URL, aEnv.SIGNUDOC_API_KEY, aEnv.SIGNUDOC_WEBHOOK_SECRET, aEnv.DATA_ENCRYPTION_KEY, aEnv.PORTAL_ADMIN_TOKEN]) if (v) secrets.add(v);
   if (!sEnv.APP_URL) throw new StepError(`APP_URL is not set in ${opts.signudocEnv}.`, { hint: 'It is the public address of SignuDoc (https://signudoc-sao2.<tailnet>); setup-signudoc.sh writes it.' });
-  let publicUrl; try { publicUrl = new URL(sEnv.APP_URL).origin; } catch { throw new StepError(`APP_URL in ${opts.signudocEnv} is not a URL.`); }
+  const addresses = signudocAddresses(sEnv);
+  if (!addresses) throw new StepError(`APP_URL (or BETTER_AUTH_URL) in ${opts.signudocEnv} is not a URL.`);
+  const { admin: adminUrl, public: publicUrl } = addresses, split = adminUrl !== publicUrl;
   const appOrigin = firstOrigin(aEnv.APP_ORIGIN);
   if (!appOrigin) throw new StepError(`APP_ORIGIN is not set in ${opts.appEnv}.`, { hint: 'Set it to the app\'s address (https://<host>.<tailnet>) and run again.' });
-  const wantOrigins = wantedOrigins(aEnv.APP_ORIGIN), webhookUrl = webhookUrlFor(aEnv.APP_ORIGIN);
+  // the holder portal frames the signing page too, when it has its own public address
+  const wantOrigins = wantedOrigins([aEnv.APP_ORIGIN, /^https:/.test(aEnv.PORTAL_URL || '') ? aEnv.PORTAL_URL : ''].filter(Boolean).join(',')), webhookUrl = webhookUrlFor(aEnv.APP_ORIGIN);
   const appUrl = (opts.appUrl || `http://127.0.0.1:${aEnv.PORT || 8080}`).replace(/\/+$/, '');
 
   // --- 0. SignuDoc settings the connection depends on ---
@@ -269,7 +281,7 @@ export async function run(opts, deps = {}) {
       else log.warn(`restart ${opts.signudocUnit} for this to take effect`);
     }
   }
-  const sd = makeClient({ baseUrl: opts.signudocUrl, publicUrl: sEnv.APP_URL, clientIpHeader: (sEnv.CLIENT_IP_HEADER || '').toLowerCase(), transport, sleep, log: log.info });
+  const sd = makeClient({ baseUrl: opts.signudocUrl, publicUrl: adminUrl, clientIpHeader: (sEnv.CLIENT_IP_HEADER || '').toLowerCase(), transport, sleep, log: log.info });
   if (signudocRestarted) await sleep(1000);
 
   // --- 1. wait for SignuDoc ---
@@ -377,7 +389,8 @@ export async function run(opts, deps = {}) {
   if (!wd.steps.length) log.ok(`webhook to ${webhookUrl} exists and is on for all envelope events`);
 
   // --- 7. the app env ---
-  persistApp({ SIGNUDOC_URL: publicUrl });
+  // SIGNUDOC_PUBLIC_URL only where the two differ; one left from before is brought back in line.
+  persistApp({ SIGNUDOC_URL: adminUrl, ...(split || aEnv.SIGNUDOC_PUBLIC_URL ? { SIGNUDOC_PUBLIC_URL: publicUrl } : {}) });
 
   // --- 8. restart the app when its env changed ---
   if (appEnvChanged) {
@@ -393,7 +406,7 @@ export async function run(opts, deps = {}) {
     const until = Date.now() + opts.waitSec * 1000;
     for (;;) {
       const cfg = await app.call({ method: 'GET', path: '/api/sign/config' }, { cookies: false });
-      if (cfg.status === 200 && cfg.json?.configured && cfg.json.signudocOrigin === publicUrl) return cfg.json;
+      if (cfg.status === 200 && cfg.json?.configured && [publicUrl, adminUrl].includes(cfg.json.signudocOrigin)) return cfg.json;
       const settled = cfg.status === 200 && !opts.restart; // answering, but with old settings and nobody restarting it
       if (settled || Date.now() >= until) throw new Error(cfg.status === 200 ? `the app's /api/sign/config says ${cfg.json?.configured ? 'configured for ' + cfg.json.signudocOrigin : 'not configured'}${opts.restart ? '' : ` (restart ${opts.appUnit})`}` : `the app did not answer at ${appUrl} (${why(cfg)})`);
       await sleep(2000);
@@ -402,8 +415,9 @@ export async function run(opts, deps = {}) {
   try {
     const cfg = await waitApp();
     log.ok(`the app reports e-signature configured (${cfg.signudocOrigin})`);
-    const reach = await makeClient({ baseUrl: publicUrl, transport, sleep }).call(requests.me(), { bearer: aEnv.SIGNUDOC_API_KEY, cookies: false });
-    if (reach.status === 200) log.ok(`SignuDoc answers the API key at its public address ${publicUrl}`); else log.warn(`the public address ${publicUrl} did not accept the API key from here (${why(reach)}); the app server must be able to reach it`);
+    if (cfg.signudocOrigin !== publicUrl) log.warn(`signing links are at ${publicUrl}, but this app version does not read SIGNUDOC_PUBLIC_URL: signing on screen will not load until the app is updated`);
+    const reach = await makeClient({ baseUrl: adminUrl, transport, sleep }).call(requests.me(), { bearer: aEnv.SIGNUDOC_API_KEY, cookies: false });
+    if (reach.status === 200) log.ok(`SignuDoc answers the API key at ${adminUrl}`); else log.warn(`the address ${adminUrl} did not accept the API key from here (${why(reach)}); the app server must be able to reach it`);
     if (!webhookId) { const l = await sd.call(requests.listWebhooks()); webhookId = (l.json?.endpoints || []).find(e => sameUrl(e.url, webhookUrl))?.id; }
     let ping = await sd.call(requests.testWebhook(webhookId));
     const madeNow = changes.some(c => /^webhook to .* created/.test(c));
@@ -432,7 +446,7 @@ export async function run(opts, deps = {}) {
     const r = setEnvValues(readText(opts.appEnv, 'the app env file'), upd);
     if (r.changed) { writeEnvFile(opts.appEnv, r.text, fsx); appEnvChanged = true; }
     aEnv = { ...aEnv, ...upd };
-    if (upd.SIGNUDOC_URL) log.changed(`SIGNUDOC_URL set to ${upd.SIGNUDOC_URL} in ${opts.appEnv}`);
+    for (const k of ['SIGNUDOC_URL', 'SIGNUDOC_PUBLIC_URL']) if (upd[k]) log.changed(`${k} set to ${upd[k]} in ${opts.appEnv}`);
   }
 }
 

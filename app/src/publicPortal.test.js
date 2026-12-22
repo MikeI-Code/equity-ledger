@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { holderRoute, publicPortalConfig, createPublicPortal } from '../server/public-portal.mjs';
 import { handlePortal } from '../api/_lib/portal.js';
+import { handleSign, portalEmbedLink } from '../api/_lib/bridge.js';
 import { MemoryStore } from '../api/_lib/portal/store.js';
 
 let failed = 0;
@@ -78,6 +79,25 @@ try {
   eq([plain.status, plain.headers.location], [308, ORIGIN + '/'], 'plain http goes to https');
   eq((await raw(port, 'GET', '/%E0%A4%A')).status, 404, 'a malformed address is a 404');
   server.close();
+
+  // ---- signers at a public address, the API at the internal one (SIGNING.md, "Signing from outside")
+  const calls = [];
+  const inside = http.createServer((req, res) => { let t = ''; req.on('data', (c) => { t += c; }); req.on('end', () => { calls.push({ url: req.url, body: t }); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); }); });
+  const insideUrl = `http://127.0.0.1:${await listen(inside)}`;
+  const split = { SIGNUDOC_URL: insideUrl, SIGNUDOC_PUBLIC_URL: 'https://sign.example.test', SIGNUDOC_API_KEY: 'sdk_test', APP_ORIGIN: 'https://app.example.test', PORTAL_URL: 'https://holders.example.test/portal.html' };
+  const ask = async (path, e) => (await handleSign(new Request('https://app.example.test/api/sign' + path, { headers: { origin: 'https://app.example.test' } }), e)).json();
+  eq([(await ask('/config', split)).signudocOrigin, (await ask('/status', split)).signudocUrl], ['https://sign.example.test', 'https://sign.example.test'], 'split: the app frames the public address');
+  const one = { ...split, SIGNUDOC_PUBLIC_URL: '' };
+  eq([(await ask('/config', one)).signudocOrigin, (await ask('/status', one)).signudocUrl], [insideUrl, insideUrl], 'one address: the app frames that one');
+  const none = await ask('/config', { ...split, SIGNUDOC_URL: '' });
+  eq([none.configured, none.signudocOrigin], [false, null], 'split: a public address alone is not a connection');
+  for (const o of ['https://holders.example.test', 'https://app.example.test', 'https://evil.example.test']) await portalEmbedLink(split, 'e1', 's1', o);
+  eq(calls.map((c) => JSON.parse(c.body).origin), ['https://holders.example.test', 'https://app.example.test', 'https://app.example.test'], 'embed links: the portal\'s own origin is kept, a stranger\'s is not');
+  assert(calls.every((c) => c.url === '/api/v1/envelopes/e1/signers/s1/embed-link'), 'embed links: asked for at the internal address');
+  inside.close();
+  const framed = createPublicPortal({ root, env: { ...env, SIGNUDOC_PUBLIC_URL: 'https://outside.example.test' }, origin: ORIGIN });
+  assert(/frame-src https:\/\/outside\.example\.test;/.test((await raw(await listen(framed), 'GET', '/')).headers['content-security-policy']), 'split: the public portal frames the public address');
+  framed.close();
 
   // ---- the real server process
   const here = fileURLToPath(new URL('../', import.meta.url));

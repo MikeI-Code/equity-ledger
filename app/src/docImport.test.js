@@ -714,5 +714,13 @@ const rspaData = () => { const d = fresh(); return d; };
   await A.call('DELETE', `/companies/${CO}`); assert(!store.d.documents[DOC], 'store: deleting the company deletes its documents');
 }
 
+{ // a certificate that says "record holder" is not bylaws, and a board's first action is not the incorporator's consent it attaches
+  const cert = `C-1 Incorporated Under the Laws of the State of Delaware 1,000 Example Widgets, Inc. Common Stock THIS CERTIFIES THAT Pat Example is the record holder of 1,000 Shares of the Common Stock of Example Widgets, Inc. (the "Corporation") transferable only on the books of the Corporation. Pat Example, Secretary. These shares are subject to the BYLAWS OF THE CORPORATION and a Stock Purchase Agreement.`;
+  assert(classifyDocument(cert).type === 'stock_certificate', 'type: a certificate naming a record holder is a stock certificate');
+  const board = `ACTION BY UNANIMOUS WRITTEN CONSENT IN LIEU OF THE ORGANIZATIONAL MEETING OF THE BOARD OF DIRECTORS OF EXAMPLE WIDGETS, INC. The undersigned, pursuant to Section 141(f), adopt the following. Resolved, that the Action by Written Consent of Sole Incorporator attached as Exhibit A electing the initial directors is ratified. The Bylaws are adopted.`;
+  assert(classifyDocument(board).type === 'written_consent', "type: a board's first action is a board consent");
+  assert(classifyDocument('ACTION BY WRITTEN CONSENT OF THE SOLE INCORPORATOR OF EXAMPLE WIDGETS, INC. RESOLVED, that Pat Example is elected as the initial director by written consent, to hold office as a member of the Board of Directors. The bylaws are adopted.').type === 'incorporator_consent', "type: the incorporator's own consent stays one");
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

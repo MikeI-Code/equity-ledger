@@ -47,7 +47,7 @@ function readBody(req) {
 export function createPublicPortal({ root, env = process.env, origin, handler = handlePortal }) {
   const html = readFileSync(join(root, 'portal.html'));
   const inline = [...html.toString('utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
-  let sign = "'none'"; try { sign = new URL(env.SIGNUDOC_URL).origin; } catch { /* signing is not set up */ }
+  let sign = "'none'"; try { sign = new URL(env.SIGNUDOC_PUBLIC_URL || env.SIGNUDOC_URL).origin; } catch { /* signing is not set up */ }
   const security = {
     'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'x-robots-tag': 'noindex, nofollow',
     'strict-transport-security': 'max-age=31536000',

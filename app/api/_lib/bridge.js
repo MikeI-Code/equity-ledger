@@ -2,7 +2,7 @@
 // Framework-free: handleSign(Request, env) -> Response, shared by the Vercel function
 // (api/sign/[...path].js) and the local server (server/dev-bridge.mjs).
 //
-// Env: SIGNUDOC_URL, SIGNUDOC_API_KEY, SIGNUDOC_WEBHOOK_SECRET, APP_ORIGIN (comma separated list ok).
+// Env: SIGNUDOC_URL, SIGNUDOC_PUBLIC_URL (only when signers use another address), SIGNUDOC_API_KEY, SIGNUDOC_WEBHOOK_SECRET, APP_ORIGIN (comma separated list ok).
 // Server mode (DATABASE_URL, ACCOUNT_DATA_FILE or SIGNING_AUTH=on; see signing/store.js): every route except the
 // webhook and /config needs an account session (cookie account_session) and membership of the company concerned.
 // Otherwise the bridge behaves as before: Origin check only, nothing stored.
@@ -23,6 +23,8 @@ const MAX_BODY = 25 * 1024 * 1024;
 
 const origins = (env) => String(env.APP_ORIGIN || '').split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
 const base = (env) => String(env.SIGNUDOC_URL || '').replace(/\/+$/, '');
+// Where signing pages are framed from: SIGNUDOC_PUBLIC_URL when signers use another address than the API (SIGNING.md).
+const publicBase = (env) => String(env.SIGNUDOC_PUBLIC_URL || env.SIGNUDOC_URL || '');
 
 // Only the app itself (same origin) may call the bridge from a browser.
 // NOTE: Origin is not authentication; put the deployment behind your own access control (see SIGNING.md).
@@ -116,7 +118,9 @@ async function createEnvelope(req, env, scope = null) {
 export async function portalEmbedLink(env, envelopeId, signerId, origin) {
   if (!base(env) || !env.SIGNUDOC_API_KEY) return err(503, 'not_configured', 'Signing is not set up on this server.');
   if (!ID.test(envelopeId) || !ID.test(signerId)) return err(400, 'invalid_request', 'Bad envelope or signer.');
-  const allowed = origins(env); const o = allowed.includes(origin) ? origin : allowed[0];
+  // the holder portal asks for its own origin when it has a separate public address
+  const allowed = origins(env); let portal = null; try { portal = new URL(env.PORTAL_URL).origin; } catch { /* unset */ }
+  const o = allowed.includes(origin) || (portal && origin === portal) ? origin : allowed[0];
   if (!o) return err(503, 'not_configured', 'Set APP_ORIGIN on the server.');
   return relay(await upstream(env, `/envelopes/${envelopeId}/signers/${signerId}/embed-link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ origin: o }) }));
 }
@@ -217,7 +221,7 @@ export async function handleSign(req, env = process.env, opts = {}) {
     if (path === '/webhook' && m === 'POST') return await webhook(req, env, server ? () => getCtx(env, opts) : null, now);
     if (!originOk(req, env)) return err(403, 'forbidden_origin', 'This origin may not use the signing bridge.');
     if (path === '/config' && m === 'GET') {
-      let so = null; try { so = new URL(base(env)).origin; } catch { /* unset */ }
+      let so = null; try { so = base(env) ? new URL(publicBase(env)).origin : null; } catch { /* unset */ }
       return json(200, { configured: !!(so && env.SIGNUDOC_API_KEY), signudocOrigin: so, appOrigin: origins(env)[0] || null, server });
     }
     // ---------- who is asking (server mode) ----------
@@ -232,7 +236,7 @@ export async function handleSign(req, env = process.env, opts = {}) {
 
     // For the e-signature status card (Security page): is it connected, where, and when did the webhook last arrive.
     if (path === '/status' && m === 'GET') {
-      let so = null; try { so = new URL(base(env)).origin; } catch { /* unset */ }
+      let so = null; try { so = base(env) ? new URL(publicBase(env)).origin : null; } catch { /* unset */ }
       const w = lastWebhookSeen();
       return json(200, { configured: !!(so && env.SIGNUDOC_API_KEY), signudocUrl: so, appOrigin: origins(env)[0] || null, webhookSecretSet: !!env.SIGNUDOC_WEBHOOK_SECRET, lastWebhookAt: w?.at ?? null, lastWebhookType: w?.type ?? null, server });
     }

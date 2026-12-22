@@ -5,6 +5,9 @@
 # publishes it to the tailnet only on 443. Secrets are generated once into /etc/signudoc.env
 # (root only) and never printed.
 #   SIGNUDOC_REF=<commit>   (required: the submodule commit)
+# For signers outside the tailnet and for email, run setup-sign-edge.sh afterwards (SIGNING.md, "Signing from outside").
+# A rerun of this script keeps the env file, so what that one changed stays. After deploying new app code, run
+# setup-sign-edge.sh again: its service runs its own copy of it.
 set -euo pipefail
 : "${SIGNUDOC_REF:?set SIGNUDOC_REF to the submodule commit}"
 DIR=/opt/signudoc
@@ -44,7 +47,7 @@ CLIENT_IP_HEADER=x-forwarded-for
 TRUSTED_PROXIES=127.0.0.1
 # Webhooks go to the app at its tailnet address, which SignuDoc would otherwise refuse as private
 WEBHOOK_ALLOW_PRIVATE_URLS=1
-# Email: add your Resend key to send invitations and finished copies
+# Email: setup-sign-edge.sh fills this in (sending through Amazon SES), or add your own Resend key
 RESEND_API_KEY=
 EOV
 fi

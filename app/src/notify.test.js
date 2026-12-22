@@ -36,6 +36,11 @@ eq((await admin(`/requests/${rq.json.request.id}/decide`, { decision: 'declined'
 broken = true; eq((await upload('y')).status, 200, 'the upload works while email is down'); await notify.flush(); eq([logs.length, /mail is down/.test(logs[0]), /@/.test(logs[0])], [1, true, false], 'the failure is logged without an address'); broken = false;
 eq((await call('/uploads', { cookie: guest, raw: Buffer.from('nope'), headers: { 'content-type': 'application/octet-stream', 'x-file-name': 'a.pdf' } })).status, 400, 'a refused file'); eq((await take()).length, 0, 'sends nothing');
 
+// ---- reminders (reminders.js decides when; here is what they say)
+await notify.remind('election', 'owner@x.test', { who: 'Holder\nOne', company: 'Test Co', date: '2027-03-31' }); m = sent.splice(0);
+eq([m[0].subject, m[0].text.includes("by 2027-03-31. That date can't be extended."), m[0].text.includes(AP + '/#/manage?tab=83b')], ['83(b) election for Holder One: mail by 2027-03-31', true, true], 'a reminder goes at once, with the date and a link');
+broken = true; eq(await notify.remind('ready', 'owner@x.test', {}).catch((e) => e.message), 'mail is down', 'and its failure reaches the caller'); broken = false;
+
 // ---- the sender
 eq([createNotifier({}), emailConfig({ EMAIL_FROM: 'a@b.test' })], [null, null], 'email is off until it is fully set up');
 const hd = signedHeaders({ host: 'email.us-east-1.amazonaws.com', path: '/v2/email/outbound-emails', body: '{}', region: 'us-east-1', id: 'ID', secret: 'SECRET' }, Date.UTC(2026, 0, 2, 3, 4, 5));
