@@ -78,13 +78,24 @@ function splitClasses(/** @type {Row[]} */ classes, /** @type {Row} */ split) {
 }
 
 const GRANT_COUNTS = ['cancelled', 'exercised', 'forfeited', 'forfeitedUnvested', 'forfeitedVested', 'sharesIssued',
-  'settled', 'lateExercised'];
+  'settled', 'lateExercised', 'cashedOut', 'performanceMissed', 'refused', 'withheldReturned'];
 
 function splitGrant(/** @type {Row} */ g, /** @type {Row} */ split) {
   const outstanding = times(g.shares - g.exercised - g.cancelled, split);
   for (const field of GRANT_COUNTS) if (g[field]) g[field] = times(g[field], split);
   g.shares = g.exercised + g.cancelled + outstanding;
   for (const field of ['strike', 'originalStrike']) if (g[field]) g[field] = per(g[field], split);
+  // copies: the conditions still belong to the ledger entry they came from
+  if (g.conditions) {
+    g.conditions = g.conditions.map((/** @type {Row} */ c) => (
+      c.units == null ? c : { ...c, units: times(c.units, split) }
+    ));
+  }
+  if (g.outcomes) {
+    g.outcomes = Object.fromEntries(Object.entries(g.outcomes).map(([id, o]) => (
+      [id, { ...o, units: times(o.units, split) }]
+    )));
+  }
 }
 
 function splitPool(/** @type {Row} */ pool, /** @type {Row} */ split) {
@@ -102,7 +113,10 @@ function splitCert(/** @type {Row} */ c, /** @type {Row} */ split) {
   if (c.issued?.id !== c.id) c.issued = { id: c.id, shares: c.shares, price: c.price };
   c.shares = shares;
   if (c.price) c.price = per(c.price, split);
-  if (c.restricted) c.restricted = { ...c.restricted, original: times(c.restricted.original, split) };
+  if (c.restricted) {
+    const { original, before } = c.restricted;
+    c.restricted = { ...c.restricted, original: times(original, split), ...(before ? { before: times(before, split) } : {}) };
+  }
   if (!shares) c.status = 'cancelled';
   return fraction;
 }

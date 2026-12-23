@@ -9,6 +9,10 @@ import { unusedReserve } from './reserve.js';
 import { mergeNotes } from './mergeUndo.js';
 import { applySplit, applyReprice, convertCertificate, splitFactor, classesAt } from './equityEvents.js';
 import { closingDate, lapsedUnits } from './exerciseWindow.js';
+import {
+  isPhantom, offerStatus, isAccepted, isRefused, nextOffer, approvalFrom, applyOutcome, netExercise,
+  timeOnly, earnedBy, undecidedUnits,
+} from './awardEvents.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
 const roundDiff = (price) => roundTo(price, 10);
@@ -110,6 +114,7 @@ const cocList = (data) => effectiveLedger(data).filter(e => e.type === 'change_o
 // Accelerated shares for one award as of a date. `grant` needs shares, vesting fields, acceleration terms,
 // terminatedOn and terminationReason. Returns { amount, date, reason, coc, windowEnd }.
 export function accelerationAmount(grant, asOf, cocs) {
+  if (grant.conditions?.length) return accelerationAmount(timeOnly(grant), asOf, cocs);
   const none = { amount: 0, date: null, reason: '', coc: null, windowEnd: null };
   if (!cocs || !cocs.length) return none;
   const mode = grant.acceleration || 'none';
@@ -154,6 +159,11 @@ export function accelLimboUntil(grant, asOf, cocs) {
  * @returns {number}
  */
 export function vestedShares(grant, asOf, cocs) {
+  if (grant.conditions?.length) {
+    // conditioned units vest when their outcome is recorded, the rest with time
+    const cut = grant.terminatedOn && grant.terminatedOn < asOf ? grant.terminatedOn : asOf;
+    return vestedShares(timeOnly(grant), asOf, cocs) + earnedBy(grant, cut).reduce((a, o) => a + o.units, 0);
+  }
   const base = baseVested(grant, asOf);
   if (!cocs || !cocs.length || base >= grant.shares) return base;
   return Math.min(grant.shares, base + accelerationAmount(grant, asOf, cocs).amount);
@@ -165,6 +175,12 @@ export function vestedShares(grant, asOf, cocs) {
  * @returns {import('./types.js').VestingRow[]}
  */
 export function vestingSchedule(grant, cocs) {
+  if (grant.conditions?.length) {
+    const rows = [...vestingSchedule(timeOnly(grant), cocs), ...earnedBy(grant, '9999-12-31')
+      .filter((o) => o.units > 0).map((o) => ({ date: o.date, shares: o.units, cumulative: 0, performance: true }))];
+    let total = 0;
+    return rows.sort((a, b) => a.date.localeCompare(b.date)).map((r) => ({ ...r, cumulative: (total += r.shares) }));
+  }
   const rows = [];
   let prev = 0;
   const every = grant.every || 1;
@@ -193,8 +209,8 @@ export function vestingSchedule(grant, cocs) {
 // ---------- Awards ----------
 // Every grant has an awardType: ISO, NSO, RSU, RSA, SAR or WARRANT. Older saved data only has
 // optionType (ISO, NSO or RSU), so the type falls back to that, and then to ISO.
-export const AWARD_TYPES = ['ISO', 'NSO', 'RSU', 'RSA', 'SAR', 'WARRANT'];
-export const AWARD_LABELS = { ISO: 'Incentive stock options (ISO)', NSO: 'Non-qualified stock options (NSO)', RSU: 'Restricted stock units (RSU)', RSA: 'Restricted stock awards (RSA)', SAR: 'Stock appreciation rights (SAR)', WARRANT: 'Warrants' };
+export const AWARD_TYPES = ['ISO', 'NSO', 'RSU', 'RSA', 'SAR', 'WARRANT', 'PHANTOM'];
+export const AWARD_LABELS = { PHANTOM: 'Phantom units (paid in cash)', ISO: 'Incentive stock options (ISO)', NSO: 'Non-qualified stock options (NSO)', RSU: 'Restricted stock units (RSU)', RSA: 'Restricted stock awards (RSA)', SAR: 'Stock appreciation rights (SAR)', WARRANT: 'Warrants' };
 /**
  * @param {{ awardType?: string, optionType?: string }} g
  * @returns {import('./types.js').AwardType}
@@ -204,7 +220,8 @@ export const awardTypeOf = (g) => { const t = String(g.awardType || g.optionType
 // Units vested as of a date, after any units given up before they vested (taken from the end of
 // the schedule) or after they vested (taken from what has vested).
 function vestedNet(g, date, cocs) {
-  return Math.max(0, Math.min(vestedShares(g, date, cocs), g.shares - (g.forfeitedUnvested || 0)) - (g.forfeitedVested || 0));
+  const cap = g.shares - (g.forfeitedUnvested || 0) - (g.performanceMissed || 0);
+  return Math.max(0, Math.min(vestedShares(g, date, cocs), cap) - (g.forfeitedVested || 0) - (g.cashedOut || 0));
 }
 
 // Restricted stock (an RSA, or founder shares bought subject to vesting) is issued up front; the
@@ -213,7 +230,7 @@ const restrictedAsGrant = (r) => ({ shares: r.original, vestStart: r.vestStart, 
 export function restrictedVested(c, asOf, cocs) {
   const r = c.restricted;
   if (!r || !r.months) return c.shares;
-  return Math.min(c.shares, vestedShares(restrictedAsGrant(r), asOf, cocs));
+  return Math.min(c.shares, Math.max(0, vestedShares(restrictedAsGrant(r), asOf, cocs) - (r.before || 0)));
 }
 // the acceleration terms copied from a grant/entry (or a packet's vesting block, which uses `accel`) onto a restricted block
 const accelTerms = (e, v) => {
@@ -271,10 +288,36 @@ function lapsedAt(g, date, cocs, pools) {
 }
 /** Plan balances with what has lapsed by a date returned, for the day totals the save check looks at. */
 const poolsWithLapses = (pools, grants, date, cocs) => pools.map((p) => {
-  const lapsed = p.recycle === false ? 0 : grants.filter((g) => g.poolId === p.id && g.windowClosesOn)
+  const mine = grants.filter((g) => g.poolId === p.id && !isPhantom(g));
+  const lapsed = p.recycle === false ? 0 : mine.filter((g) => g.windowClosesOn)
     .reduce((sum, g) => sum + lapsedAt(g, date, cocs, pools), 0);
-  return lapsed ? { ...p, returned: p.returned + lapsed } : p;
+  const unanswered = mine.filter((g) => g.offer && offerStatus(g.offer, date) === 'expired')
+    .reduce((sum, g) => sum + Math.max(0, g.shares - g.exercised - g.cancelled), 0);
+  return lapsed + unanswered ? { ...p, returned: p.returned + lapsed + unanswered } : p;
 });
+/** The plan an award draws on. Phantom units draw on none. */
+const poolFor = (pools, g) => (isPhantom(g) ? undefined : pools.find((x) => x.id === g.poolId));
+/** Cancels what is left of an award whose offer was turned down or ran out, and returns it to the plan. */
+function withdraw(g, pools) {
+  const left = Math.max(0, g.shares - g.exercised - g.cancelled);
+  g.cancelled += left; g.refused = (g.refused || 0) + left;
+  const p = poolFor(pools, g); if (p) p.returned += left;
+}
+/** The same for restricted stock awarded up front: its certificates are cancelled. */
+function withdrawStock(award, certs, pools) {
+  for (const c of certs) {
+    if (c.awardId !== award.id || c.status !== 'outstanding') continue;
+    c.status = 'cancelled';
+    const p = pools.find((x) => x.id === c.poolId); if (p) p.returned += c.shares;
+  }
+}
+/** Stops vesting on restricted stock, and notes it on the restricted stock award it came from. */
+function endRestriction(c, date, reason, rsaAwards) {
+  if (c.status !== 'outstanding' || !c.restricted || c.restricted.terminatedOn) return;
+  c.restricted = { ...c.restricted, terminatedOn: date, terminationReason: reason };
+  const award = rsaAwards.find((a) => a.id === c.awardId);
+  if (award) award.terminatedOn = date;
+}
 /** Ends service for one award, and fixes the last day it can be exercised. */
 function endService(g, e, pool, note) {
   const reason = terminationReasonOf(e.reason);
@@ -300,7 +343,8 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const certs = [];      // share certificates
   const grants = [];     // option, RSU, SAR and warrant grants
   const safes = [];      // SAFEs
-  const repurchases = [], forfeits = [], payouts = [];
+  const repurchases = [], forfeits = [], payouts = [], cashOuts = [];
+  const rsaAwards = []; // restricted stock awards as made; the shares themselves are certificates
   const pools = data.pools.map(p => ({ ...p, reservedTotal: 0, granted: 0, returned: 0 }));
   const counters = { ...kept?.counters };
   const nextCert = (cls, certId) => {
@@ -315,9 +359,11 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const commonCls = classes.find(c => c.kind === 'common');
   const exercises = []; // as recorded on the day, whatever later changes the price or the share count
   const splits = [];
+  const awardFor = (id) => grants.find((x) => x.id === id) || rsaAwards.find((x) => x.id === id);
   const grantClass = (g) => { const pool = pools.find(x => x.id === g.poolId); return clsById[g.classId] || clsById[pool ? pool.classId : commonCls.id] || commonCls; };
   // Restricted stock keeps its schedule when it is split by a transfer.
-  const scaled = (c, n) => c.restricted ? { ...c.restricted, original: c.restricted.original * n / c.shares } : undefined;
+  const scaled = (c, n) => c.restricted ? { ...c.restricted, original: c.restricted.original * n / c.shares,
+    ...(c.restricted.before ? { before: c.restricted.before * n / c.shares } : {}) } : undefined;
   const entries = [...effectiveLedger(data)].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let day = ''; // for opts.onDay, which sees the totals at the end of each day that has entries
   const cocs = cocList(data).filter(c => c.date <= asOf);
@@ -374,6 +420,8 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         }
         const unvested = c.shares - restrictedVested(rc, e.date, cocs);
         const n = Math.min(e.shares == null ? unvested : e.shares, unvested);
+        const award = e.terminated && rsaAwards.find((a) => a.id === c.awardId);
+        if (award) award.terminatedOn = e.date;
         if (!e.terminated) note(e, 'repurchase_over', (e.shares ?? Math.max(1, unvested)) - Math.max(0, n));
         if (!(n > 0)) { if (e.terminated) c.restricted = rc.restricted; break; } // nothing to buy back (all vested, e.g. accelerated), but the departure still counts
         const px = e.price != null ? +e.price : c.price;
@@ -408,28 +456,40 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
       }
       case 'grant': {
         const type = awardTypeOf(e);
-        const p = pools.find(x => x.id === e.poolId); if (p) p.granted += e.shares;
+        const p = poolFor(pools, { ...e, awardType: type }); if (p) p.granted += e.shares;
         if (type === 'RSA') {
           // restricted stock is issued at grant as a certificate, not tracked as units
           const cls = grantClass(e);
           certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: e.holderId, classId: cls.id, shares: e.shares, price: +e.strike || 0, date: e.date, status: 'outstanding', source: 'restricted stock award ' + (e.label || ''), awardType: 'RSA', awardLabel: e.label || '', poolId: e.poolId || undefined,
+            awardId: e.id,
             restricted: { vestStart: e.vestStart || e.date, months: +e.months || 0, cliffMonths: +e.cliffMonths || 0, every: +e.every || 1, original: e.shares, ...accelTerms(e) } });
+          rsaAwards.push({ id: e.id, holderId: e.holderId, label: e.label || '', date: e.date, shares: e.shares,
+            strike: +e.strike || 0, poolId: e.poolId, terminatedOn: null, exercised: 0, cancelled: 0,
+            restricted: certs[certs.length - 1].restricted, ...(e.offer ? { offer: { ...e.offer } } : {}),
+            ...(e.approval ? { approval: { ...e.approval } } : {}) });
           break;
         }
-        grants.push({ ...e, awardType: type, optionType: e.optionType || type, exercised: 0, settled: 0, cancelled: 0, forfeited: 0, forfeitedUnvested: 0, forfeitedVested: 0, cashPaid: 0, sharesIssued: 0, terminatedOn: null });
+        grants.push({ ...e, awardType: type, optionType: e.optionType || type, exercised: 0, settled: 0, cancelled: 0, forfeited: 0, forfeitedUnvested: 0, forfeitedVested: 0, cashPaid: 0, sharesIssued: 0, terminatedOn: null,
+          performanceMissed: 0, cashedOut: 0, ...(e.conditions ? { conditions: e.conditions.map((c) => ({ ...c })) } : {}) });
+        if (e.offer?.status === 'declined') withdraw(grants[grants.length - 1], pools);
         break;
       }
       case 'exercise': {
         const g = grants.find(x => x.id === e.grantId);
         if (!g) { note(e, 'exercise_over', e.shares); break; }
         if (g.expiresOn && e.date > g.expiresOn) { note(e, 'exercise_lapsed', e.shares); break; }
-        const avail = Math.min(vestedNet(g, e.date, cocs) - g.exercised, g.shares - g.exercised - g.cancelled);
+        if (isPhantom(g)) { note(e, 'phantom_shares', e.shares); break; }
+        if (!isAccepted(g, e.date)) { note(e, 'offer_open', e.shares); break; }
+        // an early exercise buys units before they vest, while the holder is still there; not conditioned ones
+        const early = !!e.early && !g.terminatedOn && !g.conditions?.length;
+        const left = g.shares - g.exercised - g.cancelled;
+        const avail = early ? left : Math.min(vestedNet(g, e.date, cocs) - g.exercised, left);
         const n = Math.min(e.shares, avail);
         note(e, 'exercise_over', e.shares - Math.max(0, n));
         if (!(n > 0)) break;
         // An exercise saved after the window closed still takes effect; the save check refuses new ones.
         const open = vestedNet(g, e.date, cocs) - g.exercised - lapsedAt(g, e.date, cocs, pools);
-        const late = Math.max(0, n - Math.max(0, open));
+        const late = early ? 0 : Math.max(0, n - Math.max(0, open));
         if (late) { note(e, 'exercise_window', late); g.lateExercised = (g.lateExercised || 0) + late; }
         const cls = grantClass(g);
         if (g.awardType === 'SAR') {
@@ -446,18 +506,72 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
             g.sharesIssued += issued;
           } else g.cashPaid += n * spread;
           payouts.push({ id: e.id, grantId: g.id, label: g.label, holderId: g.holderId, date: e.date, units: n, base: g.strike, fmv: f.value, spread, mode, cash: mode === 'shares' ? 0 : n * spread, shares: issued });
-          const p = pools.find(x => x.id === g.poolId); if (p) p.returned += n - issued; // units not paid in shares go back to the plan
+          const p = poolFor(pools, g); if (p) p.returned += n - issued; // units not paid in shares go back to the plan
           break;
         }
+        const net = e.method === 'net' ? netExercise(e, n, g.strike) : null;
+        if (e.method === 'net' && (early || !net)) { note(e, 'exercise_net', n); break; }
+        // units already used up on the grant's schedule: what was bought early vests after them
+        const before = g.exercised + g.forfeitedVested + g.cashedOut;
+        const unvested = early && n > vestedNet(g, e.date, cocs) - g.exercised;
         g.exercised += n;
-        exercises.push({ id: e.id, grantId: g.id, date: e.date, units: n, strike: g.strike, classId: cls.id });
-        certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: g.holderId, classId: cls.id, shares: n, price: g.strike, date: e.date, status: 'outstanding', source: 'exercise of ' + g.label });
+        if (net && e.withheldToPool) {
+          g.withheldReturned = (g.withheldReturned || 0) + net.withheld;
+          const p = poolFor(pools, g); if (p) p.returned += net.withheld;
+        }
+        exercises.push({ id: e.id, grantId: g.id, date: e.date, units: n, strike: g.strike, classId: cls.id,
+          ...(net ? { method: 'net', ...net } : {}), ...(early ? { early } : {}) });
+        // a net exercise pays no cash, so the certificate records none
+        certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: g.holderId, classId: cls.id, shares: net ? net.issued : n, price: net ? 0 : g.strike, date: e.date, status: 'outstanding', source: (net ? 'net exercise of ' : 'exercise of ') + g.label,
+          ...(net ? { netExercise: true } : {}),
+          ...(unvested ? { poolId: g.poolId, earlyFrom: g.id, restricted: { vestStart: g.vestStart, months: +g.months || 0,
+            cliffMonths: +g.cliffMonths || 0, every: +g.every || 1, original: g.shares, before, ...accelTerms(g) } } : {}) });
+        break;
+      }
+      case 'cash_out': {
+        // vested units cancelled for a recorded payment
+        const g = grants.find(x => x.id === e.grantId);
+        if (!g) { note(e, 'cash_out_over', e.units); break; }
+        if (!isAccepted(g, e.date)) { note(e, 'offer_open', e.units); break; }
+        const gone = g.expiresOn && e.date > g.expiresOn;
+        const open = vestedNet(g, e.date, cocs) - g.exercised - lapsedAt(g, e.date, cocs, pools);
+        const n = gone ? 0 : Math.max(0, Math.min(e.units, open, g.shares - g.exercised - g.cancelled));
+        note(e, 'cash_out_over', e.units - n);
+        if (!n) break;
+        g.cashedOut += n; g.cancelled += n; g.cashPaid += +e.amount || 0;
+        const p = poolFor(pools, g); if (p) p.returned += n;
+        cashOuts.push({ id: e.id, grantId: g.id, label: g.label, holderId: g.holderId, date: e.date, units: n,
+          pricePerUnit: +e.pricePerUnit, amount: +e.amount });
+        break;
+      }
+      case 'performance': {
+        const g = grants.find(x => x.id === e.grantId);
+        const open = g && !isRefused(g, e.date);
+        const unvested = open ? g.shares - g.exercised - g.cancelled - Math.max(0, vestedNet(g, e.date, cocs) - g.exercised) : 0;
+        const missed = open ? applyOutcome(e, g, unvested) : null;
+        if (missed === null) { note(e, 'performance_unavailable', 1); break; }
+        const p = poolFor(pools, g); if (p) p.returned += missed;
+        break;
+      }
+      case 'offer': {
+        const g = awardFor(e.grantId);
+        const offer = nextOffer(e, g);
+        if (!offer) { note(e, 'offer_closed', 1); break; }
+        g.offer = offer;
+        if (offer.status !== 'declined') break;
+        if (grants.includes(g)) withdraw(g, pools); else withdrawStock(g, certs, pools);
+        break;
+      }
+      case 'approval': {
+        const g = awardFor(e.grantId);
+        if (g) g.approval = approvalFrom(e); else note(e, 'approval_unavailable', 1);
         break;
       }
       case 'settle': {
         // vested RSUs turn into shares; the holder pays nothing
         const g = grants.find(x => x.id === e.grantId);
         if (!g || g.awardType !== 'RSU') { note(e, 'settle_over', e.shares || 1); break; }
+        if (!isAccepted(g, e.date)) { note(e, 'offer_open', e.shares || 1); break; }
         const avail = Math.min(vestedNet(g, e.date, cocs) - g.exercised, g.shares - g.exercised - g.cancelled);
         const n = Math.min(e.shares == null ? avail : e.shares, avail);
         note(e, 'settle_over', (e.shares ?? Math.max(1, avail)) - Math.max(0, n));
@@ -471,7 +585,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         // the holder gives up awards that have not been exercised or settled; unvested units go first
         const g = grants.find(x => x.id === e.grantId);
         if (!g) { note(e, 'forfeit_over', e.shares || 1); break; }
-        const outst = g.shares - g.exercised - g.cancelled;
+        const outst = isRefused(g, e.date) ? 0 : g.shares - g.exercised - g.cancelled;
         const n = Math.min(e.shares == null ? outst : e.shares, outst);
         note(e, 'forfeit_over', (e.shares ?? Math.max(1, outst)) - Math.max(0, n));
         if (!(n > 0)) break;
@@ -480,7 +594,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         note(e, 'forfeit_lapsed', n - fromUnvested - Math.max(0, exercisable - lapsedAt(g, e.date, cocs, pools)));
         g.forfeitedUnvested += fromUnvested; g.forfeitedVested += n - fromUnvested;
         g.cancelled += n; g.forfeited += n;
-        const p = pools.find(x => x.id === g.poolId); if (p) p.returned += n;
+        const p = poolFor(pools, g); if (p) p.returned += n;
         forfeits.push({ id: e.id, grantId: g.id, label: g.label, awardType: g.awardType, holderId: g.holderId, shares: n, date: e.date, reason: e.reason || '' });
         break;
       }
@@ -495,10 +609,12 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
           if (accelLimboUntil(g, e.date, cocs)) { limbo.push(g); continue; }
           const unvested = Math.max(0, outst - Math.max(0, vestedNet(g, e.date, cocs) - g.exercised));
           g.cancelled += unvested;
-          const p = pools.find(x => x.id === g.poolId); if (p) p.returned += unvested;
+          const p = poolFor(pools, g); if (p) p.returned += unvested;
         }
         const cs = e.certId ? certs.filter(x => x.id === e.certId) : e.holderId && !e.grantId ? certs.filter(x => x.holderId === e.holderId) : [];
-        for (const c of cs) if (c.status === 'outstanding' && c.restricted && !c.restricted.terminatedOn) c.restricted = { ...c.restricted, terminatedOn: e.date, terminationReason: reason };
+        // shares bought early stop vesting with the grant they came from
+        for (const c of certs) if (gs.some((g) => g.id === c.earlyFrom)) cs.push(c);
+        for (const c of cs) endRestriction(c, e.date, reason, rsaAwards);
         break;
       }
       case 'change_of_control':
@@ -531,9 +647,16 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     const outst = g.shares - g.exercised - g.cancelled;
     const unvested = Math.max(0, outst - Math.max(0, vestedNet(g, asOf, cocs) - g.exercised));
     g.cancelled += unvested;
-    const p = pools.find(x => x.id === g.poolId); if (p) p.returned += unvested;
+    const p = poolFor(pools, g); if (p) p.returned += unvested;
+  }
+  // offers that ran out unanswered
+  for (const g of grants) if (offerStatus(g.offer, asOf) === 'expired') withdraw(g, pools);
+  for (const a of rsaAwards) {
+    if (a.offer) a.offerStatus = offerStatus(a.offer, asOf);
+    if (a.offerStatus === 'expired' || a.offer?.status === 'declined') withdrawStock(a, certs, pools);
   }
   for (const g of grants) {
+    if (g.offer) g.offerStatus = offerStatus(g.offer, asOf);
     g.vested = vestedNet(g, asOf, cocs);
     const ac = accelerationAmount(g, asOf, cocs);
     g.accelerated = ac.amount; // shares that vested early at the trigger (some would have vested by schedule since)
@@ -541,7 +664,8 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     g.accelDate = g.accelerated ? ac.date : null;
     g.accelWindowEnd = g.acceleration === 'double' && cocs.length ? addMonths(cocs[0].date, g.doubleTriggerWindowMonths == null ? 12 : +g.doubleTriggerWindowMonths) : null;
     g.outstanding = g.shares - g.exercised - g.cancelled;
-    g.exercisable = Math.max(0, Math.min(g.vested - g.exercised, g.outstanding));
+    g.exercisable = isAccepted(g, asOf) ? Math.max(0, Math.min(g.vested - g.exercised, g.outstanding)) : 0;
+    if (g.conditions) g.undecided = Math.min(g.outstanding, undecidedUnits(g));
     // vested options left after a departure lapse when the exercise window closes, and return to the plan
     // after a split the vested figure is finer than the rounded balance, so never lapse more than is left
     const shut = Math.min(lapsedAt(g, asOf, cocs, pools), Math.max(0, g.outstanding));
@@ -553,7 +677,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     // a grant with an expiry date (warrants, or options with a shorter term) lapses after it
     if (g.expiresOn && g.expiresOn < asOf && (g.outstanding > 0 || g.windowLapsed)) {
       g.expired = true; g.lapsed = g.outstanding + (g.windowLapsed || 0);
-      const p = pools.find(x => x.id === g.poolId); if (p) p.returned += g.outstanding;
+      const p = poolFor(pools, g); if (p) p.returned += g.outstanding;
       g.outstanding = 0; g.exercisable = 0;
     }
   }
@@ -565,7 +689,10 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     c.pendingUntil = accelLimboUntil(rg, asOf, cocs) || null;
   }
   for (const p of pools) p.available = p.reservedTotal - p.granted + p.returned;
-  return { changesOfControl: cocs, certs: certs.filter(c => c.status === 'outstanding'), allCerts: certs, grants, safes, pools, repurchases, forfeits, payouts, exercises, splits, classes, asOf };
+  // phantom units are kept apart, so that nothing that counts shares picks them up
+  return { changesOfControl: cocs, certs: certs.filter(c => c.status === 'outstanding'), allCerts: certs,
+    grants: grants.filter((g) => !isPhantom(g)), phantoms: grants.filter(isPhantom), rsaAwards, safes, pools,
+    repurchases, forfeits, payouts, cashOuts, exercises, splits, classes, asOf };
 }
 
 // ---------- Cap table ----------
@@ -1220,7 +1347,7 @@ export function mergeStakeholders(data, keepId, dropId, { by = '', date = todayL
   if (!keep || !drop) return data;
   const swap = (v) => v === dropId ? keepId : v;
   const merged = { ...keep };
-  for (const k of ['email', 'title', 'employeeId', 'costCenter', 'address']) if (!merged[k] && drop[k]) merged[k] = drop[k];
+  for (const k of ['email', 'title', 'employeeId', 'costCenter', 'address', 'department', 'extra']) if (!merged[k] && drop[k]) merged[k] = drop[k];
   const record = { id: uid('tx'), recorded: new Date().toISOString(), by, type: 'holder_merge', date, fromId: dropId, toId: keepId, fromName: drop.name, note: `${drop.name} merged into ${keep.name}`,
     ...mergeNotes(data, keep, drop, merged) };
   return {

@@ -32,10 +32,11 @@ import { previewEntries } from './ledgerCheck.js';
 
 /** The awards and restricted shares a holder still serves for on a date. */
 function served(/** @type {State} */ state, /** @type {State} */ ever, /** @type {string} */ holderId) {
-  const gone = new Set(ever.grants.filter((g) => g.terminatedOn).map((g) => g.id));
+  const gone = new Set([...ever.grants, ...ever.phantoms].filter((g) => g.terminatedOn).map((g) => g.id));
   const left = new Set(ever.certs.filter((c) => c.restricted?.terminatedOn).map((c) => c.id));
   return {
-    grants: state.grants.filter((g) => g.holderId === holderId && !gone.has(g.id) && g.outstanding > 0),
+    grants: [...state.grants, ...state.phantoms]
+      .filter((g) => g.holderId === holderId && !gone.has(g.id) && g.outstanding > 0),
     certs: state.certs.filter((c) => c.holderId === holderId && c.restricted && !left.has(c.id)),
   };
 }
@@ -89,9 +90,9 @@ export function planDeparture(data, departure) {
   const problems = entries.length
     ? previewEntries(data, /** @type {any} */ (entries))
     : [{ code: 'nothing_to_end', message: 'This person has no award or unvested shares to end on that date.' }];
-  const was = new Map(before.grants.map((g) => [g.id, g]));
+  const was = new Map([...before.grants, ...before.phantoms].map((g) => [g.id, g]));
   const effects = [
-    ...ended.grants.filter((g) => was.has(g.id) && due.grants.some((d) => d.id === g.id))
+    ...[...ended.grants, ...ended.phantoms].filter((g) => was.has(g.id) && due.grants.some((d) => d.id === g.id))
       .map((g) => grantEffect(g, /** @type {Row} */ (was.get(g.id)))),
     ...due.certs.map((d) => certEffect(ended.certs.find((c) => c.id === d.id) || d, buyBack.get(d.id) || 0)),
   ];

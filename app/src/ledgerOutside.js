@@ -4,6 +4,7 @@
 import { deriveState } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { isWindow } from './exerciseWindow.js';
+import { planFieldProblem, isExtra } from './fieldRules.js';
 
 /** @typedef {import('./types.js').RawData} Data */
 /** @typedef {import('./types.js').CompanyData} CompanyData */
@@ -58,6 +59,22 @@ function frozenProblems(previous, next, state) {
     }
   }
   return out;
+}
+
+/** New or changed plans and people must carry fields the app can read. */
+function detailProblems(/** @type {Data} */ previous, /** @type {Data} */ next) {
+  const changed = (/** @type {string} */ key) => {
+    const old = new Map((previous[key] || []).map((/** @type {Row} */ x) => [x.id, JSON.stringify(x)]));
+    return (next[key] || []).filter((/** @type {Row} */ x) => old.get(x.id) !== JSON.stringify(x));
+  };
+  const plans = changed('pools').flatMap((/** @type {Row} */ p) => {
+    const why = planFieldProblem(p);
+    return why ? [problem('bad_value', `${p.name}: ${why}.`)] : [];
+  });
+  const people = changed('stakeholders').filter((/** @type {Row} */ s) => (
+    (s.extra && !isExtra(s.extra)) || (s.department !== undefined && typeof s.department !== 'string')
+  )).map((/** @type {Row} */ s) => problem('bad_value', `${s.name}: the department and extra fields must be short text.`));
+  return [...plans, ...people];
 }
 
 /** An award of someone who has left whose last day to exercise reads differently. */
@@ -122,7 +139,8 @@ function rewriteProblems(previous, next, state) {
  * @returns {Problem[]}
  */
 export function outsideProblems(previous, next, state) {
-  const fields = [...authorizedFieldProblems(previous, next), ...windowProblems(previous, next)];
+  const fields = [...authorizedFieldProblems(previous, next), ...windowProblems(previous, next),
+    ...detailProblems(previous, next)];
   if (!state) return fields;
   return [...fields, ...frozenProblems(previous, next, state), ...rewriteProblems(previous, next, state)];
 }

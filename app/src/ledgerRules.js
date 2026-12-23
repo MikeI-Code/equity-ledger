@@ -4,6 +4,7 @@
 // To add an entry type, add one line to ENTRY_RULES (and teach deriveState about it).
 
 import { isWindow } from './exerciseWindow.js';
+import { isConditions, isOffer, isApproval, isTags, OFFER_STATUSES } from './fieldRules.js';
 
 /**
  * Field rules. A trailing '?' means the field may be left out (or be null).
@@ -29,9 +30,22 @@ export const ENTRY_RULES = {
     fields: {
       holderId: 'holder', shares: 'count', poolId: 'pool?', classId: 'class?', strike: 'money?', vestStart: 'day?',
       months: 'whole?', cliffMonths: 'whole?', every: 'whole?', expiresOn: 'day?', exerciseWindow: 'window?',
+      conditions: 'conditions?', offer: 'offer?', approval: 'approval?', allowEarlyExercise: 'flag?',
     },
   },
-  exercise: { fields: { grantId: 'grant', shares: 'count', fmv: 'money?' } },
+  exercise: {
+    fields: {
+      grantId: 'grant', shares: 'count', fmv: 'money?', method: 'method?', withheldShares: 'whole?',
+      withheldToPool: 'flag?', early: 'flag?',
+    },
+  },
+  cash_out: { fields: { grantId: 'grant', units: 'count', pricePerUnit: 'money', amount: 'money' } },
+  performance: { fields: { grantId: 'grant', conditionId: 'text', pct: 'money' } },
+  offer: { fields: { grantId: 'grant', status: 'offerStatus', expiresOn: 'day?', envelopeId: 'text?' } },
+  approval: {
+    fields: { grantId: 'grant', consentId: 'text?', approvedOn: 'day?', ref: 'text?' },
+    oneOf: ['consentId', 'approvedOn', 'ref'],
+  },
   split: {
     fields: {
       classId: 'classOrAll', numerator: 'count', denominator: 'count', rounding: 'down', authorizedBefore: 'terms?',
@@ -67,6 +81,11 @@ export const FIELD_NAMES = {
   toClassId: 'new share class', numerator: 'new shares of the ratio', denominator: 'old shares of the ratio',
   ratio: 'conversion ratio', authorizedAfter: 'authorized shares after the split', parAfter: 'par after the split',
   approvalRef: 'approval', exercisableUntil: 'last day to exercise', exerciseWindow: 'exercise window',
+  units: 'number of units', pricePerUnit: 'price per unit', method: 'way of paying', conditionId: 'condition',
+  pct: 'percentage earned', status: 'offer status', conditions: 'performance conditions', offer: 'offer',
+  approval: 'approval record', consentId: 'consent', approvedOn: 'approval date', ref: 'approval reference',
+  withheldShares: 'shares withheld', withheldToPool: 'return of withheld shares', early: 'early exercise',
+  allowEarlyExercise: 'early exercise permission', envelopeId: 'signature envelope', tags: 'tags',
   targetId: 'entry being corrected', fromId: 'merged record', toId: 'kept record', fromName: 'merged name',
 };
 
@@ -103,6 +122,13 @@ export const VALUE_CHECKS = {
   classOrAll: { ok: (v) => typeof v === 'string' && v !== '', say: 'is missing' },
   down: { ok: (v) => v === 'down', say: 'must be down: fractions of a share are dropped' },
   terms: { ok: isTerms, say: 'must be a number, zero or more, or one for each share class' },
+  conditions: { ok: isConditions, say: 'must each have an id, a name, a kind, and units or a percentage' },
+  offer: { ok: isOffer, say: 'must say offered, accepted, declined or expired' },
+  approval: { ok: isApproval, say: 'must give a consent, a date or a reference' },
+  offerStatus: { ok: (v) => OFFER_STATUSES.includes(v) && v !== 'expired', say: 'must be offered, accepted or declined' },
+  method: { ok: (v) => v === 'cash' || v === 'net', say: 'must be cash or net' },
+  flag: { ok: (v) => typeof v === 'boolean', say: 'must be true or false' },
+  tags: { ok: isTags, say: 'must be up to 20 short labels' },
   window: { ok: isWindow, say: 'must be whole numbers of days by leaving reason, or empty to run until expiry' },
 };
 

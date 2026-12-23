@@ -11,6 +11,9 @@ import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledge
 import { limitProblems, recordDays } from './ledgerLimits.js';
 import { outsideProblems } from './ledgerOutside.js';
 import { conversionProblems } from './safePairs.js';
+import { awardProblems } from './ledgerAwards.js';
+import { conditionsFit, isConditions } from './fieldRules.js';
+import { multiplyMoney } from './money.js';
 
 /**
  * @typedef {object} Problem
@@ -124,6 +127,18 @@ function crossProblems(entry, label) {
   if (entry.type === 'terminate' && isDay(entry.exercisableUntil) && entry.exercisableUntil < entry.date) {
     return bad('the last day to exercise is before the departure.');
   }
+  if (entry.type === 'grant' && entry.conditions && isConditions(entry.conditions)
+    && !conditionsFit(entry.conditions, entry.shares)) {
+    return bad('the performance conditions cover more units than the award.');
+  }
+  if (entry.type === 'exercise' && entry.method === 'net') {
+    if (!(entry.fmv > 0)) return bad('a net exercise needs the value per share on the day.');
+    if (entry.early) return bad('an early exercise is paid in cash, not by withholding shares.');
+  }
+  if (entry.type === 'cash_out' && typeof entry.units === 'number' && typeof entry.pricePerUnit === 'number'
+    && Math.abs(entry.amount - multiplyMoney(entry.units, entry.pricePerUnit)) > 0.005) {
+    return bad('the amount is not the number of units times the price.');
+  }
   if (entry.type !== 'split') return [];
   const terms = [entry.authorizedAfter, entry.authorizedBefore, entry.parAfter, entry.parBefore];
   if (entry.classId === 'all' && terms.some((v) => v != null && typeof v !== 'object')) {
@@ -148,6 +163,9 @@ function fieldProblems(entry, label) {
     } else if (check && !check.ok(value)) {
       out.push(problem('bad_value', `${label}: the ${name} ${check.say}.`, entry.id));
     }
+  }
+  if (entry.tags !== undefined && !VALUE_CHECKS.tags.ok(entry.tags)) {
+    out.push(problem('bad_value', `${label}: the tags ${VALUE_CHECKS.tags.say}.`, entry.id));
   }
   out.push(...crossProblems(entry, label));
   for (const field of badSpans(entry)) {
@@ -251,7 +269,8 @@ function referenceProblems(data, state) {
   const out = found();
   /** @type {Record<string, Set<unknown>>} */
   const known = {
-    cert: new Set(state?.allCerts.map((c) => c.id)), grant: new Set(state?.grants.map((g) => g.id)),
+    cert: new Set(state?.allCerts.map((c) => c.id)),
+    grant: new Set(state && [...state.grants, ...state.phantoms, ...state.rsaAwards].map((g) => g.id)),
     safe: new Set(state?.safes.map((s) => s.id)),
   };
   for (const [kind, [key]] of Object.entries(RECORDS)) known[kind] = new Set(list(data[key]).map((r) => r?.id));
@@ -294,6 +313,15 @@ const CLIPPED = {
   repurchase_held: (n, e) => `The shares cannot be repurchased on ${e.date}: they are held after the departure.`,
   settle_over: (n, e) => `The settlement dated ${e.date} is for more units than have vested and remain.`,
   forfeit_over: (n, e) => `The award given up on ${e.date} is more than is outstanding.`,
+  exercise_net: (n, e) => `The net exercise dated ${e.date} cannot be done: the value per share must be above the `
+    + 'exercise price, something must be left to issue, and the shares withheld must add up.',
+  cash_out_over: (n, e) => `The cash-out dated ${e.date} is for ${num(n)} more units than have vested and remain.`,
+  performance_unavailable: (n, e) => `The performance result dated ${e.date} cannot be recorded: the condition is not `
+    + 'on the award, already has a result, has been cancelled, or the percentage is outside its range.',
+  offer_closed: (n, e) => `The offer change dated ${e.date} cannot be made: the offer is not open.`,
+  offer_open: (n, e) => `The award acted on on ${e.date} has not been accepted.`,
+  phantom_shares: (n, e) => `Phantom units are paid in cash, so the exercise dated ${e.date} cannot be recorded.`,
+  approval_unavailable: (n, e) => `The approval dated ${e.date} names no award made by then.`,
   safe_unavailable: (n, e) => `The SAFE or note changed on ${e.date} is not outstanding on that date.`,
 };
 
@@ -327,6 +355,7 @@ function ruleProblems(previous, next) {
   const references = [
     ...introduced(referenceProblems(previous, before?.state), referenceProblems(next, after?.state)),
     ...outsideProblems(previous, next, before?.state), ...conversionProblems(previous, next),
+    ...awardProblems(previous, next),
   ];
   if (!after) {
     if (references.length || !before) return references;
