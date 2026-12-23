@@ -123,7 +123,8 @@ function settledOn(/** @type {CompanyData} */ data, /** @type {Record<string, an
  */
 export function cancelledByDeparture(data, e, asOf) {
   const date = settledOn(data, e);
-  if (date > (asOf || todayLocal())) return { date, units: 0 };
+  // only a settlement put off by the wait can be still to come; other departures are written as recorded
+  if (date > e.date && date > (asOf || todayLocal())) return { date, units: 0 };
   const ledger = /** @type {Record<string, any>[]} */ (effectiveLedger(data));
   const at = (/** @type {Record<string, any>[]} */ entries) => deriveState(
     { ...data, ledger: /** @type {any} */ (entries) }, date,

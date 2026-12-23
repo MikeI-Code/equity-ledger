@@ -171,6 +171,9 @@ const CASES = {
     optionType: 'RSU', strike: 0 }), leave({ grantId: 'g1', date: '2025-06-01', reason: 'without_cause' })]),
   'double trigger, sale once the wait was over': company([grant({ acceleration: 'double' }),
     leave({ grantId: 'g1', date: '2025-06-01', reason: 'without_cause' }), sale({ date: '2025-11-01' })]),
+  'double trigger RSU in part, sale after leaving': company([grant({ acceleration: 'double', accelPct: 50,
+    awardType: 'RSU', optionType: 'RSU', strike: 0 }),
+  leave({ grantId: 'g1', date: '2025-06-01', reason: 'without_cause' }), sale({ date: '2025-08-01' })]),
   'double trigger, sale after leaving': company([grant({ acceleration: 'double' }),
     leave({ grantId: 'g1', date: '2025-06-01', reason: 'good_reason' }), sale({ date: '2025-08-01' })]),
   'double trigger in part, sale after leaving': company([grant({ acceleration: 'double', accelPct: 50 }),
@@ -261,6 +264,14 @@ for (const [name, data] of Object.entries(CASES)) {
   const gone = items.filter((/** @type {Row} */ t) => t.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION');
   assert(gone.length === 1 && gone[0].security_id === 'sec_g1' && gone[0].quantity === '2800',
     `the unvested options are cancelled in the file: ${JSON.stringify(gone)}`);
+}
+
+// a departure recorded ahead of time is in a file with no date: nothing about it waits
+{
+  const ahead = company([grant({ months: 1200, cliffMonths: 0 }), leave({ grantId: 'g1', date: '2099-07-15' })]);
+  const items = /** @type {Row} */ (toOCF(ahead))['Transactions.ocf.json'].items;
+  assert(items.some((/** @type {Row} */ t) => t.date === '2099-07-15' && /^Service ended/.test(t.reason_text || '')),
+    'a departure dated ahead keeps its cancellation');
 }
 
 // what waits for a sale is cancelled in the file on the day the ledger settles it, and not before
