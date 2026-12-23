@@ -37,15 +37,17 @@ export const shownPrice = (view, picked) => Math.min(view.max, Math.max(view.min
 /**
  * @param {string} name
  * @param {ReturnType<typeof holdingAtPrice>['shares']} part
+ * @param {boolean} [owned] shares already owned, which have no gain to show
  */
-function valueRows(name, part) {
+function valueRows(name, part, owned = false) {
   const row = (/** @type {string} */ label, /** @type {typeof part.total} */ a, first = '') => (
     `<tr>${first}<td>${label}</td><td class="r">${num(a.units)}</td><td class="r">${money(a.value)}</td>`
-    + `<td class="r">${money(a.cost)}</td><td class="r">${money(a.gain)}</td></tr>`);
+    + `<td class="r">${money(a.cost)}</td><td class="r">${owned ? '—' : money(a.gain)}</td></tr>`);
   return row('Vested', part.vested, `<th scope="rowgroup" rowspan="3">${esc(name)}</th>`)
     + row('Not yet vested', part.unvested) + row('<b>Both</b>', part.total);
 }
 
+// "Gain" is shown for awards only: what a holder paid for shares they own is not taken off their value.
 const HEADS = '<thead><tr><th>Holding</th><th>Part</th><th class="r">Units</th><th class="r">Value</th>'
   + '<th class="r">Exercise cost</th><th class="r">Gain before tax</th></tr></thead>';
 
@@ -58,7 +60,7 @@ export function valueResultsHtml(view, price) {
   const at = holdingAtPrice(view, price);
   const { total } = at;
   const owns = view.shares.vested + view.shares.unvested > 0;
-  const body = (owns ? valueRows('Shares you own', at.shares) : '')
+  const body = (owns ? valueRows('Shares you own', at.shares, true) : '')
     + at.awards.map((a) => valueRows(a.award.label, a)).join('')
     + valueRows('Total', total);
   const notes = view.awards.some((a) => NOTHING_TO_PAY.includes(a.type))
@@ -67,8 +69,10 @@ export function valueResultsHtml(view, price) {
   const phantom = at.phantoms.length ? '<h3>Phantom units (paid in cash, not included above)</h3><table><tbody>'
     + at.phantoms.map((p) => `<tr><td>${esc(p.award.label)}</td><td class="r">Vested ${money(p.vested.gain)}</td>`
       + `<td class="r">Not yet vested ${money(p.unvested.gain)}</td></tr>`).join('') + '</tbody></table>' : '';
-  return `<p role="status">At ${money(price)} a share: vested gain before tax <b>${money(total.vested.gain)}</b>, `
-    + `not yet vested <b>${money(total.unvested.gain)}</b>, together <b>${money(total.total.gain)}</b>.</p>`
+  const { net } = at;
+  return `<p role="status">At ${money(price)} a share, value after exercise cost and before tax: vested `
+    + `<b>${money(net.vested)}</b>, not yet vested <b>${money(net.unvested)}</b>, together <b>${money(net.total)}</b>. `
+    + `Of that, gain on awards is <b>${money(total.total.gain)}</b>.</p>`
     + `<div class="scroll"><table>${HEADS}<tbody>${body}</tbody></table></div>${notes}${phantom}`;
 }
 

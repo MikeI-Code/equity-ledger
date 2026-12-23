@@ -5,6 +5,7 @@
 // HTML strings; the caller saves `data` (when {changed}) and re-renders. See PORTAL.md for the wiring.
 import { todayLocal, uid, deriveState, fmvAt, accessStatus } from './model.js';
 import { holderSnapshot, snapshotsForPublish } from './portal.js';
+import { inBatches } from './holderPublish.js';
 import { confirmDialog, promptDialog } from './ui.js';
 import { saveBlob } from './docStore.js';
 import { previewEntries } from './ledgerCheck.js';
@@ -34,8 +35,9 @@ const post = (path, body) => call(path, { method: 'POST', body: JSON.stringify(b
 // Publish holder snapshots. Default: everyone who has been invited. -> {published}
 export async function publishSnapshots(data, asOf = today(), holderIds) {
   const snapshots = snapshotsForPublish(data, asOf, { holderIds });
-  if (!snapshots.length) return { published: 0 };
-  return post('/publish', { snapshots });
+  let published = 0;
+  for (const batch of inBatches(snapshots)) published += (await post('/publish', { snapshots: batch })).published;
+  return { published };
 }
 
 // Create the one-time invitation link (valid 7 days) for a stakeholder and publish their snapshot.

@@ -3,6 +3,7 @@
 // resetHolderExtras() whenever the sign-in screen is shown, so nothing carries over to the next person.
 
 import { beneficiariesHtml, emptyExtras, shownPrice, totalPercent, valueResultsHtml } from './holderExtrasView.js';
+import { roundPrice } from './money.js';
 
 let state = emptyExtras();
 export const holderExtrasState = () => state;
@@ -111,7 +112,7 @@ function onHolderInput(portal, input) {
   }
   const view = portal.view()?.snapshot?.valueView;
   if (!view || input.dataset.valuePrice === undefined || input.value === '') return;
-  state.price = Math.round(Number(input.value) * 10000) / 10000;
+  state.price = roundPrice(Number(input.value));
   const price = shownPrice(view, state.price);
   for (const other of document.querySelectorAll('[data-value-price]')) {
     if (other !== input) /** @type {HTMLInputElement} */ (other).value = String(price);

@@ -48,7 +48,7 @@ const click = async (/** @type {string} */ act, id = '') => {
 slider.value = '7.123456';
 listeners.input({ target: slider });
 assert.match(results.innerHTML, /\$712\.35/, 'the figures follow the slider');
-assert.equal(typed.value, '7.1235', 'and so does the typed price');
+assert.equal(typed.value, '7.123456', 'and so does the typed price, to the six places prices are stored with');
 slider.value = '99';
 listeners.input({ target: slider });
 assert.match(results.innerHTML, /\$1,000\.00/, 'held inside the range');

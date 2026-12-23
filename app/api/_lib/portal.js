@@ -147,9 +147,14 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (path === '/revoke' && m === 'POST') {
         const ctx = await uploadContext(env, accounts, { companyId: scope.companyId });
         if (ctx) await rooms.endAllFor(ctx.accounts, ctx.companyId, String(data.holderId || ''), now);
-        if (ctx) await forgetLevel(ctx.accounts, ctx.companyId, String(data.holderId || ''));
       }
-      if (path === '/revoke' && m === 'POST') return json(200, await svc.revokeHolder(store, data.holderId, scope));
+      if (path === '/revoke' && m === 'POST') {
+        const revoked = await svc.revokeHolder(store, data.holderId, scope);
+        // after access is gone, so that a failure here cannot leave the person signed in
+        const ctx = await uploadContext(env, accounts, { companyId: scope.companyId });
+        if (ctx) await forgetLevel(ctx.accounts, ctx.companyId, String(data.holderId || ''));
+        return json(200, revoked);
+      }
       if (path === '/admin/status' && m === 'GET') return json(200, { holders: await svc.holderStatuses(store, now, scope), companyId: scope.companyId || null, via: scope.via });
       if (path === '/requests' && m === 'GET') return json(200, { requests: await svc.listRequests(store, { status: url.searchParams.get('status') || undefined }, scope) });
       if (path.startsWith('/admin/holder-')) {

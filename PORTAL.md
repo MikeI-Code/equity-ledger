@@ -79,8 +79,10 @@ Administrators set this under **Documents > Holder views** (`src/holderAccessPag
 
 Off until a price range is saved. The range is kept with the company (`holderValueView: {min, max}`) and reaches
 holders when you publish; unticking it and publishing again removes it. Holders move a slider, or type a price per
-common share, and see units, value, exercise cost and gain before tax for their shares and each award, vested and not
-yet vested apart, and in total. It is labelled as an illustration and not a valuation.
+common share, and see units, value, exercise cost and gain before tax for each award, and the units and value of the
+shares they own (no gain is shown for those: what was paid for them is not taken off), vested and not yet vested apart,
+and in total. The headline figure is the value after exercise cost, before tax: the shares plus the gain on awards,
+which is the statement's figure. It is labelled as an illustration and not a valuation.
 
 - The figures are those of the equity statement at the same price, as of the publish date (`src/holderValue.js`).
   Each line is rounded as the statement rounds it; the unvested part is the total less the vested part.

@@ -3,12 +3,37 @@
 // administrator's browser. Everything here is about the one holder: no other person's record is copied.
 
 import { capTable, conversionOf, equityStatement } from './model.js';
+import { offerLabel } from './awardViews.js';
 import { certificateDoc, equityStatementsDoc } from './docs.js';
 import { valueRange } from './holderValue.js';
 import { sumMoney } from './money.js';
 
 /** Documents travel inside the snapshot, which the server limits to 1 MB, so they stop well short of it. */
 export const MAX_DOWNLOAD_CHARS = 600000;
+/** The server refuses a request over 6 MB, and documents make snapshots large, so publishing is split. */
+export const MAX_PUBLISH_CHARS = 4000000;
+
+/**
+ * @template T
+ * @param {T[]} entries
+ * @param {number} [limit] the most characters of JSON in one batch; one larger entry goes alone
+ * @returns {T[][]} the entries in order
+ */
+export function inBatches(entries, limit = MAX_PUBLISH_CHARS) {
+  /** @type {T[][]} */
+  const batches = [];
+  let size = 0;
+  for (const entry of entries) {
+    const length = JSON.stringify(entry).length;
+    if (!batches.length || size + length > limit) {
+      batches.push([]);
+      size = 0;
+    }
+    batches[batches.length - 1].push(entry);
+    size += length;
+  }
+  return batches;
+}
 
 /** @typedef {import('./types.js').CompanyData} CompanyData */
 /** @typedef {import('./types.js').DerivedState} DerivedState */
@@ -59,11 +84,8 @@ function downloads(data, state, holder) {
   let omitted = 0;
   /** @type {{ id: string, label: string, html: string }[]} */
   const certificates = [];
-  // a certificate that has been offered and not accepted is not the holder's to print yet
-  const notTheirs = ['offered', 'declined'];
-  const own = state.certs.filter(
-    (/** @type {any} */ c) => c.holderId === holder.id && !notTheirs.includes(c.offerStatus),
-  );
+  // shares offered and not accepted (or declined, or lapsed) are not the holder's to print a certificate for
+  const own = state.certs.filter((c) => c.holderId === holder.id && !offerLabel(state, c));
   for (const cert of own.sort((a, b) => b.date.localeCompare(a.date))) {
     const html = certificateDoc(data, cert, data.classes.find((k) => k.id === cert.classId));
     if (size + html.length > MAX_DOWNLOAD_CHARS) {

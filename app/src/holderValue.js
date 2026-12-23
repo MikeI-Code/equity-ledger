@@ -16,6 +16,8 @@ import { multiplyMoney, roundTo, sumMoney } from './money.js';
  *   phantoms: ValueAward[] }} ValueView what the holder page needs to draw the slider
  *
  * @typedef {{ units: number, value: number, cost: number, gain: number }} Amounts
+ * `gain` is what an award is worth over its exercise price. Shares already owned have none: what was paid for them
+ * is not taken into account, so their worth is a value and not a gain.
  * @typedef {{ vested: Amounts, unvested: Amounts, total: Amounts }} Split
  */
 
@@ -64,7 +66,7 @@ function addUp(parts, side) {
 }
 
 /**
- * Shares already owned cost nothing more, so their whole value counts as gain, as on the statement.
+ * `net` is the statement's figure: the value of the shares plus what the awards are worth over their exercise price.
  * Phantom units are paid in cash and are not part of the totals, as on the statement.
  * @param {ValueView} view
  * @param {number} price per common share
@@ -72,12 +74,14 @@ function addUp(parts, side) {
 export function holdingAtPrice(view, price) {
   const worth = (/** @type {number} */ units) => {
     const value = multiplyMoney(units, price);
-    return { units, value, cost: 0, gain: value };
+    return { units, value, cost: 0, gain: 0 };
   };
   const shares = split(worth(view.shares.vested + view.shares.unvested), worth(view.shares.vested));
   const awards = view.awards.map((award) => ({ award, ...awardAtPrice(award, price) }));
   const parts = [shares, ...awards];
+  const net = (/** @type {keyof Split} */ side) => sumMoney([shares[side].value, ...awards.map((a) => a[side].gain)]);
   return {
+    net: { vested: net('vested'), unvested: net('unvested'), total: net('total') },
     shares,
     awards,
     phantoms: view.phantoms.map((award) => ({ award, ...awardAtPrice(award, price) })),

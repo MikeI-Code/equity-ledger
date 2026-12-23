@@ -3,6 +3,7 @@
 // splits vested from unvested without losing a cent, and is published only when an administrator has set a range.
 import { deriveState, equityStatement } from './model.js';
 import { holderSnapshot } from './portal.js';
+import { inBatches } from './holderPublish.js';
 import { awardAtPrice, holdingAtPrice, valueRange } from './holderValue.js';
 import { sumMoney } from './money.js';
 import { asserter, company, tx } from './testCompany.js';
@@ -50,7 +51,9 @@ for (const [name, price, sharesWorth, optionsWorth] of /** @type {const} */ ([
   assert(at.shares.total.value === sharesWorth, `${name}: shares ${at.shares.total.value} = ${sharesWorth}`);
   const options = sumMoney(at.awards.map((a) => a.total.gain));
   assert(options === optionsWorth, `${name}: awards ${options} = ${optionsWorth}`);
-  assert(at.total.total.gain === sumMoney([sharesWorth, optionsWorth]), `${name}: total gain`);
+  assert(at.net.total === sumMoney([sharesWorth, optionsWorth]), `${name}: value after exercise cost`);
+  assert(at.total.total.gain === optionsWorth && at.shares.total.gain === 0, `${name}: owned shares are not a gain`);
+  assert(sumMoney([at.net.vested, at.net.unvested]) === at.net.total, `${name}: the parts add up`);
   assert(at.total.vested.cost === statement.options.costToExercise, `${name}: cost to exercise what is vested`);
   for (const part of [at.shares, at.total, ...at.awards]) {
     const together = sumMoney([part.vested.gain, part.unvested.gain]);
@@ -76,6 +79,27 @@ assert(snapshot.invested.total === sumMoney([1.17, 404, 4.8, 5000.5]), 'paid in:
 assert(snapshot.downloads.certificates.length === 3 && snapshot.downloads.omitted === 0, 'own certificates');
 assert(snapshot.downloads.statement.includes('Ada Example'), 'own statement');
 assert(!JSON.stringify(snapshot).includes('Bo Example'), "nobody else's name");
+
+// restricted stock that is offered has no certificate to download until it is accepted
+const offered = company({
+  ledger: [tx('o', 'grant', '2025-01-01', {
+    label: 'R1', holderId: 'ada', poolId: 'plan', awardType: 'RSA', optionType: 'RSA', shares: 100, strike: 0,
+    vestStart: '2025-01-01', months: 48, cliffMonths: 0, every: 1,
+    offer: { status: 'offered', expiresOn: '2025-12-31' },
+  })],
+});
+offered.ledger.unshift(tx('pool', 'pool', '2024-01-01', { poolId: 'plan', shares: 500 }));
+const certificatesOf = () => /** @type {any} */ (holderSnapshot(offered, 'ada', AS_OF)).downloads.certificates;
+assert(deriveState(offered, AS_OF).certs.length === 1 && certificatesOf().length === 0, 'offered: no certificate');
+const [made] = offered.ledger.filter((/** @type {any} */ e) => e.id === 'o');
+/** @type {any} */ (made).offer = { status: 'accepted' };
+assert(certificatesOf().length === 1, 'accepted: it can be downloaded');
+
+// a large publish is split, in order, with nothing lost
+const entries = ['aaaa', 'bbbb', 'cccccccccccccccccccc', 'dddd'];
+const inTurn = JSON.stringify([['aaaa', 'bbbb'], [entries[2]], ['dddd']]);
+assert(JSON.stringify(inBatches(entries, 14)) === inTurn, 'batches');
+assert(inBatches([]).length === 0, 'nothing to publish makes no request');
 
 delete data.holderValueView;
 assert(!('valueView' in holderSnapshot(data, 'ada', AS_OF)), 'off unless an administrator sets a range');
