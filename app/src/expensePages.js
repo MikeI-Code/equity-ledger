@@ -6,8 +6,8 @@ import { checkbox, draftOf, input, list, problemBox, select, text } from './form
 import { buildReport, byCostCentre, disclosure, EXCLUDED, GRANULARITY, journalEntries, lastLock, STANDARDS }
   from './expenseReport.js';
 import { VALUE_METHODS } from './expenseValue.js';
-import { draftKey, onDeleteReport, RATES, reportOf, reports, saveAssessment, saveAssumptions, saveNewReport, saveSettings,
-  saveTreatments, submitLock } from './expenseForms.js';
+import { draftKey, onDeleteReport, RATES, reportOf, reports, saveAssessment, saveAssumptions, saveNewReport,
+  saveSettings, saveTreatments, submitLock } from './expenseForms.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./types.js').ExpenseReport} Report */
@@ -110,8 +110,10 @@ function assumptionRow(ctx, item, key) {
     + `${number('dividendYield', a.dividendYield, 'Dividend yield')}${number('term', a.term, 'Term')}`
     + `${number('fairValue', a.fairValue, 'Entered fair value')}`
     + `${number('marketValue', a.marketValue, 'Market condition value')}`
-    + `<td><input name="source:${id}" value="${esc(typed('source', a.source))}" aria-label="Source for ${esc(award.label)}"></td>`
-    + `${cell(value === null ? '—' : ctx.price(value))}<td>${tick('reviewed', ticked('reviewed', !!a.reviewed), 'Reviewed')}`
+    + `<td><input name="source:${id}" value="${esc(typed('source', a.source))}" `
+    + `aria-label="Source for ${esc(award.label)}"></td>`
+    + `${cell(value === null ? '—' : ctx.price(value))}<td>`
+    + `${tick('reviewed', ticked('reviewed', !!a.reviewed), 'Reviewed')}`
     + `${award.excluded === 'warrant' ? tick('include', ticked('include', !!a.include), 'Issued for services') : ''}`
     + `${missing ? `<span class="error">${esc(MISSING[missing])}</span>` : ''}</td></tr>`;
 }
