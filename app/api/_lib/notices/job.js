@@ -10,7 +10,7 @@ import { reminderState } from '../reminders.js';
 import { membersWith, sharedNotifier } from '../notify.js';
 import { onEvent } from '../events.js';
 import { keepNotices } from '../portal/outbox.js';
-import { dueItems, offerNow } from './due.js';
+import { dueItems, offerNow, isFresh } from './due.js';
 import { normalizeSettings, kindOf, MAILS } from './kinds.js';
 import { noticeStore } from './store.js';
 import { keptHolder } from '../../../src/corrections.js';
@@ -83,8 +83,11 @@ export async function queueEvent({ accounts, now = Date.now() }, event) {
   const records = noticeStore(accounts);
   const settings = normalizeSettings(await records.get(companyId, 'settings', 'company'));
   if (!settings.on[MAILS[mail].kind]) return false;
-  const stage = stageOfEvent(event, todayLocal(new Date(now)));
+  const today = todayLocal(new Date(now));
+  const stage = stageOfEvent(event, today);
   const expiresOn = typeof event.data?.expiresOn === 'string' ? event.data.expiresOn : '';
+  // an offer can be found expired long after it ran out; that is history, which is never mailed
+  if (event.kind === 'offer.expired' && !isFresh(settings, 'offer', expiresOn, today)) return false;
   await records.put(companyId, 'event', `${event.kind}.${subject}`,
     { kind: event.kind, holderId, subject, stage, expiresOn, at: now });
   return true;
