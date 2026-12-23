@@ -88,6 +88,9 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   entered again.
 - **Offers and approvals:** send a set of draft grants to the board, keep the consent on each grant, and offer an
   award to its holder with a last date to accept. Holders accept or decline in the portal ([PORTAL.md](PORTAL.md)).
+- **Exercise, payment and cash-out:** holders sign an exercise or cash-out request in the portal; an admin approves,
+  confirms the payment, and only then are shares issued or the payout recorded. Payment deadlines cancel on their own.
+  The app records payments; it never moves money ([PORTAL.md](PORTAL.md)).
 - **Documents:** certificates, grant notices, board and stockholder consents, investor updates and
   agreement templates. Includes the YC post-money SAFE and Series Seed forms (see [NOTICE](NOTICE)).
   E-signature works through a self-hosted [SignuDoc](https://github.com/NYLLON-SOFTWARE/signudoc).

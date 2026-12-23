@@ -3,7 +3,8 @@
 A stakeholder (employee, investor, founder, advisor) signs in at `portal.html` and sees only their own
 holdings: certificates, awards with vesting and next vest, exercisable amount and cost, SAFEs, ownership %,
 documents, signature requests ("Sign here"), 83(b) status and a task list. They can accept an invite, set
-a password, turn on two-step sign-in, and ask to exercise vested options. Nothing else is writable.
+a password, turn on two-step sign-in, answer an offer, ask to exercise or cash out, report a payment and send files.
+Nothing else is writable.
 
 The cap table itself still lives in the admin's browser. The portal works from **snapshots** the admin
 publishes: one small JSON document per holder, computed in the browser by `holderSnapshot()` in
@@ -26,7 +27,11 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 | `app/src/portalAdmin.js` | Admin actions and HTML: invite, publish, revoke, list / approve / decline requests. |
 | `app/src/portalView.js`, `app/src/portalMain.js`, `app/portal.html` | Holder page. Imports no admin code; vite builds it as a separate entry. |
 | `app/api/_lib/portal.js` | HTTP routes: `handlePortal(Request, env)`. |
-| `app/api/_lib/portal/service.js` | Invites, accounts, sessions, lockout, two-step, requests. |
+| `app/api/_lib/portal/service.js` | Invites, accounts, sessions, lockout, two-step, the simple exercise request. |
+| `app/api/_lib/portal/requests.js`, `requestRoutes.js` | Exercise and cash-out: terms, approval, payment, deadline, completion. |
+| `app/src/exerciseTerms.js` | Shared rules: settings, deadlines, early exercise, cash-out eligibility, tax estimate. |
+| `app/src/exercisePages.js`, `exerciseFlow.js` | The admin's **Exercises & cash-outs** page and recording a confirmed request. |
+| `app/src/exercisePortalView.js`, `exercisePortal.js` | The holder's forms for asking, signing and paying. |
 | `app/api/_lib/portal/store.js` | Store interface with `MemoryStore`, `JsonFileStore`, `PgStore`. |
 | `app/api/_lib/portal/crypto.js` | scrypt, SHA-256, random tokens. |
 | `app/api/portal/[...path].js` | Vercel function. |
@@ -74,9 +79,9 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
    The holder's scale uses the snapshot's `asConverted` (their shares counted as the common they convert into) and
    `fullyDiluted`. A snapshot published before these were added shows the percentages but no scale or share total
    for someone who owns shares, until you publish again.
-4. **Exercise requests** appear in a table. Approve writes a normal `exercise` ledger entry (so the shares are
-   issued exactly as if you had entered it yourself) and republishes that holder. Decline asks for a reason.
-   Check payment before approving; the portal does not collect money.
+4. **Exercise requests** are handled on **Exercises & cash-outs** (below). Only a server without saved company
+   records lists them on the portal page: there, Approve writes the `exercise` entry and republishes the holder, so
+   check payment before approving. An approval whose entry was never saved is listed with **Record the exercise**.
 5. **Revoke access** deletes the holder's sessions, account, pending invite and published snapshot.
 
 A new invite for someone who already has an account doubles as a password reset (their two-step sign-in
@@ -150,6 +155,50 @@ only send files, and see only what they sent.
 - Encrypted per company in `deal_room_items` (migration `010_deal_rooms.sql`). Code: `app/api/_lib/portal/rooms.js`,
   `app/src/dealRooms.js`. Tests: `app/src/dealRooms.test.js` (also runs on Postgres with `DEAL_ROOM_TEST_DB`).
 
+## Exercise and payment
+
+This needs company accounts with saved records. The server checks every step against those records as they are at that
+moment, not against the published snapshot. **The app records payments only. It never holds or moves money.**
+
+Set up, on **Exercises & cash-outs**: the bank instructions, the days allowed to pay (default 30), whether net exercise
+is offered and whether the shares kept back return to the plan, and, if you want the estimate to show withholding, the
+rates to use. The app supplies no rates.
+
+1. **Ask.** The holder chooses units, cash or net, and, where the plan or grant allows it, units not yet vested. The
+   server shows the terms; the holder types their name to sign. The request keeps the name, the time and those terms.
+2. **Approve or decline.** Approval is refused if the terms changed since they were signed (split, repricing,
+   correction, new value per share for a net exercise), the window closed or the units are gone. **Approval writes
+   nothing to the ledger.**
+3. **Pay.** A cash exercise waits for payment until a last day: the company's number of days, or your date, never past
+   the award's window or expiry. The holder sees the amount, a reference and the bank instructions, then reports their
+   payment reference and date, with an optional receipt (it arrives on the Documents page like any file sent in).
+4. **Confirm and issue.** When the money has arrived, give the date and press **Confirm payment and issue shares**.
+   The entry is dated that day, saved, and only when the server finds it in the saved records is the request completed.
+   The entry has one id per request, so pressing again after a failed save finishes it and never records it twice.
+   A net exercise skips payment.
+5. **Deadline.** A request still waiting for payment after its last day is cancelled (checked hourly by
+   `server/serve.mjs`, and whenever the holder's page or your list is opened). One the holder reported as paid is never
+   cancelled by the deadline: confirm it, or press **Payment not received** to give a new date.
+
+Bank instructions are part of the company's records, encrypted with its key. Everyone who can open the company's
+records can read them. The portal sends them only to a signed-in holder who has an approved request waiting for
+payment; they are not in snapshots, request rows, events or emails. Tell holders to check a changed account number
+by a route they already know.
+
+**Tax estimate.** For an NSO: the value above the price (from the current 409A value) and, with rates entered, the
+withholding. For an ISO: the same spread with a note about the alternative minimum tax. It is labelled an estimate and
+is not advice.
+
+**Early exercise** gives restricted shares on the original vesting schedule. The holder is shown the 30-day 83(b)
+deadline before signing and on the finished request.
+
+## Cash-out
+
+Enter a window (opening and closing day), a settlement price per share, the award types, and whether only people still
+in service may ask. A unit pays the price less its exercise price (RSUs and phantom units: the price). The holder asks
+and signs, you approve or decline, you pay through your bank, then **Record payout**: one `cash_out` entry cancels the
+units and records the amount, date and reference.
+
 ## Email notifications (Amazon SES)
 
 Off until all four are set: `EMAIL_FROM` (an address SES may send from), `SES_REGION`, `SES_ACCESS_KEY_ID` and
@@ -221,10 +270,14 @@ Admin (header `Authorization: Bearer $PORTAL_ADMIN_TOKEN`):
 | `POST /invites` | `{holderId, email, name}` -> `{token, link, expiresAt}`. Replaces any live invite for that holder. |
 | `POST /revoke` | `{holderId}` |
 | `GET /admin/status` | Holder overview: invited, accepted, last sign-in, two-step, last published. |
-| `GET /requests?status=pending` | Exercise requests. |
+| `GET /requests?status=pending` | Exercise and cash-out requests, brought up to date first. |
+| `POST /admin/requests/:id/confirm` | `{receivedOn, reference}` -> the request and the ledger entry to save. Repeatable. |
+| `POST /admin/requests/:id/complete` | Completes it once the entry is in the saved records (409 `not_saved` before). |
+| `POST /admin/requests/:id/reopen` | `{payBy, note}`. Back to waiting for payment; only while nothing is recorded. |
+| `POST /admin/requests/:id/cancel` | `{note}`. Not after a payment was confirmed. |
 | `GET /admin/offers` | Offer answers waiting to be written to the ledger. Marks those already saved as completed. |
 | `POST /admin/offers/notify` | `{grantIds, reminder}`. Tells holders of open offers. |
-| `POST /requests/:id/decide` | `{decision:'approved'|'declined', note, ledgerEntryId}`. A request can be decided once (409 after). |
+| `POST /requests/:id/decide` | `{decision:'approved'|'declined', note, payBy}`. Repeating the same decision is harmless; another one is 409. Without saved records: `ledgerEntryId` instead of `payBy`. |
 
 Holder (cookie `portal_session`):
 
@@ -237,12 +290,15 @@ Holder (cookie `portal_session`):
 | `POST /logout`, `GET /me` | `/me` returns `{email, snapshot, publishedAt, requests, offers, twoStep}` for the signed-in holder only. |
 | `POST /offers/:grantId` | `{response: 'accept' or 'decline', name, termsHash}`. The holder's own offer only. |
 | `POST /2fa/start`, `/2fa/enable`, `/2fa/disable` | Authenticator app setup; 8 backup codes shown once. |
-| `POST /requests`, `POST /requests/:id/cancel` | Exercise request `{grantId, shares, note}`. |
+| `POST /requests/quote` | `{grantId, shares, kind, method, early}` -> the terms, their hash and the estimate. |
+| `POST /requests` | The quote's choices with `{name, termsHash, note}`. Without saved records: `{grantId, shares, note}`. |
+| `POST /requests/:id/cancel`, `/payment` | Withdraw before paying. `{reference, paidOn, uploadId}` reports a payment. |
 | `POST /sign/envelopes/:id/embed-link`, `GET /sign/envelopes/:id/files/signed` | Signing, restricted to the holder's own envelopes (see below). |
 
 Requests and offer answers share one store and one state list (`api/_lib/portal/requestStates.js`): pending,
 approved, awaiting_payment, payment_reported, completed, declined, cancelled, expired. A row without a `kind` is an
-exercise request.
+exercise request. Cash exercise: pending, awaiting_payment, payment_reported, completed. Net exercise and cash-out:
+pending, approved, completed.
 
 ## Security decisions
 
@@ -283,6 +339,10 @@ exercise request.
 - Signature status on the holder page is the last published value. After someone signs, status updates when the admin's
   app refreshes envelopes and publishes again (there is no webhook-to-snapshot path yet).
 - Exercise requests cover ISOs, NSOs and warrants. RSU settlement and SAR payouts stay admin-only.
+- The exercise agreement is signed by typing a name in the portal. It is not a SignuDoc document.
+- Without saved company records (browser-only or token-only) the portal keeps the simple request: no terms to sign, no
+  payment steps, no cash-out.
+- A new cash-out window or price does not change requests already signed; approve or decline those first.
 - The admin must republish for holders to see new records.
 - The portal shows the 83(b) status the admin has recorded; it cannot file anything. An owner or admin can fill in the
   election from the ledger (Manage equity > 83(b) elections > Prepare 83(b)) and send it to the holder to sign; the holder

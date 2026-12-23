@@ -4,7 +4,7 @@
 // found in the saved records, so the server never says shares were issued when the ledger does not. The app records
 // payments only: nothing here moves money.
 import { deriveState, fmvAt, todayLocal } from '../../../src/model.js';
-import { sameHolder } from '../../../src/offerTerms.js';
+import { sameHolder, termsChangedSince } from '../../../src/offerTerms.js';
 import {
   EXERCISE_TYPES, cashOutBar, earlyRule, election83bDue, exerciseSettings, payoutPerUnit, paymentDeadline,
   taxEstimate, unitsHeld,
@@ -288,7 +288,9 @@ async function tracked(/** @type {RequestContext} */ ctx, /** @type {string} */ 
 /** Refuses when what the holder signed is no longer what the records give. */
 function checkStillTrue(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {Row} */ g) {
   const signed = row.signed.terms;
-  const changed = (g.strike || 0) !== row.strike || g.label !== row.grantLabel
+  // a split, repricing or correction changes what a unit is, even where the price happens to read the same
+  const changed = termsChangedSince(ctx.data, row.grantId, row.createdAt)
+    || (g.strike || 0) !== row.strike || g.label !== row.grantLabel
     || (row.method === 'net' && fmvAt(/** @type {any} */ (ctx.data), todayOf(ctx))?.value !== signed.valuePerShare);
   if (changed) {
     throw conflict('The terms changed after the holder signed. Decline or cancel, and ask them to send it again.',

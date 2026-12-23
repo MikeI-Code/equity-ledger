@@ -4,6 +4,8 @@
 // No network, no database, no money: the app only records payments.
 import { deriveState } from './model.js';
 import { checkSave } from './ledgerCheck.js';
+import { toOCF } from './ocf.js';
+import { holderSnapshot } from './portal.js';
 import { asserter, company, tx } from './testCompany.js';
 import { grantOf } from './testAdmin.js';
 import { TOKEN, offerServer } from './testOfferServer.js';
@@ -230,6 +232,24 @@ async function setup(/** @type {Record<string, any>} */ settings = {}) {
   assert((await t.decide(id, { decision: 'declined', note: 'Send again' })).json.request.status === 'declined',
     'it can still be declined');
 }
+
+{
+  const t = await setup({ cashOut: {
+    opensOn: '2026-12-01', closesOn: '2026-12-31', pricePerShare: 5, types: ['ISO'],
+  } });
+  const { id } = (await t.ask(t.ada, { kind: 'cashout', grantId: 'g1', shares: 10 })).json.request;
+  t.data.ledger.push(tx('sp', 'split', '2026-12-23', {
+    classId: 'all', numerator: 2, denominator: 1, rounding: 'down', recorded: '2026-12-23T23:00:00Z',
+  }));
+  t.server.save(t.data);
+  assert((await t.decide(id, { decision: 'approved' })).json.error?.code === 'terms_changed',
+    'a split after signing stops the approval');
+}
+
+// ---------- the bank details stay where they belong ----------
+assert(!JSON.stringify(toOCF(/** @type {any} */ (base()))).includes(BANK)
+  && !JSON.stringify(holderSnapshot(/** @type {any} */ (base()), 'ada', '2026-12-23')).includes(BANK),
+'not in the OCF export or the published snapshot');
 
 // ---------- net exercise ----------
 {
