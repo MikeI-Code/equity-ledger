@@ -73,7 +73,9 @@ function detailProblems(/** @type {Data} */ previous, /** @type {Data} */ next) 
   });
   const people = changed('stakeholders').filter((/** @type {Row} */ s) => (
     (s.extra && !isExtra(s.extra)) || (s.department !== undefined && typeof s.department !== 'string')
-  )).map((/** @type {Row} */ s) => problem('bad_value', `${s.name}: the department and extra fields must be short text.`));
+  )).map((/** @type {Row} */ s) => (
+    problem('bad_value', `${s.name}: the department and extra fields must be short text.`)
+  ));
   return [...plans, ...people];
 }
 

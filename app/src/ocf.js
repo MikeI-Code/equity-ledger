@@ -2,7 +2,10 @@
 // Reference: github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF. Written from memory of the
 // public schema; items marked UNCERTAIN should be validated against the schema before filing.
 import { deriveState, vestedShares } from './model.js';
-import { lapseTransactions, exerciseWindows, eventTransactions, asIssued } from './ocfEvents.js';
+import {
+  lapseTransactions, exerciseWindows, eventTransactions, asIssued, refusalTransactions, securityEntries,
+  cancelledByDeparture, exerciseComment,
+} from './ocfEvents.js';
 import { effectiveLedger } from './corrections.js';
 
 const CUR = 'USD';
@@ -17,7 +20,7 @@ export function toOCF(data, { asOf } = {}) {
   const clsById = Object.fromEntries(data.classes.map(c => [c.id, c]));
   const planClass = (poolId) => data.pools.find(p => p.id === poolId)?.classId;
   const SEC_ID = (id) => 'sec_' + id; // security ids are prefixed so they never collide with stakeholder/class ids
-  const events = [...effectiveLedger(data)].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const events = securityEntries([...effectiveLedger(data)]).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   const tx = [];
   const poolSeen = {};
 
@@ -87,13 +90,14 @@ export function toOCF(data, { asOf } = {}) {
         // UNCERTAIN: compensation_type OPTION_ISO / OPTION_NSO / OPTION; expiration_date and termination windows are not tracked here, so omitted.
         const vt = vtId(e);
         if (e.vestStart && e.vestStart !== e.date) tx.push({ object_type: 'TX_VESTING_START', id: 'tx_' + e.id + '_vs', date: e.vestStart, security_id: SEC_ID(e.id), vesting_condition_id: vt + '_start' });
-        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: e.label || e.id, stakeholder_id: e.holderId, compensation_type: e.optionType === 'ISO' ? 'OPTION_ISO' : e.optionType === 'NSO' ? 'OPTION_NSO' : 'OPTION', exercise_price: money(e.strike || 0), quantity: num(e.shares), stock_plan_id: e.poolId, stock_class_id: planClass(e.poolId), vesting_terms_id: vt, security_law_exemptions: [], expiration_date: null, termination_exercise_windows: exerciseWindows(data, e) });
+        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: e.label || e.id, stakeholder_id: e.holderId, ...(e.allowEarlyExercise ? { early_exercisable: true } : {}), compensation_type: e.optionType === 'ISO' ? 'OPTION_ISO' : e.optionType === 'NSO' ? 'OPTION_NSO' : 'OPTION', exercise_price: money(e.strike || 0), quantity: num(e.shares), stock_plan_id: e.poolId, stock_class_id: planClass(e.poolId), vesting_terms_id: vt, security_law_exemptions: [], expiration_date: null, termination_exercise_windows: exerciseWindows(data, e) });
         break;
       }
       case 'exercise': {
         const c = certById[e.id];
         if (!c) break; // the exercise did not take effect (nothing vested), so there is nothing to export
-        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_EXERCISE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(asIssued(c).shares), resulting_security_ids: [SEC_ID(e.id)] });
+        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_EXERCISE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(st.exercises.find(x => x.id === e.id)?.units ?? asIssued(c).shares), resulting_security_ids: [SEC_ID(e.id)],
+          ...exerciseComment(st.exercises.find(x => x.id === e.id), e.withheldToPool) });
         // The shares received are a stock issuance in OCF; emit it so the resulting security id resolves.
         tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_iss', date: e.date, security_id: SEC_ID(e.id), custom_id: c.label, stakeholder_id: c.holderId, stock_class_id: c.classId, share_price: money(asIssued(c).price || 0), quantity: num(asIssued(c).shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Issued on option exercise'] });
         break;
@@ -101,10 +105,7 @@ export function toOCF(data, { asOf } = {}) {
       case 'terminate': {
         const g = events.find(x => x.type === 'grant' && x.id === e.grantId);
         if (!g) break;
-        // after a split the units are no longer those of the grant entry
-        const unvested = st.splits.some(x => x.date <= e.date)
-          ? deriveState(data, e.date).grants.find(x => x.id === g.id)?.cancelled || 0
-          : g.shares - vestedShares(g, e.date);
+        const unvested = cancelledByDeparture(data, e) ?? g.shares - vestedShares(g, e.date);
         if (unvested > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(unvested), reason_text: 'Service ended: unvested options cancelled' });
         break;
       }
@@ -119,13 +120,19 @@ export function toOCF(data, { asOf } = {}) {
         tx.push({ object_type: 'TX_CONVERTIBLE_CONVERSION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.safeId), resulting_security_ids: res ? [SEC_ID(res.id)] : [] });
         break;
       }
-      case 'split': case 'reprice': case 'convert_class':
+      case 'split': case 'reprice': case 'convert_class': case 'cash_out':
         tx.push(...eventTransactions(e, { certs: certById, classes: data.classes }));
         break;
+      case 'performance': {
+        const missed = (id) => deriveState({ ...data, ledger: effectiveLedger(data).filter(x => x.id !== id) }, e.date).grants.find(x => x.id === e.grantId)?.cancelled || 0;
+        const gone = (deriveState(data, e.date).grants.find(x => x.id === e.grantId)?.cancelled || 0) - missed(e.id);
+        if (gone > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(gone), reason_text: 'Performance condition not met' });
+        break;
+      }
       // safe_amend: no OCF transaction type in 1.0 for amending terms; recorded only in the Manifest comments (UNCERTAIN).
     }
   }
-  tx.push(...lapseTransactions(data, asOf));
+  tx.push(...lapseTransactions(data, asOf), ...refusalTransactions(data, asOf));
   if (asOf) for (let i = tx.length - 1; i >= 0; i--) if (tx[i].date > asOf) tx.splice(i, 1);
 
   // Valuations from data.fmvs. Board determinations and internal estimates are not 409A valuations, so they are not exported as one. UNCERTAIN: valuation_type '409A'; stock_class_id should be the common class.

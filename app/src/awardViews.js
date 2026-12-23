@@ -43,12 +43,15 @@ export function awardDates(state) {
   return awards(state).flatMap((g) => {
     const link = 'grant/' + g.id;
     const offer = g.offerStatus === 'offered' && g.offer.expiresOn
-      ? [{ date: g.offer.expiresOn, title: `${g.label}: offer closes`, detail: 'The award must be accepted by then.', link }]
+      ? [{
+        date: g.offer.expiresOn, title: `${g.label}: offer closes`, detail: 'The award must be accepted by then.', link,
+      }]
       : [];
     const due = g.outstanding > 0 ? (g.conditions || [])
       .filter((/** @type {Row} */ c) => c.due && !g.outcomes?.[c.id])
       .map((/** @type {Row} */ c) => ({
-        date: c.due, title: `${g.label}: record the result of "${c.name}"`, detail: 'A performance condition is due.', link,
+        date: c.due, title: `${g.label}: record the result of "${c.name}"`, link,
+        detail: 'A performance condition is due.',
       })) : [];
     return [...offer, ...due];
   });

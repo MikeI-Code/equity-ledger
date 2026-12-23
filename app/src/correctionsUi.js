@@ -21,7 +21,9 @@ const esc = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g,
 const FIELDS = [
   ['date', 'Date', 'date'], ['shares', 'Shares', 'number'], ['price', 'Price per share', 'number'],
   ['strike', 'Exercise price', 'number'], ['amount', 'Amount', 'number'], ['cap', 'Valuation cap', 'number'],
-  ['fmv', 'Value per share', 'number'], ['exercisableUntil', 'Last day to exercise', 'date'], ['note', 'Note', 'text'],
+  ['fmv', 'Value per share', 'number'], ['units', 'Units', 'number'], ['pricePerUnit', 'Price per unit', 'number'],
+  ['pct', 'Percentage earned', 'number'], ['expiresOn', 'Offer closes / expires', 'date'],
+  ['exercisableUntil', 'Last day to exercise', 'date'], ['note', 'Note', 'text'],
 ];
 /** An SAR exercise is paid from the value per share, which older entries did not store. */
 const needsValue = (/** @type {Entry} */ entry, /** @type {Data | undefined} */ data) => {

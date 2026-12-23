@@ -8,7 +8,7 @@
 // Rules: never guess (anything without a clean mapping goes to report.skipped with a reason), and dates stay plain
 // 'YYYY-MM-DD' strings, never Date objects, so no time zone can move them.
 import { deriveState, capTable } from './model.js';
-import { windowFromOcf } from './ocfEvents.js';
+import { windowFromOcf, fromComments } from './ocfEvents.js';
 
 export class OCFImportError extends Error {
   constructor(message, file) { super(message); this.name = 'OCFImportError'; if (file) this.file = file; }
@@ -392,7 +392,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
         const exp = normDate(warrant ? t.warrant_expiration_date : t.expiration_date); if (exp) e.expiresOn = exp;
         if (vf.none) { if (!warrant) { e.vestStart = date; e.months = 1; e.cliffMonths = 0; e.every = 1; if (!noVestWarn) { noVestWarn = true; warn('Some grants have no vesting terms; the ledger needs a schedule, so they are imported as vesting in full one month after the grant date.'); } } }
         else { e.vestStart = vf.vestStart; e.months = vf.months; e.cliffMonths = vf.cliffMonths; e.every = vf.every; }
-        if (t.early_exercisable) warn(`Grant ${t.id} is early exercisable; the ledger only lets vested options be exercised.`);
+        if (t.early_exercisable) e.allowEarlyExercise = true;
         if (arr(t.termination_exercise_windows).length) warn('Termination exercise windows are not imported (the ledger does not track them).');
         entries.push(e); secs.set(t.security_id, { kind: 'grant', entryId: e.id, holderId, shares, used: 0, award, plan: t.stock_plan_id }); ok(t); continue;
       }
@@ -464,7 +464,11 @@ export function ocfToLedger(input, { existing = null } = {}) {
       if (!sec || sec.kind !== 'grant') { gone(); continue; }
       const q = posInt(t.quantity), left = sec.shares - sec.used;
       if (!(q > 0) || q > left) { skip(t, 'quantity is not a positive whole number within the outstanding units'); continue; }
-      entries.push({ id: mint(t.id), type: 'forfeit', date, grantId: sec.entryId, shares: q, ...(t.reason_text ? { reason: t.reason_text } : {}), origin: origin(t) }); sec.used += q;
+      const paid = fromComments(t.comments).cashOut;
+      entries.push(paid
+        ? { id: mint(t.id), type: 'cash_out', date, grantId: sec.entryId, units: q, ...paid, origin: origin(t) }
+        : { id: mint(t.id), type: 'forfeit', date, grantId: sec.entryId, shares: q, ...(t.reason_text ? { reason: t.reason_text } : {}), origin: origin(t) });
+      sec.used += q;
       const pi = planInfo.get(sec.plan); if (pi && pi.cancel && pi.cancel !== 'RETURN_TO_POOL') warn(`Plan ${sec.plan} retires cancelled shares (${pi.cancel}); the ledger always returns forfeited units to the plan.`);
       ok(t); continue;
     }
@@ -479,9 +483,12 @@ export function ocfToLedger(input, { existing = null } = {}) {
       if (ri) {
         if (ri.object_type !== 'TX_STOCK_ISSUANCE') { failC('the resulting security is not a stock issuance'); continue; }
         if (shMap.get(ri.stakeholder_id) !== sec.holderId) { failC('the shares were issued to someone other than the option holder'); continue; }
-        if (posInt(ri.quantity) !== q) warn(`Exercise ${t.id}: the resulting stock quantity differs from the exercised quantity; the exercised quantity is used.`);
+        if (posInt(ri.quantity) !== q && !fromComments(t.comments).net) warn(`Exercise ${t.id}: the resulting stock quantity differs from the exercised quantity; the exercised quantity is used.`);
       } else if (resIds.length) warn(`Exercise ${t.id}: no issuance was found for the resulting security; the ledger issues the shares itself.`);
       const e = { id: mint(t.id), type: 'exercise', date, grantId: sec.entryId, shares: q, ...note(t), origin: origin(t) };
+      const how = fromComments(t.comments);
+      if (how.early) e.early = true;
+      if (how.net) Object.assign(e, { method: 'net', fmv: how.net.fmv, withheldToPool: how.net.returned });
       entries.push(e); sec.used += q;
       if (resIds[0]) { if (ri) settle(resIds[0], true); secs.set(resIds[0], { kind: 'cert', entryId: e.id, holderId: sec.holderId, classId: ri ? clsMap.get(ri.stock_class_id) : undefined, shares: q, restricted: false }); }
       ok(t); continue;

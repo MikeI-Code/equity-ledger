@@ -124,11 +124,11 @@ assert(tools.map(t => t.name).join() === NAMES.join(), 'tools/list: the twelve t
 assert(tools.every(t => /^[A-Za-z0-9_.-]{1,128}$/.test(t.name) && t.description.length > 40 && t.inputSchema.type === 'object' && t.annotations && typeof t.annotations.readOnlyHint === 'boolean'), 'every tool has a valid name, description, object inputSchema and annotations');
 const T = Object.fromEntries(tools.map(t => [t.name, t]));
 assert(T.get_cap_table.inputSchema.properties.by.enum.join() === 'holder,class' && T.get_cap_table.inputSchema.properties.asOf.pattern, 'get_cap_table schema: asOf and by');
-assert(T.list_securities.inputSchema.properties.type.enum.join() === 'shares,options,rsu,safe,warrant,all', 'list_securities schema: type enum');
+assert(T.list_securities.inputSchema.properties.type.enum.join() === 'shares,options,rsu,phantom,safe,warrant,all', 'list_securities schema: type enum');
 assert(T.get_ledger.inputSchema.properties.limit.maximum === 500, 'get_ledger schema: limit');
 assert(T.stage_import_ocf.inputSchema.required.includes('target') && T.stage_import_ocf.inputSchema.properties.target.enum.join() === 'new_company,this_company' && T.stage_import_ocf.inputSchema.properties.files.items.required.join() === 'name,json', 'stage_import_ocf schema: files and target');
 const ent = T.stage_entries.inputSchema.properties.entries.items.oneOf;
-assert(T.stage_entries.inputSchema.required.join() === 'entries' && ent.length === 17 && ent.every(s => s.additionalProperties === false && s.required.includes('id') && s.required.includes('date')) && ent.some(s => s.properties.type.const === 'transfer' && s.required.includes('certId')), 'stage_entries schema documents every entry type strictly');
+assert(T.stage_entries.inputSchema.required.join() === 'entries' && ent.length === 21 && ent.every(s => s.additionalProperties === false && s.required.includes('id') && s.required.includes('date')) && ent.some(s => s.properties.type.const === 'transfer' && s.required.includes('certId')), 'stage_entries schema documents every entry type strictly');
 assert(['stage_import_ocf', 'stage_entries'].every(n => /never change the cap table/i.test(T[n].description) && T[n].annotations.readOnlyHint === false && T[n].annotations.destructiveHint === false) && /changes nothing/i.test(T.preview_import_ocf.description), 'draft tool descriptions say plainly that nothing changes until a person approves');
 assert(T.export_ocf.annotations.readOnlyHint && T.get_ledger.annotations.readOnlyHint, 'read tools are annotated read-only');
 assert((await rpc('tools/list', undefined, { token: TREAD })).body.result.tools.map(t => t.name).join() === NAMES.filter(n => !n.startsWith('stage_')).join(), 'a read-only token is not offered the draft tools');

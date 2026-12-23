@@ -5,6 +5,7 @@
 import { scrubEins } from './docSensitive.js';
 import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTypeOf, AWARD_LABELS, elections83b, fmvAt } from './model.js';
 import { multiplyMoney } from './money.js';
+import { OFFER_LABELS } from './awardViews.js';
 
 export const SNAPSHOT_VERSION = 1;
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
@@ -33,19 +34,20 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
     ...(c.restricted ? { restricted: { vested: c.vested ?? c.shares, unvested: c.unvested ?? 0, vestStart: c.restricted.vestStart, months: c.restricted.months } } : {}),
   }));
 
-  const awards = state.grants.filter(g => g.holderId === holderId).map(g => {
+  const awards = [...state.grants, ...state.phantoms].filter(g => g.holderId === holderId).map(g => {
     const type = awardTypeOf(g);
     const sched = vestingSchedule(g).map(r => ({ date: r.date, shares: r.shares, cumulative: r.cumulative, done: r.date <= asOf }));
     const next = g.terminatedOn || g.expired ? null : sched.find(r => !r.done) || null;
     const expires = g.expiresOn || (type === 'WARRANT' ? '' : addMonths(g.date, 120));
     const windowCloses = g.windowClosesOn || '';
     const exercisable = g.expired ? 0 : g.exercisable;
-    const status = g.expired ? 'Expired' : g.terminatedOn ? 'Service ended' : g.outstanding <= 0 ? (g.exercised ? 'Exercised' : 'Given up') : g.vested >= g.shares ? 'Fully vested' : 'Vesting';
+    const status = OFFER_LABELS[g.offerStatus] || (g.expired ? 'Expired' : g.terminatedOn ? 'Service ended' : g.outstanding <= 0 ? (g.exercised ? 'Exercised' : 'Given up') : g.vested >= g.shares ? 'Fully vested' : 'Vesting');
     if (windowCloses && exercisable > 0) tasks.push({ id: 'window-' + g.id, kind: 'exercise', date: windowCloses, title: `${g.label}: exercise window closes`, detail: `${exercisable} vested units can be exercised until ${windowCloses}; after that they lapse.` });
     else if (exercisable > 0 && expires && expires >= asOf && daysBetween(asOf, expires) <= 90) tasks.push({ id: 'expiry-' + g.id, kind: 'exercise', date: expires, title: `${g.label}: expires soon`, detail: `${exercisable} vested units can be exercised until ${expires}.` });
     return {
       id: g.id, label: g.label, type, typeLabel: AWARD_LABELS[type], granted: g.shares, vested: g.vested, exercised: g.exercised, cancelled: g.cancelled || 0, outstanding: g.outstanding,
-      exercisable, unvested: Math.max(0, g.outstanding - exercisable), strike: g.strike || 0, costToExercise: multiplyMoney(exercisable, g.strike || 0),
+      exercisable, unvested: Math.max(0, g.outstanding - exercisable), strike: g.strike || 0, costToExercise: type === 'PHANTOM' ? 0 : multiplyMoney(exercisable, g.strike || 0),
+      ...(g.offerStatus ? { offer: { status: g.offerStatus, expiresOn: g.offer.expiresOn || '' } } : {}),
       date: g.date, vestStart: g.vestStart, vestEnd: addMonths(g.vestStart, g.months || 0), months: g.months || 0, cliffMonths: g.cliffMonths || 0,
       next, schedule: sched, expires, terminatedOn: g.terminatedOn || '', windowCloses, lapsed: g.windowLapsed || 0, status,
       canRequestExercise: EXERCISABLE_TYPES.includes(type) && exercisable > 0 && !g.expired,

@@ -125,7 +125,9 @@ export const VALUE_CHECKS = {
   conditions: { ok: isConditions, say: 'must each have an id, a name, a kind, and units or a percentage' },
   offer: { ok: isOffer, say: 'must say offered, accepted, declined or expired' },
   approval: { ok: isApproval, say: 'must give a consent, a date or a reference' },
-  offerStatus: { ok: (v) => OFFER_STATUSES.includes(v) && v !== 'expired', say: 'must be offered, accepted or declined' },
+  offerStatus: {
+    ok: (v) => OFFER_STATUSES.includes(v) && v !== 'expired', say: 'must be offered, accepted or declined',
+  },
   method: { ok: (v) => v === 'cash' || v === 'net', say: 'must be cash or net' },
   flag: { ok: (v) => typeof v === 'boolean', say: 'must be true or false' },
   tags: { ok: isTags, say: 'must be up to 20 short labels' },

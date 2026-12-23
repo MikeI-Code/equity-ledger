@@ -1,6 +1,7 @@
 // @ts-check
 // How what the replay works out, and the newer ledger events, are written to and read from Open Cap Table Format.
 import { deriveState, todayLocal, addDays } from './model.js';
+import { effectiveLedger } from './corrections.js';
 
 /** @typedef {import('./types.js').CompanyData} CompanyData */
 /** @typedef {import('./types.js').ExerciseWindow} ExerciseWindow */
@@ -32,6 +33,79 @@ export function lapseTransactions(data, asOf) {
   });
 }
 
+/**
+ * Awards whose offer was declined or ran out: OCF knows them as cancellations.
+ * @param {CompanyData} data
+ * @param {string} [asOf]
+ * @returns {Record<string, unknown>[]}
+ */
+export function refusalTransactions(data, asOf) {
+  const state = deriveState(data, asOf || todayLocal());
+  const refused = [
+    ...state.grants.filter((g) => g.refused),
+    ...state.rsaAwards.filter((a) => a.offerStatus === 'declined' || a.offerStatus === 'expired'),
+  ];
+  return refused.map((/** @type {Record<string, any>} */ g) => ({
+    object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + g.id + '_refused',
+    date: g.offer.decidedOn || (g.offerStatus === 'expired' ? addDays(g.offer.expiresOn, 1) : g.date),
+    security_id: 'sec_' + g.id, quantity: String(g.refused || g.shares),
+    reason_text: g.offerStatus === 'expired' ? 'Offer expired' : 'Offer declined',
+  }));
+}
+
+/**
+ * The entries OCF can describe: nothing about phantom units, which are not securities.
+ * @param {Record<string, any>[]} entries
+ * @returns {Record<string, any>[]}
+ */
+export function securityEntries(entries) {
+  const phantom = new Set(entries.filter((e) => e.type === 'grant'
+    && String(e.awardType || e.optionType).toUpperCase() === 'PHANTOM').map((e) => e.id));
+  return entries.filter((e) => !phantom.has(e.id) && !phantom.has(e.grantId));
+}
+
+/**
+ * Units of a grant that ending service cancelled. After a split, a result, an early exercise or a cash-out the grant
+ * entry no longer says what was left, so the ledger is read with and without the departure.
+ * @param {CompanyData} data
+ * @param {Record<string, any>} e the terminate entry
+ * @returns {number | null} null when the grant entry's own figures are still right
+ */
+export function cancelledByDeparture(data, e) {
+  const ledger = /** @type {Record<string, any>[]} */ (effectiveLedger(data));
+  const changed = ledger.some((x) => x.date <= e.date && (x.type === 'split'
+    || (x.grantId === e.grantId && (x.type === 'cash_out' || x.type === 'performance' || x.early))
+    || (x.id === e.grantId && x.conditions)));
+  if (!changed) return null;
+  const at = (/** @type {Record<string, any>[]} */ entries) => deriveState(
+    { ...data, ledger: /** @type {any} */ (entries) }, e.date,
+  ).grants.find((g) => g.id === e.grantId)?.cancelled || 0;
+  return at(ledger) - at(ledger.filter((x) => x.id !== e.id));
+}
+
+/** How an exercise was made, in the comment OCF allows, so that importing the file keeps it. */
+export function exerciseComment(/** @type {Record<string, any> | undefined} */ x, /** @type {boolean} */ returned) {
+  if (x?.method === 'net') return { comments: [`net_exercise fmv=${x.fmv} returned=${returned ? 1 : 0}`] };
+  return x?.early ? { comments: ['early_exercise'] } : {};
+}
+
+/**
+ * A net exercise or cash-out read back from such a comment.
+ * @param {unknown} comments
+ * @returns {{ net?: { fmv: number, returned: boolean }, early?: boolean,
+ *   cashOut?: { pricePerUnit: number, amount: number } }}
+ */
+export function fromComments(comments) {
+  const text = Array.isArray(comments) ? comments.join('\n') : '';
+  const net = /^net_exercise fmv=([\d.]+) returned=([01])$/m.exec(text);
+  const paid = /^cash_out price=([\d.]+) amount=([\d.]+)$/m.exec(text);
+  return {
+    ...(net ? { net: { fmv: Number(net[1]), returned: net[2] === '1' } } : {}),
+    ...(/^early_exercise$/m.test(text) ? { early: true } : {}),
+    ...(paid ? { cashOut: { pricePerUnit: Number(paid[1]), amount: Number(paid[2]) } } : {}),
+  };
+}
+
 /** A certificate's number and price on the day it was issued, before any later split. */
 export const asIssued = (/** @type {Record<string, any>} */ c) => (c.issued?.id === c.id ? c.issued : c);
 
@@ -43,6 +117,16 @@ export const asIssued = (/** @type {Record<string, any>} */ c) => (c.issued?.id 
  */
 export function eventTransactions(e, { certs, classes }) {
   const base = { id: 'tx_' + e.id, date: e.date };
+  const cancel = (/** @type {number} */ quantity, /** @type {string} */ why) => ({
+    ...base, object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', security_id: 'sec_' + e.grantId,
+    quantity: String(quantity), reason_text: why,
+  });
+  if (e.type === 'cash_out') {
+    return [{
+      ...cancel(e.units, `Vested units cashed out for ${e.amount}`),
+      comments: [`cash_out price=${e.pricePerUnit} amount=${e.amount}`],
+    }];
+  }
   if (e.type === 'split') {
     return classes.filter((c) => e.classId === 'all' || c.id === e.classId).map((c) => ({
       ...base, object_type: 'TX_STOCK_CLASS_SPLIT', id: `tx_${e.id}_${c.id}`, stock_class_id: c.id,

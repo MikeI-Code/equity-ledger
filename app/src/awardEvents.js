@@ -5,7 +5,9 @@
 /** @typedef {Record<string, any>} Row */
 
 /** Phantom units are paid in cash: never shares, never in fully diluted totals or a plan reserve. */
-export const isPhantom = (/** @type {Row} */ g) => String(g.awardType || g.optionType || '').toUpperCase() === 'PHANTOM';
+export const isPhantom = (/** @type {Row} */ g) => (
+  String(g.awardType || g.optionType || '').toUpperCase() === 'PHANTOM'
+);
 
 /**
  * Where an offer stands on a date. No offer means the award counts as accepted ('' here). An offer is open through its

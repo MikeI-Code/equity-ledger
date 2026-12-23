@@ -113,22 +113,22 @@ export const TOOLS = [
     description: 'Read-only. Every stakeholder record: id, name, type (individual or entity), relationship, email and title.',
     async run(ctx) {
       const { data } = await load(ctx);
-      const rows = data.stakeholders.map(s => ({ id: s.id, name: s.name, type: s.type || 'individual', relationship: s.relationship || '', email: s.email || '', title: s.title || '' }));
+      const rows = data.stakeholders.map(s => ({ id: s.id, name: s.name, type: s.type || 'individual', relationship: s.relationship || '', email: s.email || '', title: s.title || '', ...(s.department ? { department: s.department } : {}), ...(s.extra ? { extra: s.extra } : {}) }));
       return { summary: `${rows.length} stakeholders.`, data: { stakeholders: rows } };
     },
   },
   {
     name: 'list_securities', title: 'Securities', annotations: READ,
     description: 'Read-only. Outstanding shares (by certificate; restricted stock carries its vesting schedule and acceleration terms), option, RSU, SAR and warrant grants (with vesting and exercise state) and SAFEs or notes, optionally filtered by type and holder. As of today.',
-    inputSchema: { type: 'object', properties: { type: { type: 'string', enum: ['shares', 'options', 'rsu', 'safe', 'warrant', 'all'], description: 'shares: certificates; options: ISO, NSO and SAR grants; rsu; warrant; safe: SAFEs and convertible notes. Default all.' }, holderId: { type: 'string', description: 'Only this stakeholder id.' } }, additionalProperties: false },
+    inputSchema: { type: 'object', properties: { type: { type: 'string', enum: ['shares', 'options', 'rsu', 'phantom', 'safe', 'warrant', 'all'], description: 'shares: certificates; options: ISO, NSO and SAR grants; rsu; phantom: cash-settled units, never shares; warrant; safe: SAFEs and convertible notes. Default all.' }, holderId: { type: 'string', description: 'Only this stakeholder id.' } }, additionalProperties: false },
     async run(ctx, args) {
       const { data } = await load(ctx); const st = deriveState(data, today(ctx)), nm = names(data);
       const cn = new Map(data.classes.map(c => [c.id, c.name])), pn = new Map(data.pools.map(p => [p.id, p.name]));
       const rows = [];
       for (const c of st.certs) rows.push({ id: c.id, label: c.label, type: 'shares', holderId: c.holderId, holder: nm.get(c.holderId) || c.holderId, classId: c.classId, className: cn.get(c.classId) || '', date: c.date, quantity: c.shares, outstanding: c.shares, price: c.price, restricted: !!c.restricted, vested: c.restricted ? c.vested : c.shares, ...(c.restricted ? { vestStart: c.restricted.vestStart, months: c.restricted.months, cliffMonths: c.restricted.cliffMonths || 0, acceleration: c.restricted.acceleration || 'none', ...(c.restricted.acceleration && c.restricted.acceleration !== 'none' ? { accelPct: c.restricted.accelPct ?? 100, ...(c.restricted.acceleration === 'double' ? { doubleTriggerWindowMonths: c.restricted.doubleTriggerWindowMonths ?? 12, preWindowMonths: c.restricted.preWindowMonths ?? 3 } : {}) } : {}), ...(c.restricted.accelIfNotAssumed ? { accelIfNotAssumed: true } : {}) } : {}), status: 'outstanding', source: c.source });
-      for (const g of st.grants) {
-        const t = g.awardType === 'RSU' ? 'rsu' : g.awardType === 'WARRANT' ? 'warrant' : 'options';
-        rows.push({ id: g.id, label: g.label, type: t, awardType: g.awardType, holderId: g.holderId, holder: nm.get(g.holderId) || g.holderId, planId: g.poolId || null, plan: pn.get(g.poolId) || '', date: g.date, quantity: g.shares, exercised: g.exercised, cancelled: g.cancelled, outstanding: g.outstanding, vested: g.vested, exercisable: g.exercisable, strike: g.strike, vestStart: g.vestStart, months: g.months, cliffMonths: g.cliffMonths || 0, expiresOn: g.expiresOn || null, lastDayToExercise: g.windowClosesOn || null, lapsed: g.lapsed || 0, status: g.expired ? 'expired' : g.outstanding > 0 ? 'outstanding' : 'closed' });
+      for (const g of [...st.grants, ...st.phantoms]) {
+        const t = g.awardType === 'PHANTOM' ? 'phantom' : g.awardType === 'RSU' ? 'rsu' : g.awardType === 'WARRANT' ? 'warrant' : 'options';
+        rows.push({ id: g.id, label: g.label, type: t, awardType: g.awardType, holderId: g.holderId, holder: nm.get(g.holderId) || g.holderId, planId: g.poolId || null, plan: pn.get(g.poolId) || '', date: g.date, quantity: g.shares, exercised: g.exercised, cancelled: g.cancelled, outstanding: g.outstanding, vested: g.vested, exercisable: g.exercisable, strike: g.strike, vestStart: g.vestStart, months: g.months, cliffMonths: g.cliffMonths || 0, expiresOn: g.expiresOn || null, lastDayToExercise: g.windowClosesOn || null, lapsed: g.lapsed || 0, status: g.expired ? 'expired' : g.outstanding > 0 ? 'outstanding' : 'closed' , ...(g.offerStatus ? { offerStatus: g.offerStatus } : {}), ...(g.approval ? { approval: g.approval } : {}), ...(g.conditions ? { conditions: g.conditions, outcomes: g.outcomes || {} } : {}) });
       }
       for (const s of st.safes) rows.push({ id: s.id, label: s.label || s.id, type: 'safe', kind: s.kind || 'safe', holderId: s.holderId, holder: nm.get(s.holderId) || s.holderId, date: s.date, amount: s.amount, cap: s.cap || 0, discount: s.discount || 0, rate: s.rate || 0, maturity: s.maturity || '', mfn: !!s.mfn, status: s.status });
       const want = args.type || 'all';

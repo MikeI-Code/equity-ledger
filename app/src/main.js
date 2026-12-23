@@ -1130,7 +1130,7 @@ function certificates() {
   <section class="card">${certTable(st.certs)}</section>`;
 }
 
-const AWARD_NOUN = { ISO: 'options', NSO: 'options', RSU: 'units', RSA: 'shares', SAR: 'units', WARRANT: 'warrants' };
+const AWARD_NOUN = { ISO: 'options', NSO: 'options', RSU: 'units', RSA: 'shares', SAR: 'units', WARRANT: 'warrants', PHANTOM: 'units' };
 function grantTable(grants) {
   if (!grants.length) return '<p class="muted">None.</p>';
   return `<div class="scroll"><table><thead><tr><th>Grant</th><th>Holder</th><th>Type</th><th class="r">Granted</th><th class="r">Strike</th><th class="r">Vested</th><th class="r">Exercised or settled</th><th class="r">Exercisable</th><th class="r">Cancelled</th><th>Status</th></tr></thead><tbody>
@@ -1226,7 +1226,7 @@ function saleView() {
 }
 function grant(id) {
   const st = deriveState(data, ui.asOf);
-  const g = st.grants.find(x => x.id === id); if (!g) return '<p>Not found.</p>';
+  const g = [...st.grants, ...st.phantoms].find(x => x.id === id); if (!g) return '<p>Not found.</p>';
   const sched = vestingSchedule(g, st.changesOfControl);
   const t = g.awardType, rsu = t === 'RSU', sar = t === 'SAR';
   const f = fmvAt(data, ui.asOf);
@@ -1359,7 +1359,7 @@ function secAction(key, id) {
       <label>Departure date<input name="date" type="date" value="${ui.asOf}" required></label><label>Reason<select name="reason">${Object.entries(TERMINATION_REASONS).map(([r, l]) => `<option value="${r}" ${r === 'other' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <button class="btn danger">Record departure</button></form></section>`);
   }
-  const g = st.grants.find(x => x.id === id); if (!g) return;
+  const g = [...st.grants, ...st.phantoms].find(x => x.id === id); if (!g) return;
   if (key === 'exercise' || key === 'settle') {
     const sar = g.awardType === 'SAR'; const f = fmvAt(data, ui.asOf);
     return showDialog(`<section class="card"><h2>${key === 'settle' ? 'Settle' : sar ? 'Pay out' : 'Exercise'} ${esc(g.label)}</h2><form class="grid-form" data-form="${key}" data-id="${g.id}"><p class="muted">${num(g.exercisable)} ${AWARD_NOUN[g.awardType]} can be ${key === 'settle' ? 'settled' : sar ? 'paid out' : 'exercised'} now.</p>
@@ -1406,15 +1406,21 @@ function safes() {
 
 const TX = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended', vesting_amend: 'Vesting terms recorded', change_of_control: 'Change of control',
   correction: 'Entry corrected', holder_merge: 'Stakeholders merged', split: 'Stock split',
-  convert_class: 'Shares converted', reprice: 'Options repriced' };
+  convert_class: 'Shares converted', reprice: 'Options repriced', cash_out: 'Vested units cashed out',
+  performance: 'Performance result', offer: 'Award offer updated', approval: 'Grant approved' };
 /** The number authorized today, which a split may have changed from what the class record says. */
 const authorizedNow = cls => classesAt(data, deriveState(data)).find(c => c.id === cls.id).authorized;
+const grantName = t => esc(data.ledger.find(x => x.id === t.grantId)?.label || '');
 function txDetail(t) {
   switch (t.type) {
     case 'correction': return correctionDetail(data, t, txDetail);
     case 'split': return `${t.numerator} for ${t.denominator}, ${t.classId === 'all' ? 'all classes' : clsName(t.classId)}`;
     case 'convert_class': return `${num(t.shares)} preferred shares into ${clsName(t.toClassId)}`;
     case 'reprice': return `${esc(data.ledger.find(x => x.id === t.grantId)?.label)} to ${price(t.strike)}`;
+    case 'cash_out': return `${num(t.units)} units of ${grantName(t)} for ${money(t.amount, 2)}`;
+    case 'performance': return `${grantName(t)}: ${esc(t.pct)}% of a condition earned`;
+    case 'offer': return `${grantName(t)}: ${esc(t.status)}`;
+    case 'approval': return `${grantName(t)}: ${esc(t.ref || t.consentId || t.approvedOn)}`;
     case 'issue': return `${num(t.shares)} ${clsName(t.classId)} to ${holderName(t.holderId)} at ${price(t.price)}`;
     case 'transfer': return `${num(t.shares)} shares to ${holderName(t.toHolderId)}`;
     case 'pool': return `+${num(t.shares)} to ${esc(data.pools.find(p => p.id === t.poolId)?.name)}`;

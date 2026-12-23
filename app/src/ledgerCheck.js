@@ -120,6 +120,21 @@ const fieldName = (/** @type {string} */ field) => (
   /** @type {Record<string, string>} */ (FIELD_NAMES)[field] || field
 );
 
+/** What an award entry's fields say together that cannot be, or ''. */
+function awardFieldProblem(/** @type {Entry} */ entry) {
+  if (entry.type === 'grant' && entry.conditions && isConditions(entry.conditions)
+    && !conditionsFit(entry.conditions, entry.shares)) {
+    return 'the performance conditions cover more units than the award.';
+  }
+  if (entry.type === 'exercise' && entry.method === 'net') {
+    if (!(entry.fmv > 0)) return 'a net exercise needs the value per share on the day.';
+    if (entry.early) return 'an early exercise is paid in cash, not by withholding shares.';
+  }
+  return entry.type === 'cash_out' && typeof entry.units === 'number' && typeof entry.pricePerUnit === 'number'
+    && Math.abs(entry.amount - multiplyMoney(entry.units, entry.pricePerUnit)) > 0.005
+    ? 'the amount is not the number of units times the price.' : '';
+}
+
 /** Rules that compare one field of an entry with another. */
 /** @type {(entry: Entry, label: string) => Problem[]} */
 function crossProblems(entry, label) {
@@ -127,18 +142,8 @@ function crossProblems(entry, label) {
   if (entry.type === 'terminate' && isDay(entry.exercisableUntil) && entry.exercisableUntil < entry.date) {
     return bad('the last day to exercise is before the departure.');
   }
-  if (entry.type === 'grant' && entry.conditions && isConditions(entry.conditions)
-    && !conditionsFit(entry.conditions, entry.shares)) {
-    return bad('the performance conditions cover more units than the award.');
-  }
-  if (entry.type === 'exercise' && entry.method === 'net') {
-    if (!(entry.fmv > 0)) return bad('a net exercise needs the value per share on the day.');
-    if (entry.early) return bad('an early exercise is paid in cash, not by withholding shares.');
-  }
-  if (entry.type === 'cash_out' && typeof entry.units === 'number' && typeof entry.pricePerUnit === 'number'
-    && Math.abs(entry.amount - multiplyMoney(entry.units, entry.pricePerUnit)) > 0.005) {
-    return bad('the amount is not the number of units times the price.');
-  }
+  const award = awardFieldProblem(entry);
+  if (award) return bad(award);
   if (entry.type !== 'split') return [];
   const terms = [entry.authorizedAfter, entry.authorizedBefore, entry.parAfter, entry.parBefore];
   if (entry.classId === 'all' && terms.some((v) => v != null && typeof v !== 'object')) {

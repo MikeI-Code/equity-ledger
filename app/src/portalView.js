@@ -27,7 +27,7 @@ function awardHtml(a, requests) {
   return `<div class="card"><h2>${esc(a.label)} <span class="tag">${esc(a.typeLabel)}</span> <span class="tag info">${esc(a.status)}</span></h2>
     <div class="kpis tight">${kpi('Granted', num(a.granted))}${kpi('Vested', num(a.vested))}${kpi('Exercised', num(a.exercised))}${kpi(a.type === 'RSU' ? 'Ready to settle' : 'Exercisable now', num(a.exercisable))}${kpi('Not yet vested', num(a.unvested))}${a.type === 'RSU' ? '' : kpi('Price per unit', money(a.strike))}${a.type === 'RSU' ? '' : kpi('Cost to exercise what is vested', money(a.costToExercise))}</div>
     <p class="muted">Granted ${esc(a.date)}. Vesting starts ${esc(a.vestStart)}${a.cliffMonths ? ` with a ${a.cliffMonths}-month cliff` : ''} and finishes ${esc(a.vestEnd)}.${a.next ? ` <b>Next vest: ${num(a.next.shares)} on ${esc(a.next.date)}.</b>` : ''}${a.expires ? ` Expires ${esc(a.expires)}.` : ''}${a.windowCloses ? ` <b>Exercise window closes ${esc(a.windowCloses)}.</b>` : ''}</p>
-    ${sched}${ex}</div>`;
+    ${a.type === 'PHANTOM' ? '<p class="muted">Phantom units are paid in cash. They are not shares.</p>' : ''}${a.offer?.status === 'offered' ? `<p class="note">This award has not been accepted yet${a.offer.expiresOn ? `. The offer closes ${esc(a.offer.expiresOn)}` : ''}.</p>` : ''}${sched}${ex}</div>`;
 }
 
 export function dashboardHtml(view) {

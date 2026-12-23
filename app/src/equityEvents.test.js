@@ -52,7 +52,7 @@ const figures = (/** @type {any} */ data) => {
     exit: waterfall(data, st, 1e6).holders.map((r) => Math.round(r.total)),
     r701: rule701(data, st).sold,
     iso: isoSplit(data, st).map((r) => Math.round(r.isoShares * r.valuePerShare)),
-    sbc: sbcExpense(data, st).grants.map((g) => Math.round(g.fairValue)),
+    sbc: sbcExpense(data, st).grants.map((g) => Math.round(Number(g.fairValue))),
     statement: equityStatement(data, st, 'ada').grants.map((g) => [g.costToExercise, g.spreadAtFmv, g.spreadAtRound]),
     health: healthChecks(data, st).map((i) => i.level).join(),
     value: securityRows(data, st).map((r) => Math.round(r.value)),

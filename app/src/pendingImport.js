@@ -9,6 +9,7 @@
 import { deriveState, capTable, normalizeData, uid } from './model.js';
 import { parseOCF, ocfToLedger, normDate, draftData } from './ocfImport.js';
 import { recordDecision } from './decisions.js';
+import { isConditions, isOffer, isApproval, isTags, isExtra } from './fieldRules.js';
 import { effectiveLedger } from './corrections.js';
 
 export class StagedImportError extends Error {
@@ -25,9 +26,14 @@ const realDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) &
 // enum:a|b, ref:holder|class|pool|cert|grant|safe
 const KINDS = {
   issue: { req: { holderId: 'ref:holder', classId: 'ref:class', shares: 'int+', price: 'num' }, opt: { poolId: 'ref:pool', safeId: 'ref:safe', source: 'str', label: 'str', vesting: 'vesting' } },
-  grant: { req: { label: 'str', holderId: 'ref:holder', shares: 'int+', strike: 'num', optionType: 'enum:ISO|NSO|RSU|SAR|WARRANT', vestStart: 'date', months: 'int+' },
-    opt: { poolId: 'ref:pool', classId: 'ref:class', awardType: 'enum:ISO|NSO|RSU|SAR|WARRANT', cliffMonths: 'int0', every: 'int+', expiresOn: 'date', settleIn: 'enum:cash|shares' } },
-  exercise: { req: { grantId: 'ref:grant', shares: 'int+' }, opt: {} },
+  grant: { req: { label: 'str', holderId: 'ref:holder', shares: 'int+', strike: 'num', optionType: 'enum:ISO|NSO|RSU|SAR|WARRANT|PHANTOM', vestStart: 'date', months: 'int+' },
+    opt: { poolId: 'ref:pool', classId: 'ref:class', awardType: 'enum:ISO|NSO|RSU|SAR|WARRANT|PHANTOM', cliffMonths: 'int0', every: 'int+', expiresOn: 'date', settleIn: 'enum:cash|shares',
+      conditions: 'conditions', offer: 'offer', approval: 'approval', allowEarlyExercise: 'bool' } },
+  exercise: { req: { grantId: 'ref:grant', shares: 'int+' }, opt: { method: 'enum:cash|net', fmv: 'num', withheldShares: 'int0', withheldToPool: 'bool', early: 'bool' } },
+  cash_out: { req: { grantId: 'ref:grant', units: 'int+', pricePerUnit: 'num', amount: 'num' }, opt: {} },
+  performance: { req: { grantId: 'ref:grant', conditionId: 'str', pct: 'num' }, opt: {} },
+  offer: { req: { grantId: 'ref:grant', status: 'enum:offered|accepted|declined' }, opt: { expiresOn: 'date', envelopeId: 'str' } },
+  approval: { req: { grantId: 'ref:grant' }, opt: { consentId: 'str', approvedOn: 'date', ref: 'str' }, oneOf: ['consentId', 'approvedOn', 'ref'] },
   settle: { req: { grantId: 'ref:grant' }, opt: { shares: 'int+' } },
   forfeit: { req: { grantId: 'ref:grant' }, opt: { shares: 'int+', reason: 'str' } },
   terminate: { req: {}, opt: { grantId: 'ref:grant', certId: 'ref:cert', holderId: 'ref:holder', reason: 'enum:without_cause|good_reason|for_cause|resignation|other', exercisableUntil: 'date' }, oneOf: ['grantId', 'certId', 'holderId'] },
@@ -56,7 +62,7 @@ function accelProblem(o) {
 const VESTING_ACCEL = { acceleration: 'enum:none|single|double', accelPct: 'pct', doubleTriggerWindowMonths: 'int0', preWindowMonths: 'int0', accelIfNotAssumed: 'bool' };
 export const ENTRY_TYPES = Object.keys(KINDS);
 const CERT_SOURCES = new Set(['issue', 'exercise', 'settle', 'transfer', 'convert_class']);
-const STAKEHOLDER = { req: { id: 'id', name: 'str' }, opt: { type: 'enum:individual|entity', relationship: 'str', email: 'str', title: 'str' } };
+const STAKEHOLDER = { req: { id: 'id', name: 'str' }, opt: { type: 'enum:individual|entity', relationship: 'str', email: 'str', title: 'str', department: 'str', extra: 'extra' } };
 const CLASS = { req: { id: 'id', name: 'str', kind: 'enum:common|preferred', authorized: 'int0' },
   opt: { prefix: 'str', issuePrice: 'num', liqPref: 'num', participating: 'bool', participationCap: 'num', seniority: 'int0', conversionRatio: 'num+', voting: 'bool' } };
 const PLAN = { req: { id: 'id', name: 'str', classId: 'ref:class' }, opt: {} };
@@ -77,6 +83,7 @@ function kindSchema(kind) {
   if (kind === 'num+') return { type: 'number', exclusiveMinimum: 0 };
   if (kind === 'frac') return { type: 'number', minimum: 0, maximum: 1, description: 'A fraction: 0.2 means 20%.' };
   if (kind.startsWith('enum:')) return { type: 'string', enum: kind.slice(5).split('|') };
+  if (NESTED[kind]) return NESTED[kind].schema;
   if (kind === 'pct') return { type: 'integer', minimum: 1, maximum: 100, description: 'Whole percent, 1 to 100 (default 100).' };
   const vestBase = { months: { type: 'integer', minimum: 1 }, cliff: { type: 'integer', minimum: 0, description: 'Cliff in months, up to months.' } };
   if (kind === 'schedule') return { type: 'object', description: 'A replacement vesting schedule for the issued shares: monthly vesting from the issue date.', required: ['months'], additionalProperties: false, properties: vestBase };
@@ -88,7 +95,21 @@ function specSchema(spec, extra = {}, description = '') {
   const properties = { ...extra }; for (const [k, v] of Object.entries({ ...spec.opt, ...spec.req })) properties[k] = kindSchema(v);
   return { type: 'object', additionalProperties: false, ...(description ? { description } : {}), required: [...(extra.type ? ['type'] : []), ...Object.keys(extra).filter(k => k !== 'type' && k !== 'note'), ...Object.keys(spec.req)], properties };
 }
+const TEXT = { type: 'string' };
+/** Nested values, checked by the same rules as a save. */
+const NESTED = {
+  conditions: { ok: isConditions, say: 'must be a list of conditions, each with id, name, kind (event, target or market) and units or pct.', schema: { type: 'array', maxItems: 20, items: { type: 'object', required: ['id', 'name', 'kind'], properties: { id: TEXT, name: TEXT, kind: TEXT, due: TEXT, units: { type: 'integer' }, pct: { type: 'number' }, minPct: { type: 'number' }, maxPct: { type: 'number' } } } } },
+  offer: { ok: isOffer, say: 'must be { status: offered|accepted|declined|expired, expiresOn? }.', schema: { type: 'object', properties: { status: TEXT, expiresOn: TEXT, acceptedAt: TEXT, envelopeId: TEXT } } },
+  approval: { ok: isApproval, say: 'must be { consentId?, approvedOn?, ref? }.', schema: { type: 'object', properties: { consentId: TEXT, approvedOn: TEXT, ref: TEXT } } },
+  tags: { ok: isTags, say: 'must be up to 20 short labels.', schema: { type: 'array', maxItems: 20, items: TEXT } },
+  extra: { ok: isExtra, say: 'must be up to 50 short named text values.', schema: { type: 'object', additionalProperties: TEXT } },
+};
+
 const ENTRY_HELP = {
+  cash_out: 'Vested units cancelled for a recorded payout; amount is units times pricePerUnit. Records it, pays nothing.',
+  performance: 'The result of a performance condition on a grant; pct 0 means not met.',
+  offer: 'An award offered to, accepted by or declined by the holder.',
+  approval: 'The approval of a grant: give a consent id, a date or a reference.',
   split: 'Stock split: numerator new shares for denominator old ones; classId or "all"; rounding "down".',
   convert_class: 'Preferred shares of a certificate (certId) convert into the common class toClassId.',
   reprice: 'A new exercise price for an option or warrant grant from this date; say why.',
@@ -97,7 +118,7 @@ const ENTRY_HELP = {
   pool: 'Plan reserve change (positive adds shares to the reserve).', safe: 'A SAFE or convertible note.', safe_convert: 'A SAFE or note converts (record the resulting shares as an issue entry too).', change_of_control: 'A sale of the company; affects acceleration.',
   vesting_amend: 'Records or corrects the vesting terms of earlier issued shares (certId is an issue entry): give "vesting" (a replacement monthly schedule), acceleration terms ("acceleration" single or double, "accelPct", "doubleTriggerWindowMonths", "preWindowMonths", "accelIfNotAssumed"), or both. A part you leave out keeps its earlier value. The issue entry itself is never rewritten.',
 };
-export const entrySchemas = () => ENTRY_TYPES.map(t => specSchema({ req: KINDS[t].req, opt: { ...KINDS[t].opt, note: 'str' } }, { id: kindSchema('id'), type: { type: 'string', const: t }, date: kindSchema('date') }, `${t}: ${ENTRY_HELP[t]}`));
+export const entrySchemas = () => ENTRY_TYPES.map(t => specSchema({ req: KINDS[t].req, opt: { ...KINDS[t].opt, note: 'str', tags: 'tags' } }, { id: kindSchema('id'), type: { type: 'string', const: t }, date: kindSchema('date') }, `${t}: ${ENTRY_HELP[t]}`));
 export const listSchemas = {
   stakeholders: { type: 'array', maxItems: MAX_LIST, description: 'People and entities. Each needs a unique id and a name.', items: specSchema(STAKEHOLDER) },
   classes: { type: 'array', maxItems: MAX_LIST, description: 'Share classes. At least one "common" class must exist (here or already in the company).', items: specSchema(CLASS) },
@@ -125,6 +146,7 @@ function checkFields(obj, spec, where, errs, refs) {
     else if (kind === 'num+') { if (!isNum(v) || v <= 0) e('must be a number above zero.'); }
     else if (kind === 'frac') { if (!isNum(v) || v < 0 || v > 1) e('must be a fraction between 0 and 1 (for example 0.2 for 20%).'); }
     else if (kind.startsWith('enum:')) { const opts = kind.slice(5).split('|'); if (!opts.includes(v)) e(`must be one of ${opts.join(', ')}.`); }
+    else if (NESTED[kind]) { if (!NESTED[kind].ok(v)) e(NESTED[kind].say); }
     else if (kind === 'pct') { if (!isInt(v) || v < 1 || v > 100) e('must be a whole percent from 1 to 100.'); }
     else if (kind === 'schedule' || kind === 'vesting') {
       const extra = kind === 'vesting' ? VESTING_ACCEL : {};
@@ -205,7 +227,7 @@ export function validateStaged(input, existing = null) {
     if (typeof e.id !== 'string' || !ID_RE.test(e.id)) { errs.push(`${w}: "id" is required: a string of 1-64 letters, digits, _ . : or -.`); return; }
     if (!KINDS[e.type]) { errs.push(`${w}: unknown "type" ${JSON.stringify(e.type)} (accepted: ${ENTRY_TYPES.join(', ')}).`); return; }
     if (!realDate(e.date)) { errs.push(`${w}: "date" must be a real date written YYYY-MM-DD.`); return; }
-    const spec = { ...KINDS[e.type], req: { ...KINDS[e.type].req }, opt: { ...KINDS[e.type].opt, note: 'str' }, common: ['id', 'type', 'date'] };
+    const spec = { ...KINDS[e.type], req: { ...KINDS[e.type].req }, opt: { ...KINDS[e.type].opt, note: 'str', tags: 'tags' }, common: ['id', 'type', 'date'] };
     if (!checkFields(e, spec, w, errs, refs)) return;
     if (e.type === 'vesting_amend') {
       const ap = accelProblem(e); if (ap) { errs.push(`${w}: ${ap}`); return; }
@@ -234,6 +256,13 @@ const WINDOW_CODES = {
   exercise_window: 'is after the exercise window closed',
   forfeit_lapsed: 'gives up units that had already lapsed',
   terminate_again: 'would reopen a window: service already ended',
+  exercise_net: 'is a net exercise that cannot be done at that value per share',
+  cash_out_over: 'pays out more units than had vested and remained',
+  performance_unavailable: 'records a result that the award does not allow',
+  offer_closed: 'changes an offer that is not open',
+  offer_open: 'acts on an award that was not accepted',
+  phantom_shares: 'exercises phantom units, which are paid in cash',
+  approval_unavailable: 'approves an award that does not exist by then',
 };
 // What the saved ledger already contains is not the draft's doing, so only what the draft adds is reported.
 function lateProblems(base, existing) {
@@ -262,13 +291,14 @@ function reconcileStaged(draft, existing, expected, errs) {
   try { st = deriveState(base, asOf); ct = capTable(base, st); } catch (e) { errs.push(`The cap table could not be derived from these records (${e.message}).`); return null; }
   const row = (kind, label, exp, got, ok) => rows.push({ kind, key: label, label, holder: null, cls: null, expected: exp, derived: got, diff: got - exp, ok });
   const applied = {
-    issue: (e) => st.allCerts.some(c => c.id === e.id), grant: (e) => st.grants.some(g => g.id === e.id) || st.allCerts.some(c => c.id === e.id),
+    issue: (e) => st.allCerts.some(c => c.id === e.id), grant: (e) => [...st.grants, ...st.phantoms].some(g => g.id === e.id) || st.allCerts.some(c => c.id === e.id),
     exercise: (e) => st.allCerts.some(c => c.id === e.id) || st.payouts.some(p => p.id === e.id), settle: (e) => st.allCerts.some(c => c.id === e.id),
     transfer: (e) => st.allCerts.some(c => c.id === e.id), cancel_cert: (e) => st.allCerts.some(c => c.id === e.certId && c.status === 'cancelled'),
     repurchase: (e) => st.repurchases.some(r => r.id === e.id), forfeit: (e) => st.forfeits.some(f => f.id === e.id),
     safe: (e) => st.safes.some(s => s.id === e.id), safe_convert: (e) => st.safes.some(s => s.id === e.safeId && s.status === 'converted'),
     split: (e) => st.splits.some(s => s.id === e.id), convert_class: (e) => st.allCerts.some(c => c.id === e.id),
     reprice: (e) => st.grants.some(g => g.id === e.grantId && g.strike === e.strike),
+    cash_out: (e) => st.cashOuts.some(c => c.id === e.id),
   };
   for (const e of draft.entries) {
     const named = e.type === 'convert_class' ? e.toClassId : e.type === 'split' && e.classId !== 'all' ? e.classId : '';

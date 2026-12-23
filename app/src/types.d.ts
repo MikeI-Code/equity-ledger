@@ -8,9 +8,9 @@ export type Day = string;
 /** A full ISO 8601 timestamp. */
 export type Instant = string;
 
-export type AwardType = 'ISO' | 'NSO' | 'RSU' | 'RSA' | 'SAR' | 'WARRANT';
-/** PHANTOM is cash-settled units: never shares, never in fully diluted totals or the reserve (contract). */
-export type PlanAwardType = AwardType | 'PHANTOM';
+/** PHANTOM is cash-settled units: never shares, never in fully diluted totals or the reserve. */
+export type AwardType = 'ISO' | 'NSO' | 'RSU' | 'RSA' | 'SAR' | 'WARRANT' | 'PHANTOM';
+export type PlanAwardType = AwardType;
 export type Acceleration = 'none' | 'single' | 'double';
 export type TerminationReason = 'without_cause' | 'good_reason' | 'for_cause' | 'resignation' | 'other';
 /** Calendar days after termination by reason; null runs until the award expires (contract). */
@@ -57,6 +57,9 @@ export interface Stakeholder {
   costCenter?: string;
   address?: string;
   invitedOn?: Day;
+  department?: string;
+  /** Other details the company keeps, by name. */
+  extra?: Record<string, string>;
 }
 
 export interface ShareClass {
@@ -124,6 +127,8 @@ export interface VestingTerms extends AccelerationTerms {
 /** The vesting block of restricted stock. */
 export interface Restriction extends VestingTerms {
   original: number;
+  /** Units of the grant's schedule used before these, for shares bought early. */
+  before?: number;
   terminatedOn?: Day | null;
   terminationReason?: TerminationReason;
 }
@@ -150,6 +155,7 @@ export interface GrantOffer {
   expiresOn?: Day;
   acceptedAt?: Instant;
   envelopeId?: string;
+  decidedOn?: Day;
 }
 
 export interface FmvOverride {
@@ -168,6 +174,8 @@ export interface EntryBase {
   by?: string;
   note?: string;
   importedFrom?: unknown;
+  /** Short labels for finding and grouping entries. */
+  tags?: string[];
 }
 
 export interface IssueEntry extends EntryBase {
@@ -223,12 +231,11 @@ export interface GrantEntry extends EntryBase, AccelerationTerms {
   settleIn?: 'cash' | 'shares';
   fmvOverride?: FmvOverride;
   exerciseWindow?: ExerciseWindow;
-  /** contract */
   approval?: GrantApproval;
-  /** contract: a grant without an offer counts as accepted */
+  /** A grant without an offer counts as accepted. */
   offer?: GrantOffer;
-  /** contract */
   conditions?: PerformanceCondition[];
+  allowEarlyExercise?: boolean;
 }
 
 export interface ExerciseEntry extends EntryBase {
@@ -238,17 +245,12 @@ export interface ExerciseEntry extends EntryBase {
   /** Value per share, recorded for SARs and net exercises. */
   fmv?: number;
   settleIn?: 'cash' | 'shares';
-  /** contract */
   method?: 'cash' | 'net';
-  /** contract */
   withheldShares?: number;
-  /** contract */
   withheldToPool?: boolean;
-  /** contract */
-  early?: true;
-  /** contract */
+  early?: boolean;
+  /** Set by the request and payment workflow; the replay does not read them. */
   requestId?: string;
-  /** contract */
   payment?: Record<string, unknown>;
 }
 
@@ -410,6 +412,24 @@ export interface RepriceEntry extends EntryBase {
   approvalRef?: string;
 }
 
+/** A later change to an award's offer. 'expired' is never recorded: it follows from the date. */
+export interface OfferEntry extends EntryBase {
+  type: 'offer';
+  grantId: string;
+  status: 'offered' | 'accepted' | 'declined';
+  expiresOn?: Day;
+  envelopeId?: string;
+}
+
+/** The approval of a grant made earlier. */
+export interface ApprovalEntry extends EntryBase {
+  type: 'approval';
+  grantId: string;
+  consentId?: string;
+  approvedOn?: Day;
+  ref?: string;
+}
+
 /** contract: vested units cancelled for a recorded payout. */
 export interface CashOutEntry extends EntryBase {
   type: 'cash_out';
@@ -449,7 +469,9 @@ export type LedgerEntry =
   | ConvertClassEntry
   | RepriceEntry
   | CashOutEntry
-  | PerformanceEntry;
+  | PerformanceEntry
+  | OfferEntry
+  | ApprovalEntry;
 
 export type LedgerEntryType = LedgerEntry['type'];
 
@@ -476,6 +498,12 @@ export interface Certificate {
   poolId?: string;
   awardType?: 'RSA';
   awardLabel?: string;
+  /** The restricted stock award these shares were issued for. */
+  awardId?: string;
+  /** The grant these shares were bought from before vesting. */
+  earlyFrom?: string;
+  /** Issued by a net exercise: no cash was paid for them. */
+  netExercise?: boolean;
   restricted?: Restriction;
   /** Set on restricted certificates only. */
   vested?: number;
@@ -495,6 +523,15 @@ export interface Grant extends Omit<GrantEntry, 'awardType' | 'optionType'> {
   forfeited: number;
   forfeitedUnvested: number;
   forfeitedVested: number;
+  cashedOut: number;
+  performanceMissed: number;
+  /** Conditioned units with no result yet. */
+  undecided?: number;
+  outcomes?: Record<string, { date: Day; pct: number; units: number }>;
+  offerStatus?: '' | 'offered' | 'accepted' | 'declined' | 'expired';
+  /** Units returned because the offer was declined or ran out. */
+  refused?: number;
+  withheldReturned?: number;
   cashPaid: number;
   sharesIssued: number;
   terminatedOn: Day | null;
@@ -572,18 +609,52 @@ export interface Payout {
 }
 
 /** What deriveState returns: the company as of one day. */
+export interface RsaAward {
+  id: string;
+  holderId: string;
+  label: string;
+  date: Day;
+  shares: number;
+  strike: number;
+  poolId?: string;
+  terminatedOn: Day | null;
+  restricted: Restriction;
+  offer?: GrantOffer;
+  offerStatus?: string;
+  approval?: GrantApproval;
+}
+
+export interface CashOut {
+  id: string;
+  grantId: string;
+  label: string;
+  holderId: string;
+  date: Day;
+  units: number;
+  pricePerUnit: number;
+  amount: number;
+}
+
 export interface DerivedState {
   changesOfControl: ChangeOfControlEntry[];
   certs: Certificate[];
   allCerts: Certificate[];
   grants: Grant[];
+  /** Cash-settled units, kept apart so that nothing that counts shares picks them up. */
+  phantoms: Grant[];
+  /** Restricted stock awards as made; the shares are certificates. */
+  rsaAwards: RsaAward[];
+  cashOuts: CashOut[];
   safes: Safe[];
   pools: PoolState[];
   repurchases: Repurchase[];
   forfeits: Forfeit[];
   payouts: Payout[];
   /** Option and warrant exercises, at the price and share count of their day. */
-  exercises: { id: string; grantId: string; date: Day; units: number; strike: number; classId: string }[];
+  exercises: {
+    id: string; grantId: string; date: Day; units: number; strike: number; classId: string;
+    method?: 'net'; fmv?: number; withheld?: number; issued?: number; early?: boolean;
+  }[];
   /** Each split applied, with the fractions of a share it dropped (for cash in lieu). */
   splits: { id: string; date: Day; dropped: DroppedFraction[] }[];
   /** Share classes with their terms as of the date, after any split. */

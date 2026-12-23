@@ -115,7 +115,9 @@ function splitCert(/** @type {Row} */ c, /** @type {Row} */ split) {
   if (c.price) c.price = per(c.price, split);
   if (c.restricted) {
     const { original, before } = c.restricted;
-    c.restricted = { ...c.restricted, original: times(original, split), ...(before ? { before: times(before, split) } : {}) };
+    c.restricted = {
+      ...c.restricted, original: times(original, split), ...(before ? { before: times(before, split) } : {}),
+    };
   }
   if (!shares) c.status = 'cancelled';
   return fraction;
