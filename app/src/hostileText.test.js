@@ -17,6 +17,9 @@ const TEXT_KEYS = new Set([
   'className', 'plan',
 ]);
 
+/** Lists of typed words. */
+const TEXT_LISTS = new Set(['resolutions', 'tags', 'departments', 'costCenters', 'folders']);
+
 /**
  * @param {any} value
  * @param {string} [key]
@@ -29,7 +32,7 @@ function hostile(value, key = '') {
     return fixed ? value : value + MARK;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => (['resolutions', 'tags'].includes(key) ? item + MARK : hostile(item, key)));
+    return value.map((item) => (TEXT_LISTS.has(key) ? item + MARK : hostile(item, key)));
   }
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, hostile(v, k)]));
@@ -44,6 +47,9 @@ const firstGrant = base.ledger.find((/** @type {any} */ e) => e.type === 'grant'
 base.tenderOffers = [{
   id: 'to_1', name: 'Offer', classId: common, price: 5, buyer: 'company', opensOn: '2026-01-01',
   closesOn: '2027-12-31', maxShares: 50, perHolderLimit: 0, holderIds: [ada.id, bo.id],
+}, {
+  id: 'to_2', name: 'Closed offer', classId: common, price: 5, buyer: 'company', opensOn: '2026-01-01',
+  closesOn: '2026-02-01', maxShares: 50, perHolderLimit: 0, holderIds: [],
 }];
 base.wordTemplates = [{
   id: 'wt_1', name: 'Letter', purpose: 'grant_notice', versions: [{
@@ -58,6 +64,8 @@ base.ledger.push({
 });
 Object.assign(firstGrant, { tags: ['Tagged'], note: 'A note' });
 const company = hostile(base);
+// "source" is an id elsewhere (a custom report's data set), so it is not in TEXT_KEYS
+company.fxRates[0].source += MARK;
 
 // asked before the app starts: several features keep the context they were last made with
 const featurePages = () => appFeatures(/** @type {any} */ ({ data: company }))
@@ -83,7 +91,9 @@ const request = {
 /** @type {[RegExp, unknown][]} */
 const ANSWERS = [
   [/\/config$/, { server: true }],
-  [/\/me$/, { user: { id: 'u0', name: 'Owner', email: 'ada@example.test' }, twoStep: { enabled: true, backupLeft: 3 } }],
+  [/\/me$/, {
+    user: { id: 'u0', name: 'Owner', email: 'ada@example.test' }, twoStep: { enabled: true, backupLeft: 3 },
+  }],
   [/\/companies$/, { companies: [{ id: 'co_1', name: 'Acme', role: 'owner' }] }],
   [/\/companies\/co_1\/data$/, { role: 'owner', version: 1, data: company }],
   [/\/members$/, { members: [member], invites: [{ id: 'i1', email: 'new@example.test', role: 'viewer' }] }],
@@ -112,7 +122,9 @@ const ANSWERS = [
     }],
   }],
   [/\/sessions$/, { sessions: [{ id: 's1', ua: 'Firefox/1', ip: '127.0.0.1', createdAt: at, lastSeenAt: at }] }],
-  [/\/portal\/requests$/, { requests: [request, { ...request, id: 'rq_2', status: 'awaiting_payment' }] }],
+  [/\/portal\/requests$/, {
+    requests: [{ ...request, tracked: true }, { ...request, id: 'rq_2', status: 'awaiting_payment' }],
+  }],
   [/\/admin\/status$/, {
     holders: [{ holderId: bo.id, name: 'Holder', email: 'h@example.test', guest: true, inviteLive: true }],
   }],
@@ -135,6 +147,8 @@ const ANSWERS = [
     answers: [{ grantId: 'x', holderName: 'Holder', grantLabel: 'ES-1', response: 'accept', answeredOn: day }],
   }],
   [/\/admin\/holder-settings$/, { levels: {}, beneficiaries: 1 }],
+  [/\/notices\/runs\//, { company: 'Acme', report: 'saved:rep_2', name: 'Weekly', period: day }],
+  [/\/admin\/tenders\/to_2$/, { elections: [{ holderId: bo.id, shares: 10 }] }],
   [/\/notices(\?.*)?$/, {
     emailOn: true, kinds: [], stakeholders: 1, members: [{ userId: 'u1', name: 'Member', role: 'admin' }],
     settings: { on: {}, since: {}, offerDays: [7], windowDays: [7], statement: { frequency: 'off', monthday: 1 } },
@@ -172,10 +186,24 @@ const PAGES = [...new Set([
   'sale', 'round', 'safemodel', 'issue', 'waiting', 'notices?tab=announcements', 'notices?tab=reports',
   'equity-events?tab=convert', 'equity-events?tab=reprice', 'reports?tab=custom', 'report-builder?custom=rep_2',
   'report/captable-summary?custom=rep_1', `ledger?sel=${firstGrant.id}`, `stakeholders?sel=${ada.id}`,
-  `departure?holder=${ada.id}`,
+  `departure?holder=${ada.id}`, 'report-run?company=co_1&run=sch_1.2026-06-01',
   ...Object.entries(DETAILS).flatMap(([page, all]) => all.map((id) => `${page}/${id}`)),
 ])];
 
+/** The page without the header, whose company switcher shows the company's name everywhere. */
+const body = () => {
+  const html = app.app.innerHTML;
+  const start = html.indexOf('<main class="content"');
+  assert.ok(start >= 0, 'the page has a body');
+  return html.slice(start);
+};
+/** Typed text that only that page's own records hold, as it reads once escaped. */
+const OWN = {
+  apikeys: 'Key', exercises: 'Signer', 'notices?tab=announcements': 'News', dataroom: 'Investor', offers: 'Holder',
+  portal: 'Decided', documents: 'scan.pdf', tenders: 'Offer', 'word-template/wt_1': 'Letter', currency: 'Bank',
+  companies: 'Role', security: 'Laptop', 'report-run?company=co_1&run=sch_1.2026-06-01': 'Alex Rivera',
+  'notices?tab=reports': 'Weekly',
+};
 /** @type {string[]} */
 const failed = [];
 const shown = new Set();
@@ -187,7 +215,9 @@ for (const page of PAGES) {
   if (found >= 0) failed.push(`${page}: ${html.slice(Math.max(0, found - 90), found + 20)}`);
   const twice = html.search(/&amp;(lt|gt|quot|amp|#39);/);
   if (twice >= 0) failed.push(`${page}: text escaped twice: ${html.slice(Math.max(0, twice - 200), twice + 40)}`);
-  if (html.includes('&lt;img src=x')) shown.add(page.split(/[/?]/)[0]);
+  const own = /** @type {Record<string, string>} */ (OWN)[page];
+  if (own && !body().includes(`${own}&quot;&#39;&gt;&lt;img`)) failed.push(`${page}: does not show ${own}`);
+  if (html.includes('<main class="content"') && body().includes('&lt;img src=x')) shown.add(page.split(/[/?]/)[0]);
 }
 
 // ---------- what appears after a button or a file ----------
@@ -200,7 +230,7 @@ const upload = async (/** @type {string} */ form, /** @type {string} */ fileName
   await app.submit({ form }, /** @type {any} */ ({
     file: new File([content], fileName), kind: 'people', purpose: 'grant_notice',
   }));
-  return app.app.innerHTML;
+  return body();
 };
 app.show('#/import-sheet');
 check('import preview', await upload('imp-check', `people${MARK}.csv`, `Name,Email\n"${MARK.replace('"', '""')}",x\n`));
@@ -214,8 +244,29 @@ for (const [page, dataset, name] of /** @type {[string, Record<string, string>, 
   await settle();
   await app.click(dataset);
   await settle();
-  check(name, app.app.innerHTML);
+  check(name, body());
 }
+/** What a preview adds to its page. */
+const preview = async (/** @type {string} */ page, /** @type {string} */ name, /** @type {() => Promise<void>} */ act,
+  /** @type {RegExp} */ part) => {
+  app.show('#/' + page);
+  await settle();
+  await act();
+  await settle();
+  const found = part.exec(body());
+  assert.ok(found, `${name} is shown`);
+  check(name, found[0]);
+};
+await preview('tenders', 'tender settlement', () => app.click({ act: 'tender-preview', id: 'to_2' }),
+  /<h3>[^<]*ettlement[\s\S]*?<\/table>/);
+const preferred = base.ledger.find((/** @type {any} */ e) => e.type === 'issue' && e.classId !== common);
+await preview('equity-events?tab=convert', 'conversion preview', () => app.submit({ form: 'preferred-conversion' }, {
+  certId: preferred.id, shares: '1', toClassId: common, date: '2026-12-23', ratio: '', note: '',
+}), /<p>Converts at[\s\S]*?<\/table>/);
+const leaver = base.stakeholders[2].id;
+await preview(`departure?holder=${leaver}`, 'departure preview', () => app.submit(
+  { form: 'departure', id: leaver }, { date: '2026-12-23', reason: 'other', exercisableUntil: '' },
+), /<div class="scroll"><table><thead><tr><th>Award or shares[\s\S]*?<\/table>/);
 
 // ---------- what the member with a custom role and the holder see ----------
 const { viewHtml, permissionWords, scopeWords } = await import('./accessViewHtml.js');
@@ -263,9 +314,33 @@ const outside = {
   offers: offersHtml(holder), tenders: tendersHtml(holder), requests: requestsHtml(holder) || '',
   quote: awardRequestHtml(holder, { id: 'g' }, quote) || '', beneficiaries: beneficiariesHtml(extras),
 };
+const { noticesHtml, roomsHtml, uploadsHtml } = await import('./portalView.js');
+const { holderExtrasHtml } = await import('./holderExtrasView.js');
+const sent = hostile({
+  companyName: 'x', canUpload: true,
+  announcements: [{ title: 'News', body: 'Body', publishedAt: 0 }],
+  statements: [{
+    asOf: day, shares: 1, classes: [{ name: 'Common', shares: 1 }], options: {},
+    grants: [{ label: 'ES-1', type: 'ISO' }],
+  }],
+  rooms: [{ id: 'r', name: 'Room', folders: ['Corporate'], files: [] }],
+  uploads: [{ id: 'u', filename: 'a.pdf', note: 'Note', status: 'declined', decisionNote: 'No', createdAt: 0 }],
+});
+sent.rooms[0].folders = [`Corporate${MARK}`];
+sent.rooms[0].files = [{ id: 'f', folder: `Corporate${MARK}`, filename: `deck${MARK}.pdf`, size: 1, addedAt: 0 }];
+const table = hostile({
+  asOf: day, fullyDiluted: 1, classes: [{ name: 'Common', shares: 1, pctFD: 1 }], columns: [],
+  holders: [{ name: 'Holder', shares: [], awards: 0, fullyDiluted: 1, pctFD: 1 }],
+});
+table.columns = [`Common${MARK}`];
+Object.assign(outside, {
+  announcements: noticesHtml(sent), rooms: roomsHtml(sent), uploads: uploadsHtml(sent),
+  'holder cap table': holderExtrasHtml({ capTable: table }, emptyExtras()),
+});
 for (const [name, html] of Object.entries(outside)) {
   const found = html.indexOf(RAW);
   if (found >= 0) failed.push(`${name}: ${html.slice(Math.max(0, found - 90), found + 20)}`);
+  if (!html.includes('&lt;img src=x')) failed.push(`${name}: does not show the typed text`);
 }
 
 assert.deepEqual(failed, [], 'markup typed as a name or note is shown as text');

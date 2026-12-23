@@ -147,17 +147,17 @@ export function switcherHtml() {
 }
 
 // ---------- view-only mode ----------
-// Forms that only navigate or filter stay usable; everything else is disabled. The server refuses writes anyway.
-const NAV_FORMS = new Set(['ctsearch', 'secsearch', 'rp-search', 'roundinput', 'exitinput', 'fmvinput', 'scn-compare', 'sm-add', 'sm-terms']);
+// Forms that only navigate, filter or work something out without recording it stay usable; everything else is
+// disabled. The server refuses writes anyway.
+const NAV_FORMS = new Set(['ctsearch', 'secsearch', 'rp-search', 'roundinput', 'exitinput', 'fmvinput', 'scn-compare', 'sm-add', 'sm-terms',
+  'word-make', 'doc-minutes', 'rp-opts', 'slip-exits', 'comp-input', 'val-inputs']);
 export function applyReadOnly(root) {
   if (store.canWrite()) return;
   const content = root.querySelector('.content'); if (!content) return;
   content.insertAdjacentHTML('afterbegin', '<p class="notice" role="status">You have view-only access to this company. Changes cannot be saved; ask an owner or admin for edit access.</p>');
   for (const f of content.querySelectorAll('form[data-form], form[data-portal-form], form[data-co-form="rename"], form[data-co-form="invite"]')) {
     if (NAV_FORMS.has(f.dataset.form)) continue;
-    for (const el of f.querySelectorAll('input, select, textarea, button')) {
-      if (!READ_ACTIONS.has(el.dataset.act)) el.disabled = true;
-    }
+    for (const el of f.querySelectorAll('input, select, textarea, button')) el.disabled = true;
   }
   for (const b of content.querySelectorAll('button[data-act], button[data-portal-act], button[data-sign-act]')) if (!READ_ACTIONS.has(b.dataset.act)) b.disabled = true;
 }

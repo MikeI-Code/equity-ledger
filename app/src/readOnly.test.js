@@ -31,16 +31,20 @@ const WRITES = [
 ];
 const button = (/** @type {string} */ act) => ({ dataset: { act }, disabled: false });
 const loose = [...READS, ...WRITES].map(button);
-// some of these buttons sit inside a form whose fields a viewer cannot use
-const inForm = [button('f3921-csv'), button('val-report'), button('val-save'), { dataset: {}, disabled: false }];
-const form = { dataset: { form: 'comp-input' }, querySelectorAll: () => inForm };
+// forms that only work something out stay usable, with the buttons in them that only read
+const READING = ['word-make', 'doc-minutes', 'rp-opts', 'slip-exits', 'comp-input', 'val-inputs'];
+const WRITING = ['word-upload', 'rp-save', 'ex-new', 'a-form-added-later'];
+const forms = [...READING, ...WRITING].map((name) => {
+  const field = { dataset: {}, disabled: false };
+  return { name, field, dataset: { form: name }, querySelectorAll: () => [field] };
+});
 const content = {
   insertAdjacentHTML() {},
-  querySelectorAll: (/** @type {string} */ selector) => (selector.startsWith('form') ? [form] : [...loose, ...inForm]),
+  querySelectorAll: (/** @type {string} */ selector) => (selector.startsWith('form') ? forms : loose),
 };
 applyReadOnly({ querySelector: () => content });
 
 assert.deepEqual(loose.filter((b) => b.disabled).map((b) => b.dataset.act), WRITES);
-assert.deepEqual(inForm.map((b) => b.disabled), [false, false, true, true]);
+assert.deepEqual(forms.filter((f) => f.field.disabled).map((f) => f.name), WRITING);
 console.log('View-only buttons: all checks passed');
 process.exit(0);
