@@ -2,6 +2,7 @@
 // Every feature module of the app. Add a feature by writing its module and listing it here; main.js stays as it is.
 // The order matters where one navigation entry is placed after another.
 
+import { awardFeature } from './awardPages.js';
 import { complianceFeature } from './compliancePages.js';
 import { departureFeature } from './departurePages.js';
 import { documentFeature } from './documentPages.js';
@@ -29,5 +30,6 @@ export function appFeatures(context) {
     equityEventFeature(context),
     planFeature(context),
     grantFeature(context),
+    awardFeature(context),
   ];
 }

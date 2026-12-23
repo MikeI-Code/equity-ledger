@@ -48,6 +48,7 @@ import { multiplyMoney, sumMoney } from './money.js';
 import { createRegistry, liveContext } from './registry.js';
 import { appFeatures } from './features.js';
 import { grantCard } from './grantPages.js';
+import { awardForms, exerciseForm } from './awardPages.js';
 import { consentSetup } from './governancePages.js';
 import { comp } from './compliancePages.js';
 
@@ -1212,10 +1213,9 @@ function grant(id) {
   <div class="kpis">${kpi('Vested', num(g.vested))}${kpi(doneLabel, num(g.exercised))}${kpi(rsu ? 'Ready to settle' : 'Exercisable now', num(g.exercisable))}${rsu ? kpi('Given up', num(g.forfeited)) : sar ? kpi('Paid in cash', money(g.cashPaid, 2)) : kpi('Cost to exercise all', money(multiplyMoney(g.exercisable, g.strike), 2))}</div>
   <div class="grid2"><section class="card">${t === 'PHANTOM' ? '<p class="muted">Phantom units are paid in cash. They cannot be exercised for shares.</p>' : `<h2>${rsu ? 'Settle into shares' : sar ? 'Exercise and pay out' : 'Exercise'}</h2>
   ${rsu ? `<form class="stack" data-form="settle" data-id="${g.id}"><p class="muted">Vested units turn into shares at no cost to the holder.</p><label>Units to settle<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label><button class="btn primary" ${g.exercisable ? '' : 'disabled'}>Settle</button></form>`
-    : `<form class="stack" data-form="exercise" data-id="${g.id}"><label>${sar ? 'Units to pay out' : 'Options to exercise'}<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label>
-    ${sar ? `<label>Value per share <span class="muted">(blank uses the 409A value${f ? ', ' + price(f.value) : ''})</span><input name="fmv" type="number" step="any" min="0"></label><label>Paid in<select name="settleIn"><option value="cash" ${g.settleIn !== 'shares' ? 'selected' : ''}>Cash</option><option value="shares" ${g.settleIn === 'shares' ? 'selected' : ''}>Shares (net of the base price)</option></select></label><p class="muted">The holder gets the gain over the ${price(g.strike)} base price. Paid in shares, that is units × gain ÷ value, rounded down.</p>` : ''}
-    <button class="btn primary" ${g.exercisable ? '' : 'disabled'}>${sar ? 'Pay out' : 'Exercise'}</button></form>`}`}
+    : exerciseForm(context, g)}`}
   <h2>Give up units</h2><form class="stack" data-form="forfeit" data-id="${g.id}"><p class="muted">The holder surrenders units they haven't exercised. They go back to the plan, unvested ones first.</p><label>Units<input name="shares" type="number" min="1" max="${g.outstanding}" value="${g.outstanding}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label><label>Reason<input name="reason" placeholder="optional"></label><button class="btn danger" ${g.outstanding > 0 ? '' : 'disabled'}>Give up</button></form>
+  ${awardForms(context, g)}
   ${t === 'WARRANT' ? '' : `<h2>End of service</h2><p><a href="#/departure?holder=${esc(g.holderId)}">Record that ${holderName(g.holderId)} leaves</a>: all their awards at once, with a preview.</p>`}</section>
   ${holderSignatures(g.holderId, st.safes)}
   <section class="card"><h2>Vesting schedule</h2>${sched.length ? `<div class="scroll tall"><table><thead><tr><th>Date</th><th class="r">Vests</th><th class="r">Cumulative</th></tr></thead><tbody>${sched.map(r => `<tr class="${r.date <= ui.asOf ? 'past' : ''}"><td>${r.date}</td><td class="r">${num(r.shares)}</td><td class="r">${num(r.cumulative)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No vesting schedule: fully vested.</p>'}</section></div>`;
@@ -1340,7 +1340,7 @@ function secAction(key, id) {
     return showDialog(`<section class="card"><h2>${key === 'settle' ? 'Settle' : sar ? 'Pay out' : 'Exercise'} ${esc(g.label)}</h2><form class="grid-form" data-form="${key}" data-id="${g.id}"><p class="muted">${num(g.exercisable)} ${AWARD_NOUN[g.awardType]} can be ${key === 'settle' ? 'settled' : sar ? 'paid out' : 'exercised'} now.</p>
       <label>Quantity (max ${num(g.exercisable)})<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label>
       ${sar ? `<label>Value per share <span class="muted">(blank uses the 409A value${f ? ', ' + price(f.value) : ''})</span><input name="fmv" type="number" step="any" min="0"></label><label>Paid in<select name="settleIn"><option value="cash" ${g.settleIn !== 'shares' ? 'selected' : ''}>Cash</option><option value="shares" ${g.settleIn === 'shares' ? 'selected' : ''}>Shares (net of the base price)</option></select></label>` : ''}
-      <button class="btn primary">${key === 'settle' ? 'Settle' : sar ? 'Pay out' : 'Exercise'}</button></form></section>`);
+      <button class="btn primary">${key === 'settle' ? 'Settle' : sar ? 'Pay out' : 'Exercise'}</button></form>${key === 'settle' ? '' : `<p><a href="#/grant/${g.id}">Net or early exercise, cash-out and performance results</a></p>`}</section>`);
   }
   if (key === 'forfeit') {
     return showDialog(`<section class="card"><h2>Cancel or give up ${esc(g.label)}</h2><form class="grid-form" data-form="forfeit" data-id="${g.id}"><p class="muted">${holderName(g.holderId)} gives up units they haven't exercised. They go back to the plan, unvested ones first.</p>
@@ -2025,7 +2025,7 @@ function keepFocus(fn) {
 }
 
 // What the confirmation toast says after a form is saved; anything not listed says "Saved."
-const SAVED = { issue: 'Shares issued.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
+const SAVED = { issue: 'Shares issued.', transfer: 'Transfer recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
 const QUIET_FORMS = new Set(['sm-add', 'setup-parse']);
 app.addEventListener('submit', async (ev) => {
   const f = ev.target; const kind = f.dataset.form; if (!kind) return;
@@ -2123,20 +2123,6 @@ app.addEventListener('submit', async (ev) => {
       if (issued + reserved + +d.shares > authorizedNow(cls)) return err(`Not enough authorized ${cls.name}: ${num(authorizedNow(cls) - issued - reserved)} left after the plan reserve.`);
       if (+d.vestMonths > 0 && (+d.vestCliff || 0) > +d.vestMonths) return err('The cliff cannot be longer than the vesting period.');
       addTx({ type: 'issue', date: d.date, holderId: d.holderId, classId: d.classId, shares: +d.shares, price: +d.price, ...(+d.vestMonths > 0 ? { vesting: { months: +d.vestMonths, cliff: +d.vestCliff || 0, ...accelFromForm(d) } } : {}) }); break;
-    }
-    case 'exercise': {
-      const g = deriveState(data, d.date).grants.find(x => x.id === f.dataset.id);
-      if (!g || !(+d.shares > 0)) return err('Enter how many to exercise.');
-      if (g.expired) return err('This award has expired.');
-      if (g.windowClosesOn && d.date > g.windowClosesOn) return err(`The exercise window closed on ${g.windowClosesOn}.`);
-      if (+d.shares > g.exercisable) return err(`Only ${num(g.exercisable)} can be exercised on ${d.date}.`);
-      const tx = { type: 'exercise', date: d.date, grantId: g.id, shares: +d.shares };
-      if (g.awardType === 'SAR') {
-        const fv = +d.fmv > 0 ? +d.fmv : fmvAt(data, d.date)?.value;
-        if (!(fv > 0)) return err('Enter the value per share: there is no 409A value on record for that date.');
-        Object.assign(tx, { fmv: fv, settleIn: d.settleIn || 'cash' });
-      }
-      addTx(tx); break;
     }
     case 'settle': {
       const g = deriveState(data, d.date).grants.find(x => x.id === f.dataset.id);
