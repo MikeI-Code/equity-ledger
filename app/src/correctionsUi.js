@@ -279,14 +279,19 @@ function submitReplacement(ctx, form) {
   const entries = [correction(ctx.user(), id, 'replace', reason, next), ...partnerCorrections(ctx, id, next, reason)];
   const problems = previewEntries(data, entries);
   if (problems.length) return say(problems.map((p) => p.message).join(' '));
+  // what the typed values were worked out on, and what the person was told
+  const basis = (/** @type {Data} */ d) => (
+    JSON.stringify([isVoided(d, id), asItStands(d, id), paymentWarnings(d, entries)])
+  );
+  const before = basis(data);
   const save = () => {
     // read again: it may have been reloaded, and changed, while the question was open
     const now = ctx.data();
-    closeOverlays();
-    if (isVoided(now, id) || previewEntries(now, entries).length) {
-      return toast('The records changed while you were deciding. Nothing was saved. Check and try again.', 'error');
+    if (basis(now) !== before || previewEntries(now, entries).length) {
+      return say('The records changed while you were deciding. Nothing was saved. Close this and try again.');
     }
     now.ledger.push(...entries);
+    closeOverlays();
     ctx.save();
     ctx.render();
   };

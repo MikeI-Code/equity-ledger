@@ -1,7 +1,7 @@
 // @ts-check
 // node src/splitRounding.test.js : a split followed by a transfer, or a split of an award with a performance
 // condition, rounds once and never takes a vested unit away.
-import { deriveState, vestingSchedule } from './model.js';
+import { addMonths, deriveState, vestingSchedule } from './model.js';
 import { asserter, company, tx } from './testCompany.js';
 
 const assert = asserter();
@@ -62,6 +62,24 @@ assert(rows.filter((r) => r.date <= '2024-02-20').at(-1)?.cumulative === half.ve
 assert(rows.at(-1)?.cumulative === half.shares && half.shares === 50, 'and ends on the whole award');
 const twice = award([grant, met, used(50), split('s', '2024-02-10', 1, 2), split('s2', '2024-02-11', 3, 2)]);
 assert(twice.vested === 37 && twice.exercised === 37, `two splits: ${twice.exercised} of ${twice.vested}`);
+// every date of the schedule, with a sale that accelerates, after a reverse split
+const sold = tx('coc', 'change_of_control', '2024-02-15', {});
+const fast = deriveState(company({ ledger: [pool,
+  { ...grant, months: 12, shares: 100, acceleration: 'single', accelPct: 50 }, met, sold,
+  split('s', '2024-02-20', 1, 3)] }), '2025-06-01');
+const fastRows = vestingSchedule(fast.grants[0], fast.changesOfControl);
+const off = [];
+for (let month = 2; month <= 14; month += 1) {
+  const date = addMonths('2024-01-01', month);
+  const then = deriveState(company({ ledger: [pool,
+    { ...grant, months: 12, shares: 100, acceleration: 'single', accelPct: 50 }, met, sold,
+    split('s', '2024-02-20', 1, 3)] }), date).grants[0];
+  const listed = fastRows.filter((r) => r.date <= date).at(-1)?.cumulative || 0;
+  if (listed !== then.vested) off.push(`${date}: ${listed} for ${then.vested}`);
+}
+assert(!off.length, `the schedule agrees with what has vested on each date (${off.join('; ')})`);
+assert(fastRows.some((r) => r.accelerated && r.date === '2024-02-15'), 'and still marks the accelerated row');
+
 // an outcome recorded between two splits is in the shares of that day: (25 / 3 -> 8, plus 8) then halved
 const between = award([grant, split('s', '2024-01-15', 1, 3), met, used(16), split('s2', '2024-02-10', 1, 2)]);
 assert(between.vested === 8 && between.exercised === 8,

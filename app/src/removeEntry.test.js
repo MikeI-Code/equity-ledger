@@ -60,4 +60,18 @@ app.meanwhile(() => {
 await app.submit({ corrForm: '', id: 'rp' }, { date: '2024-03-01', strike: '1.5', reason: 'typo' });
 assert(!app.data().ledger.some((/** @type {any} */ e) => e.action === 'replace'),
   'an entry removed meanwhile is not replaced');
+
+// nor is someone else's correction of the same entry written over
+const theirs = tx('theirs', 'correction', '2024-05-01', {
+  targetId: 'rp', action: 'replace', reason: 'theirs', entry: { ...Object(start.ledger[2]), note: 'their note' },
+});
+app.load(start);
+app.show('#/ledger');
+app.meanwhile(() => {
+  app.load(withEntries(start, [theirs]));
+  app.show('#/ledger');
+});
+await app.submit({ corrForm: '', id: 'rp' }, { date: '2024-03-01', strike: '1.5', reason: 'typo' });
+assert(app.data().ledger.filter((/** @type {any} */ e) => e.action === 'replace').length === 1,
+  'a correction made meanwhile is left standing');
 process.exit(process.exitCode || 0);

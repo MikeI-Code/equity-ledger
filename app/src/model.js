@@ -197,14 +197,19 @@ function conditionedVested(grant, asOf, cocs) {
 // After a split the two parts no longer add up row by row, so each date shows the combined vested figure.
 function sampledSchedule(grant, cocs) {
   const outcomes = new Set(earnedBy(grant, '9999-12-31').filter((o) => o.units > 0).map((o) => o.date));
-  const timed = vestingSchedule(timeOnly(grant), cocs).map((r) => r.date);
+  // dates from before the split's rounding too: the combined figure can rise where the time part alone does not
+  const time = timeOnly(grant);
+  const timed = vestingSchedule(time, cocs);
+  const unsplit = vestingSchedule({ ...time, shares: time.vestBasis.shares, vestBasis: undefined }, cocs);
+  const sped = new Map(timed.filter((r) => r.accelerated).map((r) => [r.date, r.reason]));
   const accelerated = accelerationAmount(grant, '9999-12-31', cocs).amount > 0;
   const rows = [];
   let prev = 0;
-  for (const date of [...new Set([...timed, ...outcomes])].sort()) {
+  for (const date of [...new Set([...[...timed, ...unsplit].map((r) => r.date), ...outcomes])].sort()) {
     const v = vestedShares(accelerated ? grant : { ...grant, terminatedOn: null }, date, cocs);
     if (v > prev) {
-      rows.push({ date, shares: v - prev, cumulative: v, ...(outcomes.has(date) ? { performance: true } : {}) });
+      rows.push({ date, shares: v - prev, cumulative: v, ...(outcomes.has(date) ? { performance: true } : {}),
+        ...(sped.has(date) ? { accelerated: true, reason: sped.get(date) } : {}) });
       prev = v;
     }
   }
