@@ -146,7 +146,7 @@ export function latestPricedRound(data, asOf) {
   }
   if (!best) return null;
   const cls = pref.get(best.classId);
-  const price = (+best.price > 0 ? +best.price : +cls.issuePrice || 0) / splitFactor(data, best.date, asOf);
+  const price = (+best.price > 0 ? +best.price : +cls.issuePrice || 0) / splitFactor(data, best.date, asOf, best.classId);
   return { date: best.date, classId: cls.id, className: cls.name, price };
 }
 export const hasPricedRound = (data, asOf) => !!latestPricedRound(data, asOf);

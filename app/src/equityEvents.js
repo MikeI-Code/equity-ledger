@@ -24,21 +24,37 @@ const usable = (/** @type {Row} */ s) => (
 );
 
 /**
- * How many of today's common shares one common share of an earlier date has become.
+ * How many shares of a class (common unless named) one share of an earlier date has become.
  * @param {CompanyData} data
  * @param {string} after a value or price dated this day
  * @param {string} upTo expressed in the shares of this day
+ * @param {string} [classId]
  * @returns {number}
  */
-export function splitFactor(data, after, upTo) {
+export function splitFactor(data, after, upTo, classId) {
   const entries = /** @type {Row[]} */ (data.ledger || []);
   const mayHaveOne = entries.some((e) => e.type === 'split' || e.entry?.type === 'split');
   if (!mayHaveOne) return 1;
-  const common = data.classes.find((c) => c.kind === 'common');
+  const of = classId || data.classes.find((c) => c.kind === 'common')?.id;
   return /** @type {Row[]} */ (effectiveLedger(data))
-    .filter((e) => e.type === 'split' && e.date > after && e.date <= upTo && common && covers(e, common.id)
+    .filter((e) => e.type === 'split' && e.date > after && e.date <= upTo && of && covers(e, of)
       && usable(e))
     .reduce((factor, e) => (factor * e.numerator) / e.denominator, 1);
+}
+
+/** A value the entry gives for one class: by class id, or bare when only that class is split. */
+const given = (/** @type {Row} */ split, /** @type {any} */ values, /** @type {string} */ id) => {
+  if (values && typeof values === 'object') return values[id];
+  return split.classId === 'all' ? undefined : values;
+};
+
+/**
+ * Takes a new authorized number or par from the split, unless the class record has been changed since the split was
+ * entered: then the record is the newer statement and stands.
+ */
+function restate(/** @type {Row} */ cls, /** @type {string} */ field, /** @type {Row} */ terms) {
+  const value = given(terms.split, terms.after, cls.id);
+  if (value != null && (cls[field] ?? null) === (given(terms.split, terms.before, cls.id) ?? null)) cls[field] = value;
 }
 
 /** The terms of each class after a split. The company's own records keep the terms as first entered. */
@@ -51,10 +67,8 @@ function splitClasses(/** @type {Row[]} */ classes, /** @type {Row} */ split) {
     const covered = covers(split, cls.id);
     if (covered) {
       if (cls.issuePrice) cls.issuePrice = per(cls.issuePrice, split);
-      for (const [field, after] of [['authorized', split.authorizedAfter], ['par', split.parAfter]]) {
-        const value = typeof after === 'object' && after ? after[cls.id] : all ? undefined : after;
-        if (value !== undefined) cls[/** @type {string} */ (field)] = value;
-      }
+      restate(cls, 'authorized', { split, before: split.authorizedBefore, after: split.authorizedAfter });
+      restate(cls, 'par', { split, before: split.parBefore, after: split.parAfter });
     }
     // preferred counts stay when only common is split, so each preferred share converts into more common
     if (cls.kind !== 'preferred' || all) continue;

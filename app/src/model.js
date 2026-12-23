@@ -543,7 +543,8 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     g.outstanding = g.shares - g.exercised - g.cancelled;
     g.exercisable = Math.max(0, Math.min(g.vested - g.exercised, g.outstanding));
     // vested options left after a departure lapse when the exercise window closes, and return to the plan
-    const shut = lapsedAt(g, asOf, cocs, pools);
+    // after a split the vested figure is finer than the rounded balance, so never lapse more than is left
+    const shut = Math.min(lapsedAt(g, asOf, cocs, pools), Math.max(0, g.outstanding));
     if (shut > 0) {
       g.windowLapsed = shut; g.lapsed = shut;
       g.outstanding -= shut; g.exercisable = Math.max(0, g.exercisable - shut);
@@ -1032,7 +1033,7 @@ export function fmvHistory(data, asOf) {
   return list.map((f, i) => {
     const prev = list[i - 1];
     const lastPref = [...prefIssues].reverse().find(t => t.date <= f.date);
-    const prefPrice = lastPref ? (+lastPref.price || +data.classes.find(c => c.id === lastPref.classId)?.issuePrice || 0) : 0;
+    const prefPrice = lastPref ? (+lastPref.price || +data.classes.find(c => c.id === lastPref.classId)?.issuePrice || 0) / splitFactor(data, lastPref.date, f.date, lastPref.classId) : 0;
     const next = list[i + 1];
     const expires = fmvExpiry(f, data);
     const round = prefIssues.find(t => t.date > f.date);
@@ -1043,7 +1044,7 @@ export function fmvHistory(data, asOf) {
       ...f, change: prev && prev.value ? f.value / prev.value - 1 : null, prefPrice, ratio: prefPrice ? f.value / prefPrice : null,
       until: stops.date, endedBy: stops.date <= asOf ? stops.why : null, current: f.date <= asOf && stops.date > asOf,
       grants: priced.length, grantShares: priced.reduce((a, g) => a + g.shares, 0),
-      below: priced.filter(g => g.strike < f.value).length, staleGrants: priced.filter(g => !fmvAt(data, g.date).valid).length,
+      below: priced.filter(g => g.strike < fmvAt(data, g.date).value).length, staleGrants: priced.filter(g => !fmvAt(data, g.date).valid).length,
     };
   });
 }
@@ -1841,7 +1842,7 @@ export function capOverview(data, state) {
   const investors = ct.rows.filter(r => paid.has(r.holderId)).length;
   const cash = sumMoney(rounds.map(r => r.cash));
   const lastPostAny = [...rounds].reverse().find(r => r.post > 0);
-  return { investors, fullyDiluted: ct.fullyDiluted, cash, lastPrice: last ? last.price : 0, byPrice: last ? last.price * ct.fullyDiluted : 0, byValuation: lastPostAny ? lastPostAny.post : 0, lastRound: last || null };
+  return { investors, fullyDiluted: ct.fullyDiluted, cash, lastPrice: last ? last.price : 0, byPrice: last ? last.price / splitFactor(data, last.date || state.asOf, state.asOf) * ct.fullyDiluted : 0, byValuation: lastPostAny ? lastPostAny.post : 0, lastRound: last || null };
 }
 
 // Ownership by share class: issued shares of each class, then options and the free pool,

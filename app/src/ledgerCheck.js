@@ -117,6 +117,22 @@ const fieldName = (/** @type {string} */ field) => (
   /** @type {Record<string, string>} */ (FIELD_NAMES)[field] || field
 );
 
+/** Rules that compare one field of an entry with another. */
+/** @type {(entry: Entry, label: string) => Problem[]} */
+function crossProblems(entry, label) {
+  const bad = (/** @type {string} */ message) => [problem('bad_value', `${label}: ${message}`, entry.id)];
+  if (entry.type === 'terminate' && isDay(entry.exercisableUntil) && entry.exercisableUntil < entry.date) {
+    return bad('the last day to exercise is before the departure.');
+  }
+  if (entry.type !== 'split') return [];
+  const terms = [entry.authorizedAfter, entry.authorizedBefore, entry.parAfter, entry.parBefore];
+  if (entry.classId === 'all' && terms.some((v) => v != null && typeof v !== 'object')) {
+    return bad('give authorized shares and par for each share class.');
+  }
+  return entry.authorizedAfter != null && entry.authorizedBefore == null
+    ? bad('say what was authorized before the split.') : [];
+}
+
 /** @type {(entry: Entry, label: string) => Problem[]} */
 function fieldProblems(entry, label) {
   const rules = ENTRY_RULES[entry.type];
@@ -133,13 +149,7 @@ function fieldProblems(entry, label) {
       out.push(problem('bad_value', `${label}: the ${name} ${check.say}.`, entry.id));
     }
   }
-  if (entry.type === 'split' && entry.classId === 'all'
-    && [entry.authorizedAfter, entry.parAfter].some((v) => v !== undefined && typeof v !== 'object')) {
-    out.push(problem('bad_value', `${label}: give authorized shares and par for each share class.`, entry.id));
-  }
-  if (entry.type === 'terminate' && isDay(entry.exercisableUntil) && entry.exercisableUntil < entry.date) {
-    out.push(problem('bad_value', `${label}: the last day to exercise is before the departure.`, entry.id));
-  }
+  out.push(...crossProblems(entry, label));
   for (const field of badSpans(entry)) {
     out.push(problem('bad_value', `${label}: the ${fieldName(field)} must be between 0 and 1,200.`, entry.id));
   }

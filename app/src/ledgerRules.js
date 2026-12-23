@@ -34,8 +34,8 @@ export const ENTRY_RULES = {
   exercise: { fields: { grantId: 'grant', shares: 'count', fmv: 'money?' } },
   split: {
     fields: {
-      classId: 'classOrAll', numerator: 'count', denominator: 'count', rounding: 'down', authorizedAfter: 'terms?',
-      parAfter: 'terms?',
+      classId: 'classOrAll', numerator: 'count', denominator: 'count', rounding: 'down', authorizedBefore: 'terms?',
+      authorizedAfter: 'terms?', parBefore: 'terms?', parAfter: 'terms?',
     },
   },
   convert_class: { fields: { certId: 'cert', shares: 'count', toClassId: 'class', ratio: 'paid?' } },

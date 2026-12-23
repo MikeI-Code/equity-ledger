@@ -19,11 +19,17 @@ const OCF_REASONS = /** @type {const} */ ({
  * @returns {Record<string, unknown>[]}
  */
 export function lapseTransactions(data, asOf) {
-  return deriveState(data, asOf || todayLocal()).grants.flatMap((g) => (g.windowLapsed && g.windowClosesOn ? [{
-    object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + g.id + '_lapse',
-    date: addDays(g.windowClosesOn, 1), security_id: 'sec_' + g.id, quantity: String(g.windowLapsed),
-    reason_text: 'Exercise window closed: vested options lapsed',
-  }] : []));
+  return deriveState(data, asOf || todayLocal()).grants.flatMap((g) => {
+    if (!g.windowLapsed || !g.windowClosesOn) return [];
+    // counted in the shares of the day it lapsed, not of today: a later split is exported on its own
+    const date = addDays(g.windowClosesOn, 1);
+    const then = deriveState(data, date).grants.find((x) => x.id === g.id);
+    return [{
+      object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + g.id + '_lapse', date,
+      security_id: 'sec_' + g.id, quantity: String(then?.windowLapsed || g.windowLapsed),
+      reason_text: 'Exercise window closed: vested options lapsed',
+    }];
+  });
 }
 
 /** A certificate's number and price on the day it was issued, before any later split. */

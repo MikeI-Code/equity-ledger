@@ -1,3 +1,4 @@
+import { classesAt } from './equityEvents.js';
 import './style.css';
 import { sharePrice } from './fmt.js';
 import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, describeAcceleration, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b, DATA_ROOM_PRESET } from './model.js';
@@ -862,7 +863,7 @@ function holderItems(st, id) {
 }
 function captable() {
   const st = deriveState(data, ui.asOf); const ct = capTable(data, st);
-  const classes = data.classes;
+  const classes = classesAt(data, deriveState(data, ui.asOf));
   const base = 'captable';
   const view = query().get('view') || 'stakeholder';
   const nameOf = (id) => data.stakeholders.find(s => s.id === id)?.name || '';
@@ -1082,7 +1083,7 @@ function stakeholder(id) {
   const s = data.stakeholders.find(x => x.id === id); if (!s) return '<p>Not found. <a href="#/stakeholders">All stakeholders</a></p>';
   const st = deriveState(data, ui.asOf);
   const certs = st.certs.filter(c => c.holderId === id), grants = st.grants.filter(g => g.holderId === id), safes = st.safes.filter(x => x.holderId === id);
-  const lastPref = [...data.classes].filter(c => c.kind === 'preferred').sort((a, b) => (b.seniority || 0) - (a.seniority || 0))[0];
+  const lastPref = [...classesAt(data, st)].filter(c => c.kind === 'preferred').sort((a, b) => (b.seniority || 0) - (a.seniority || 0))[0];
   const refPrice = lastPref ? lastPref.issuePrice : 0;
   const value = certs.reduce((a, c) => a + c.shares * refPrice, 0) + grants.reduce((a, g) => a + g.vested * Math.max(0, refPrice - g.strike), 0);
   const refs = stakeholderRefs(data, id); const access = accessStatus(data, st, s);
@@ -1406,6 +1407,8 @@ function safes() {
 const TX = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended', vesting_amend: 'Vesting terms recorded', change_of_control: 'Change of control',
   correction: 'Entry corrected', holder_merge: 'Stakeholders merged', split: 'Stock split',
   convert_class: 'Shares converted', reprice: 'Options repriced' };
+/** The number authorized today, which a split may have changed from what the class record says. */
+const authorizedNow = cls => classesAt(data, deriveState(data)).find(c => c.id === cls.id).authorized;
 function txDetail(t) {
   switch (t.type) {
     case 'correction': return correctionDetail(data, t, txDetail);
@@ -1575,7 +1578,7 @@ function financing() {
 // ---------- Model SAFEs: try hypothetical SAFEs against a priced round ----------
 function safeTermsDefault(st) {
   const ct = capTable(data, st);
-  const lastPref = [...data.classes].filter(c => c.kind === 'preferred').sort((a, b) => (b.seniority || 0) - (a.seniority || 0))[0];
+  const lastPref = [...classesAt(data, st)].filter(c => c.kind === 'preferred').sort((a, b) => (b.seniority || 0) - (a.seniority || 0))[0];
   const pre = Math.round(((lastPref ? lastPref.issuePrice : 1) * ct.fullyDiluted * 2) / 100000) * 100000 || 10000000;
   return { preMoney: pre, investment: Math.round(pre * 0.2 / 100000) * 100000, targetPoolPct: 10, includeSafes: true };
 }
@@ -1762,7 +1765,7 @@ function settings() {
   <section class="card"><h2>Company</h2><form class="grid-form" data-form="company"><label>Legal name<input name="name" value="${esc(data.company.name)}"></label><label>State of incorporation<input name="state" value="${esc(data.company.state)}"></label><label>Incorporated<input name="incorporated" type="date" value="${data.company.incorporated}"></label><label>Federal tax ID (EIN)<input name="ein" value="${esc(data.company.ein)}" placeholder="12-3456789"></label><label>Company address<input name="address" value="${esc(data.company.address)}"></label><button class="btn">Save</button> ${fillBtn('company')}</form>
   <p class="muted">The tax ID and address appear on Form 3921 statements and other documents.</p></section>
   <section class="card"><h2>Share classes</h2><table><thead><tr><th>Name</th><th>Kind</th><th class="r">Authorized</th><th class="r">Issue price</th><th class="r">Liq. pref</th><th>Participation</th><th class="r">Seniority</th><th class="r">Conversion</th><th>Votes</th><th>Investor rights</th></tr></thead><tbody>
-  ${data.classes.map(c => `<tr><td>${esc(c.name)}</td><td>${c.kind}</td><td class="r">${num(c.authorized)}</td><td class="r">${price(c.issuePrice)}</td><td class="r">${c.kind === 'preferred' ? c.liqPref + 'x' : '—'}</td><td>${c.kind === 'preferred' ? (c.participating ? 'Yes' + (c.participationCap ? `, cap ${c.participationCap}x` : '') : 'No') : '—'}</td><td class="r">${c.seniority}</td><td class="r">${c.conversionRatio}:1</td><td><button class="btn small" data-act="cls-vote" data-id="${c.id}" title="Switch whether this class votes on shareholder consents">${c.voting === false ? 'Non-voting' : 'Voting'}</button></td><td>${c.kind === 'preferred' ? `<form class="inline" data-form="cls-pr" data-id="${c.id}"><label class="check"><input type="checkbox" name="proRata" ${c.proRata ? 'checked' : ''}> Pro-rata</label> <label class="check"><input type="checkbox" name="infoRights" ${c.infoRights ? 'checked' : ''}> Information</label> <label>Major investor min. shares <input name="min" type="number" min="0" value="${+c.majorInvestorMin || 0}" style="width:9em"></label> <button class="btn small">Save</button></form>` : '—'}</td></tr>`).join('')}</tbody></table>
+  ${classesAt(data, deriveState(data)).map(c => `<tr><td>${esc(c.name)}</td><td>${c.kind}</td><td class="r">${num(c.authorized)}</td><td class="r">${price(c.issuePrice)}</td><td class="r">${c.kind === 'preferred' ? c.liqPref + 'x' : '—'}</td><td>${c.kind === 'preferred' ? (c.participating ? 'Yes' + (c.participationCap ? `, cap ${c.participationCap}x` : '') : 'No') : '—'}</td><td class="r">${c.seniority}</td><td class="r">${c.conversionRatio}:1</td><td><button class="btn small" data-act="cls-vote" data-id="${c.id}" title="Switch whether this class votes on shareholder consents">${c.voting === false ? 'Non-voting' : 'Voting'}</button></td><td>${c.kind === 'preferred' ? `<form class="inline" data-form="cls-pr" data-id="${c.id}"><label class="check"><input type="checkbox" name="proRata" ${c.proRata ? 'checked' : ''}> Pro-rata</label> <label class="check"><input type="checkbox" name="infoRights" ${c.infoRights ? 'checked' : ''}> Information</label> <label>Major investor min. shares <input name="min" type="number" min="0" value="${+c.majorInvestorMin || 0}" style="width:9em"></label> <button class="btn small">Save</button></form>` : '—'}</td></tr>`).join('')}</tbody></table>
   <details><summary>Add a share class</summary><form class="grid-form" data-form="cls">
     <label>Name<input name="name" required placeholder="Series A Preferred"></label>
     <label>Kind<select name="kind"><option value="preferred">Preferred</option><option value="common">Common</option></select></label>
@@ -2072,7 +2075,7 @@ app.addEventListener('submit', async (ev) => {
       if (!id) { if (!d.name.trim()) return err('Choose a stakeholder or type a name.'); const s = { id: uid('sh'), name: d.name.trim(), email: (d.email || '').trim(), type: d.type, relationship: d.relationship, title: '', employeeId: '', costCenter: '', address: '' }; data.stakeholders.push(s); id = s.id; }
       const k = data.classes.find(x => x.id === d.classId); const st = deriveState(data, '9999-12-31');
       const used = st.certs.filter(x => x.classId === k.id).reduce((a, x) => a + x.shares, 0) + unusedReserve(st, k.id);
-      if (used + +d.shares > k.authorized) return err(`Only ${num(k.authorized - used)} ${k.name} shares are left to issue. Raise the authorized count on the Share classes step if the certificate allows more.`);
+      if (used + +d.shares > authorizedNow(k)) return err(`Only ${num(authorizedNow(k) - used)} ${k.name} shares are left to issue. Raise the authorized count on the Share classes step if the certificate allows more.`);
       addTx({ type: 'issue', date: d.date, holderId: id, classId: k.id, shares: +d.shares, price: +d.price || 0, note: 'Recorded at setup' }); break;
     }
     case 'stakeholder': data.stakeholders.push({ id: uid('sh'), ...shFields(d) }); save(); break;
@@ -2136,7 +2139,7 @@ app.addEventListener('submit', async (ev) => {
       const st = deriveState(data, '9999-12-31'); const cls = data.classes.find(c => c.id === d.classId);
       const issued = st.certs.filter(c => c.classId === cls.id).reduce((a, c) => a + c.shares, 0);
       const reserved = unusedReserve(st, cls.id);
-      if (issued + reserved + +d.shares > cls.authorized) return err(`Not enough authorized ${cls.name}: ${num(cls.authorized - issued - reserved)} left after the plan reserve.`);
+      if (issued + reserved + +d.shares > authorizedNow(cls)) return err(`Not enough authorized ${cls.name}: ${num(authorizedNow(cls) - issued - reserved)} left after the plan reserve.`);
       if (+d.vestMonths > 0 && (+d.vestCliff || 0) > +d.vestMonths) return err('The cliff cannot be longer than the vesting period.');
       addTx({ type: 'issue', date: d.date, holderId: d.holderId, classId: d.classId, shares: +d.shares, price: +d.price, ...(+d.vestMonths > 0 ? { vesting: { months: +d.vestMonths, cliff: +d.vestCliff || 0, ...accelFromForm(d) } } : {}) }); break;
     }

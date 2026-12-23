@@ -38,6 +38,9 @@ const KINDS = {
   safe: { req: { holderId: 'ref:holder', amount: 'num+' }, opt: { kind: 'enum:safe|note', cap: 'num', discount: 'frac', rate: 'frac', maturity: 'date', label: 'str', mfn: 'bool' } },
   safe_convert: { req: { safeId: 'ref:safe' }, opt: { shares: 'int+' } },
   change_of_control: { req: {}, opt: { acquirerAssumes: 'bool' } },
+  split: { req: { classId: 'str', numerator: 'int+', denominator: 'int+', rounding: 'enum:down' }, opt: {} },
+  convert_class: { req: { certId: 'ref:cert', shares: 'int+', toClassId: 'str' }, opt: { ratio: 'num+' } },
+  reprice: { req: { grantId: 'ref:grant', strike: 'num', reason: 'str' }, opt: { approvalRef: 'str' } },
   vesting_amend: { req: { certId: 'ref:cert' }, opt: { vesting: 'schedule', acceleration: 'enum:none|single|double', accelPct: 'pct', doubleTriggerWindowMonths: 'int0', preWindowMonths: 'int0', accelIfNotAssumed: 'bool' }, oneOf: ['vesting', 'acceleration'] },
 };
 // Acceleration terms use the grant field names. They only make sense together: a percent or window needs a trigger,
@@ -86,6 +89,9 @@ function specSchema(spec, extra = {}, description = '') {
   return { type: 'object', additionalProperties: false, ...(description ? { description } : {}), required: [...(extra.type ? ['type'] : []), ...Object.keys(extra).filter(k => k !== 'type' && k !== 'note'), ...Object.keys(spec.req)], properties };
 }
 const ENTRY_HELP = {
+  split: 'Stock split: numerator new shares for denominator old ones; classId or "all"; rounding "down".',
+  convert_class: 'Preferred shares of a certificate (certId) convert into the common class toClassId.',
+  reprice: 'A new exercise price for an option or warrant grant from this date; say why.',
   issue: 'Shares issued to a holder. "vesting" makes them restricted stock.', grant: 'Option, RSU, SAR or warrant grant with a vesting schedule (months, cliffMonths, every).', exercise: 'Exercise of vested options or warrants.', settle: 'Settlement of vested RSUs into shares.',
   forfeit: 'The holder gives up unexercised awards.', terminate: 'End of service; give grantId, certId or holderId.', transfer: 'Move shares from a certificate to another holder.', cancel_cert: 'Cancel a certificate.', repurchase: 'Company buys back unvested restricted shares.',
   pool: 'Plan reserve change (positive adds shares to the reserve).', safe: 'A SAFE or convertible note.', safe_convert: 'A SAFE or note converts (record the resulting shares as an issue entry too).', change_of_control: 'A sale of the company; affects acceleration.',
@@ -229,15 +235,18 @@ const WINDOW_CODES = {
   forfeit_lapsed: 'gives up units that had already lapsed',
   terminate_again: 'would reopen a window: service already ended',
 };
-function lateProblems(base, entries) {
-  const problems = [];
-  try { deriveState(base, '9999-12-31', { problems }); } catch { return []; } // the replay error is already reported
-  const drafted = new Map(entries.map(e => [e.id, e]));
-  return problems.filter(p => WINDOW_CODES[p.code]).map((p) => {
-    const e = drafted.get(p.entryId) || base.ledger.find(x => x.id === p.entryId);
-    const isNew = drafted.has(p.entryId) || entries.some(x => x.type === 'terminate');
-    return isNew ? `${e.type} ${e.id} (${e.date}) ${WINDOW_CODES[p.code]}` : '';
-  }).filter(Boolean);
+// What the saved ledger already contains is not the draft's doing, so only what the draft adds is reported.
+function lateProblems(base, existing) {
+  const found = (data) => {
+    const problems = [];
+    try { if (data) deriveState(data, '9999-12-31', { problems }); } catch { return []; } // reported elsewhere
+    return problems.filter(p => WINDOW_CODES[p.code]);
+  };
+  const saved = new Set(found(existing).map(p => p.code + p.entryId));
+  return found(base).filter(p => !saved.has(p.code + p.entryId)).map((p) => {
+    const e = base.ledger.find(x => x.id === p.entryId);
+    return `${e.type} ${e.id} (${e.date}) ${WINDOW_CODES[p.code]}`;
+  });
 }
 
 // Same idea as the OCF reconciliation, for data that has no OCF file to compare with: derive the cap table from the
@@ -258,17 +267,23 @@ function reconcileStaged(draft, existing, expected, errs) {
     transfer: (e) => st.allCerts.some(c => c.id === e.id), cancel_cert: (e) => st.allCerts.some(c => c.id === e.certId && c.status === 'cancelled'),
     repurchase: (e) => st.repurchases.some(r => r.id === e.id), forfeit: (e) => st.forfeits.some(f => f.id === e.id),
     safe: (e) => st.safes.some(s => s.id === e.id), safe_convert: (e) => st.safes.some(s => s.id === e.safeId && s.status === 'converted'),
+    split: (e) => st.splits.some(s => s.id === e.id), convert_class: (e) => st.allCerts.some(c => c.id === e.id),
+    reprice: (e) => st.grants.some(g => g.id === e.grantId && g.strike === e.strike),
   };
+  for (const e of draft.entries) {
+    const named = e.type === 'convert_class' ? e.toClassId : e.type === 'split' && e.classId !== 'all' ? e.classId : '';
+    if (named && !base.classes.some(c => c.id === named)) row('check', `${e.type} ${e.id} names a share class that does not exist`, 0, 1, false);
+  }
   for (const e of draft.entries) if (e.type === 'vesting_amend' && !st.allCerts.some(c => c.id === e.certId && c.restricted)) row('check', `vesting_amend ${e.id} (${e.date}) had no effect: the shares it names have no vesting schedule (give a "vesting" schedule in this entry, or record one on the issue)`, 0, 1, false);
   for (const e of draft.entries) { const f = applied[e.type]; if (f && !f(e)) row('check', `${e.type} ${e.id} (${e.date}) had no effect: it is larger than what was available, vested or outstanding on that date, or its target was already used`, 0, 1, false); }
-  for (const c of base.classes) { const issued = ct.classTotals[c.id] || 0; if (issued > c.authorized) row('check', `${c.name}: shares issued (${issued.toLocaleString('en-US')}) against ${c.authorized.toLocaleString('en-US')} authorized`, c.authorized, issued, false); }
+  for (const c of st.classes) { const issued = ct.classTotals[c.id] || 0; if (issued > c.authorized) row('check', `${c.name}: shares issued (${issued.toLocaleString('en-US')}) against ${c.authorized.toLocaleString('en-US')} authorized`, c.authorized, issued, false); }
   for (const p of st.pools) if (p.available < 0) row('check', `${p.name}: grants exceed the plan reserve`, 0, -p.available, false);
   if (isObj(expected)) {
     if (expected.outstandingShares !== undefined) row('shares', 'Shares outstanding', expected.outstandingShares, ct.outstanding, expected.outstandingShares === ct.outstanding);
     if (expected.fullyDiluted !== undefined) row('total', 'Fully diluted shares', expected.fullyDiluted, ct.fullyDiluted, expected.fullyDiluted === ct.fullyDiluted);
     for (const h of arr(expected.byHolder)) { const got = ct.rows.find(r => r.holderId === h.holderId)?.shares || 0; row('shares', `${base.stakeholders.find(s => s.id === h.holderId)?.name || h.holderId}: shares held`, h.shares, got, h.shares === got); }
   }
-  for (const p of lateProblems(base, draft.entries)) row('check', p, 0, 1, false);
+  for (const p of lateProblems(base, existing)) row('check', p, 0, 1, false);
   if (!rows.length) row('total', 'Every entry took effect; no class or plan limit was exceeded', 0, 0, true);
   const bad = rows.filter(r => !r.ok);
   if (existing) warnings.push('These records are added to the existing ledger; new stakeholders and classes are added as new records and are never matched to ones already there.');

@@ -384,6 +384,9 @@ export interface SplitEntry extends EntryBase {
   numerator: number;
   denominator: number;
   rounding: 'down';
+  /** What the class records said when the split was entered; a later edit of the record stands. */
+  authorizedBefore?: number | Record<string, number>;
+  parBefore?: number | Record<string, number>;
   authorizedAfter?: number | Record<string, number>;
   parAfter?: number | Record<string, number>;
 }

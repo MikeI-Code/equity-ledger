@@ -12,6 +12,7 @@
 // Ledger-changing items (an issue, a SAFE, a plan reserve) are marked `ledger: true`: the UI lists them separately and
 // asks for an explicit confirmation before applying, the same way the OCF importer does. A consent's stock issuances and
 // option grants never touch the ledger at all: they become draft issuance sets, reviewed and approved on Issue equity.
+import { classesAt } from './equityEvents.js';
 import { deriveState, uid, normalizeData, promisedEquity, isOpenPromise, checkPromise } from './model.js';
 import { recordDecision } from './decisions.js';
 import { resolutionRecord } from './conflicts.js';
@@ -182,7 +183,7 @@ function purchaseItems(f, data, items, warnings, { filename }) {
   const months = has(val(f, 'vestingMonths')) ? +val(f, 'vestingMonths') : 0;
   const entry = { type: 'issue', date, classId: cls.id, shares: +shares, price: has(val(f, 'price')) ? +val(f, 'price') : 0, source: 'purchase', note: `Stock purchase agreement${filename ? ' (' + filename + ')' : ''}`, holderName: who };
   if (months > 0) entry.restricted = { vestStart: dateOk(val(f, 'vestingStart')) ? val(f, 'vestingStart') : date, months, cliffMonths: has(val(f, 'vestingCliff')) ? +val(f, 'vestingCliff') : 0, every: has(val(f, 'vestingEvery')) ? +val(f, 'vestingEvery') : 1 };
-  const issued = issuedOf(data, cls.id), left = cls.authorized - issued;
+  const issued = issuedOf(data, cls.id), left = classesAt(data, deriveState(data)).find((c) => c.id === cls.id).authorized - issued;
   const dup = ref.found && effectiveLedger(data).some((e) => e.type === 'issue' && e.holderId === ref.found.id && +e.shares === +shares && e.date === date);
   const problems = [];
   if (dup) problems.push('An identical issuance (same holder, shares and date) is already in the ledger.');
