@@ -464,7 +464,7 @@ async function onApplyRound(ctx) {
     addTx({ type: 'issue', date, holderId, classId: cls.id, shares, ...rest });
   // a SAFE that converts into no shares records nothing: the server refuses an entry of zero shares
   for (const s of r.safes.filter((row) => row.shares > 0)) {
-    issue(s.safe.holderId, s.shares, { price: roundPrice(s.price), source: 'SAFE conversion' });
+    issue(s.safe.holderId, s.shares, { price: roundPrice(s.price), source: 'SAFE conversion', safeId: s.safe.id });
     addTx({ type: 'safe_convert', date, safeId: s.safe.id, shares: s.shares });
   }
   const pr = proRataRights(data, st, r);

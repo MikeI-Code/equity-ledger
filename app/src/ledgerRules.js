@@ -14,7 +14,11 @@
  * @type {Record<string, {fields: Record<string, string>, oneOf?: string[]}>}
  */
 export const ENTRY_RULES = {
-  issue: { fields: { holderId: 'holder', classId: 'class', shares: 'count', price: 'money?', poolId: 'pool?' } },
+  issue: {
+    fields: {
+      holderId: 'holder', classId: 'class', shares: 'count', price: 'money?', poolId: 'pool?', safeId: 'safe?',
+    },
+  },
   transfer: { fields: { certId: 'cert', toHolderId: 'holder', shares: 'count' } },
   cancel_cert: { fields: { certId: 'cert' } },
   repurchase: { fields: { certId: 'cert', shares: 'count?', price: 'money?' } },

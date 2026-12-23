@@ -7,6 +7,9 @@
 import { deriveState } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledgerRules.js';
+import { limitProblems, recordDays } from './ledgerLimits.js';
+import { outsideProblems } from './ledgerOutside.js';
+import { conversionProblems } from './safePairs.js';
 
 /**
  * @typedef {object} Problem
@@ -17,8 +20,6 @@ import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledge
 
 const END = '9999-12-31';
 const MAX_PROBLEMS = 20;
-// Each date checked is a replay of the whole ledger, twice, so a very large import is checked on a spread of them.
-const MAX_DATES = 60;
 const RECORDS = {
   holder: ['stakeholders', 'stakeholder'], class: ['classes', 'share class'], pool: ['pools', 'equity plan'],
 };
@@ -30,7 +31,10 @@ const SECURITIES = { cert: 'certificate', grant: 'grant', safe: 'SAFE or note' }
 /** @typedef {import('./types.js').DerivedState} State */
 /** @typedef {{ map: Map<string, {amount: number, problem: Problem}>,
  *   add: (key: string, p: Problem, amount?: number) => void }} Findings */
-/** @typedef {{ state: State, clipped: import('./types.js').ReplayProblem[], dates?: Map<string, string> }} Replay */
+/**
+ * @typedef {{ data: Data, state: State, days: import('./ledgerLimits.js').DayTotals[],
+ *   clipped: import('./types.js').ReplayProblem[], dates?: Map<string, string> }} Replay
+ */
 
 /** @type {(code: string, message: string, entryId?: unknown) => Problem} */
 const problem = (code, message, entryId = '') => ({ code, message, entryId: String(entryId || '') });
@@ -155,7 +159,7 @@ function entryProblems(entry, earlier) {
   const label = `The new ${String(entry.type || '').replace(/_/g, ' ')} entry`;
   if (typeof entry.id !== 'string' || !entry.id) return [problem('missing_id', `${label} has no id.`)];
   if (earlier.has(entry.id)) return [problem('duplicate_id', `${label} reuses the id of another entry.`, entry.id)];
-  if (!Object.hasOwn(ENTRY_RULES, entry.type)) {
+  if (typeof entry.type !== 'string' || !Object.hasOwn(ENTRY_RULES, entry.type)) {
     return [problem('unknown_type', `This save has a kind of entry ("${String(entry.type).slice(0, 40)}") that the `
       + 'server does not know. It may come from a newer version of the app: update the server, then reload.',
     entry.id)];
@@ -197,6 +201,17 @@ const introduced = (/** @type {Findings} */ before, /** @type {Findings} */ afte
   .filter(([key, v]) => v.amount > (before.map.get(key)?.amount || 0))
   .map(([, v]) => v.problem);
 
+/** Plans point at a share class too, although they are not ledger entries. */
+/** @type {(data: Data, classes: Set<unknown>, out: Findings) => void} */
+function planClassProblems(data, classes, out) {
+  for (const pool of list(data.pools)) {
+    if (pool?.classId && !classes.has(pool.classId)) {
+      out.add(`pool:${pool.id}:${pool.classId}`, problem('unknown_reference',
+        `${pool.name} names a share class that does not exist.`));
+    }
+  }
+}
+
 /** Every entry that points at a stakeholder, class, plan, certificate, grant or SAFE that is not there. */
 /** @type {(data: Data, state: State | undefined) => Findings} */
 function referenceProblems(data, state) {
@@ -207,6 +222,7 @@ function referenceProblems(data, state) {
     safe: new Set(state?.safes.map((s) => s.id)),
   };
   for (const [kind, [key]] of Object.entries(RECORDS)) known[kind] = new Set(list(data[key]).map((r) => r?.id));
+  planClassProblems(data, known.class, out);
   for (const e of effectiveLedger(data)) {
     const fields = ENTRY_RULES[String(e?.type)]?.fields;
     if (!fields) continue;
@@ -238,121 +254,47 @@ const CLIPPED = {
   safe_unavailable: (n, e) => `The SAFE or note changed on ${e.date} is not outstanding on that date.`,
 };
 
-/** Shares issued in each class (and plan reserve not yet used) at the end of the ledger or on a date. */
-/** @type {(state: State, classId: string) => {issued: number, reserved: number}} */
-function classUse(state, classId) {
-  const issued = state.certs.filter((c) => c.classId === classId).reduce((a, c) => a + c.shares, 0);
-  const pools = new Set(state.pools.filter((p) => p.classId === classId).map((p) => p.id));
-  const reserved = state.pools.filter((p) => pools.has(p.id)).reduce((a, p) => a + p.reservedTotal, 0)
-    - state.grants.filter((g) => pools.has(g.poolId)).reduce((a, g) => a + g.exercised, 0);
-  return { issued, reserved };
-}
-
-/** Over-issue and over-grant on each of the given dates. */
-/** @type {(data: Data, out: Findings, dates: string[], replayOn: (date: string) => State) => void} */
-function limitProblems(data, out, dates, replayOn) {
-  const reserveFrom = new Map();
-  for (const e of effectiveLedger(data)) {
-    const later = e.date > (reserveFrom.get(e.poolId) || '');
-    if (e.type === 'pool' && e.shares > 0 && later) reserveFrom.set(e.poolId, e.date);
-  }
-  for (const date of dates) {
-    const state = replayOn(date);
-    for (const cls of data.classes) {
-      const authorized = Number(cls.authorized);
-      if (!Number.isFinite(authorized)) continue;
-      const { issued } = classUse(state, cls.id);
-      const message = `${cls.name}: ${num(issued)} shares would be issued but only ${num(authorized)} are authorized.`;
-      out.add(`authorized:${cls.id}:${date}`, problem('over_authorized', message), issued - authorized);
-    }
-    for (const p of state.pools) {
-      // Before the last reserve increase a plan can look short only because of the order things were typed in.
-      if (date < (reserveFrom.get(p.id) || '')) continue;
-      out.add(`pool:${p.id}:${date}`, problem('over_pool',
-        `${p.name}: grants would exceed the plan reserve by ${num(-p.available)}.`), -p.available);
-    }
-  }
-}
-
-/** The issue form's rule: a new issue may not eat into the plan reserve. Raising a reserve only warns. */
-/** @type {(next: Data, added: Entry[], before: State, after: State) => Problem[]} */
-function reserveProblems(next, added, before, after) {
-  const out = [];
-  const issuing = new Set(added.filter((e) => e.type === 'issue').map((e) => e.classId));
-  for (const cls of next.classes) {
-    if (!issuing.has(cls.id) || !Number.isFinite(Number(cls.authorized))) continue;
-    const excess = (/** @type {State} */ state) => {
-      const { issued, reserved } = classUse(state, cls.id);
-      return Math.max(0, issued + reserved - Number(cls.authorized));
-    };
-    const more = excess(after) - excess(before);
-    if (more > 0) {
-      out.push(problem('over_reserved', `${cls.name}: not enough authorized shares are left after the plan reserve `
-        + `(${num(more)} short).`));
-    }
-  }
-  return out;
-}
-
-/** The end of the ledger, and the dates of the new entries (spread evenly from first to last when there are many). */
-/** @type {(added: Entry[]) => string[]} */
-function checkedDates(added) {
-  const all = [...new Set(added.map((e) => e.entry?.date || e.date).filter(isDay))].sort();
-  const step = (all.length - 1) / (MAX_DATES - 1);
-  const some = all.length <= MAX_DATES ? all : Array.from({ length: MAX_DATES }, (_, i) => all[Math.round(i * step)]);
-  return [END, ...some];
-}
-
-/** Replays a company once per date. */
-function replayer(/** @type {Data} */ data) {
-  const seen = new Map();
-  return (/** @type {string} */ date) => {
-    if (!seen.has(date)) seen.set(date, replay(data, date));
-    return seen.get(date);
-  };
-}
-
 /** @type {(data: Data) => Replay | null} */
 function replayAll(data) {
   /** @type {import('./types.js').ReplayProblem[]} */
   const clipped = [];
+  /** @type {import('./ledgerLimits.js').DayTotals[]} */
+  const days = [];
   try {
-    return { state: replay(data, END, { problems: clipped }), clipped };
+    return { data, state: replay(data, END, { problems: clipped, onDay: recordDays(days) }), clipped, days };
   } catch {
     return null;
   }
 }
 
-/** @type {(previous: Data, next: Data, added: Entry[]) => Problem[]} */
-function ruleProblems(previous, next, added) {
+/** Replay problems (more exercised or transferred than there is), keyed by entry. */
+function clippedFindings(/** @type {Replay} */ r) {
+  const out = found();
+  for (const c of r.clipped) {
+    const entry = { date: r.dates?.get(c.entryId) || '' };
+    out.add(`${c.code}:${c.entryId}`, problem(c.code, CLIPPED[c.code](c.amount, entry), c.entryId), c.amount);
+  }
+  return out;
+}
+
+/** @type {(previous: Data, next: Data) => Problem[]} */
+function ruleProblems(previous, next) {
   const before = replayAll(previous);
   const after = replayAll(next);
-  const references = introduced(referenceProblems(previous, before?.state), referenceProblems(next, after?.state));
+  const references = [
+    ...introduced(referenceProblems(previous, before?.state), referenceProblems(next, after?.state)),
+    ...outsideProblems(previous, next, before?.state), ...conversionProblems(previous, next),
+  ];
   if (!after) {
     if (references.length || !before) return references;
     return [problem('unreadable', 'The company could not be calculated from these records.')];
   }
   if (!before) return references;
-  const clippedMap = (/** @type {Replay} */ r) => {
-    const out = found();
-    for (const c of r.clipped) {
-      const entry = { date: r.dates?.get(c.entryId) || '' };
-      out.add(`${c.code}:${c.entryId}`, problem(c.code, CLIPPED[c.code](c.amount, entry), c.entryId), c.amount);
-    }
-    return out;
-  };
   const datesOf = (/** @type {Data} */ data) => new Map(effectiveLedger(data).map((e) => [e.id, e.date]));
   before.dates = datesOf(previous);
   after.dates = datesOf(next);
-  const dates = checkedDates(added);
-  const limitsBefore = found();
-  const limitsAfter = found();
-  limitProblems(previous, limitsBefore, dates, replayer(previous));
-  limitProblems(next, limitsAfter, dates, replayer(next));
-  // The same shortfall seen on several dates is one message.
-  const limits = [...new Map(introduced(limitsBefore, limitsAfter).map((p) => [p.code + p.message, p])).values()];
-  return [...references, ...introduced(clippedMap(before), clippedMap(after)), ...limits,
-    ...reserveProblems(next, added, before.state, after.state)];
+  return [...references, ...introduced(clippedFindings(before), clippedFindings(after)),
+    ...limitProblems(before, after)];
 }
 
 // ---------- entry points ----------
@@ -377,7 +319,7 @@ export function checkNewCompany(data) {
   const out = [];
   for (const e of list(data.ledger)) {
     if (!isObject(e)) out.push(problem('bad_entry', 'A ledger entry is not readable.'));
-    else if (!Object.hasOwn(ENTRY_RULES, e.type)) {
+    else if (typeof e.type !== 'string' || !Object.hasOwn(ENTRY_RULES, e.type)) {
       out.push(problem('unknown_type', `The file has a kind of entry ("${String(e.type).slice(0, 40)}") `
         + 'that the server does not know. It may come from a newer version of the app.', e.id));
     } else if (!isDay(e.date)) out.push(problem('bad_date', `${describe(e)} does not have a real date.`, e.id));
@@ -407,10 +349,9 @@ export function checkSave(previousData, nextData) {
   const next = shaped(nextData);
   const history = historyProblems(previous.ledger, next.ledger);
   if (history.length) return history;
-  const added = next.ledger.slice(previous.ledger.length);
   const shape = shapeProblems(next.ledger, previous.ledger.length);
   if (shape.length) return shape.slice(0, MAX_PROBLEMS);
-  return ruleProblems(previous, next, added).slice(0, MAX_PROBLEMS);
+  return ruleProblems(previous, next).slice(0, MAX_PROBLEMS);
 }
 
 /**

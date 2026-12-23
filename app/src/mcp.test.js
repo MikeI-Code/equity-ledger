@@ -266,7 +266,10 @@ assert((await dataNow()).ver === 1 && JSON.stringify(store.d.pending[IMP3]).incl
 const got = (await A.call('GET', `/companies/${CO}/data`)).body;
 const imp = (await A.call('GET', `/companies/${CO}/imports/${IMP3}`)).body;
 const res3 = resolvePending(imp.payload, got.data);
+const savedEntries = got.data.ledger.length;
 applyDraftToData(got.data, res3.draft, { files: res3.names, report: res3.report }, { by: 'alice@x.test', format: 'assistant' });
+// the server's clock is the test's NOW, not the real one the draft was stamped with
+for (const e of got.data.ledger.slice(savedEntries)) e.recorded = new Date(NOW).toISOString();
 const put = await (async () => { const h = { 'content-type': 'application/json', origin: ORIGIN, 'if-match': `"${got.version}"`, cookie: 'account_session=' + A.cookie }; const x = await handleAccount(new Request(`https://equity.example.test/api/account/companies/${CO}/data`, { method: 'PUT', headers: h, body: JSON.stringify({ data: got.data }) }), env, { store, now: NOW }); return { status: x.status, body: await x.json() }; })();
 assert(put.status === 200 && put.body.version === 2, 'accepting applies the entries through the normal versioned save');
 assert((await A.call('POST', `/companies/${CO}/imports/${IMP3}/accept`, {})).status === 200, 'and then marks the import accepted');

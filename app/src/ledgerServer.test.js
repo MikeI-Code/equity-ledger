@@ -71,7 +71,11 @@ const put = async (who, data, version) => who('PUT', `/companies/${co}/data`,
   { data, version: version ?? (await current()).version });
 const attempt = async (/** @type {Change} */ change, who = admin) => {
   const data = clone((await current()).data);
+  const saved = data.ledger.length;
   const result = change(data.ledger, data);
+  // what the app does: new entries carry the name of the person saving, and the time
+  const by = `${who === owner ? 'ada' : who === admin ? 'bo' : 'vi'}@example.test`;
+  for (const entry of data.ledger.slice(saved)) Object.assign(entry, { by, recorded: new Date().toISOString() });
   return put(who, result === null ? null : data);
 };
 const codes = (/** @type {{ body: any }} */ res) => (
@@ -124,6 +128,18 @@ r = await attempt((l) => { l.push({ ...l[0], id: 'd', shares: 1 }); }, viewer);
 assert(r.status === 403, 'a viewer cannot save');
 r = await viewer('POST', `/companies/${co}/clear`, { ifMatch: 3 });
 assert(r.status === 403, 'a viewer cannot clear');
+
+// ---------- who and when ----------
+const forged = { id: 'w', type: 'issue', date: '2024-03-01', holderId: 'sh1', classId: 'cs', shares: 1, price: 1 };
+const entry = async (/** @type {object} */ rest) => {
+  const data = clone((await current()).data);
+  data.ledger.push({ ...forged, ...rest });
+  return put(admin, data);
+};
+r = await entry({ by: 'ada@example.test', recorded: new Date().toISOString() });
+assert(r.status === 422 && codes(r) === 'wrong_author', 'an admin cannot record an entry in the name of the owner');
+r = await entry({ by: 'bo@example.test', recorded: '2020-01-01T00:00:00Z' });
+assert(r.status === 422 && codes(r) === 'wrong_time', 'or backdate when it was recorded');
 
 // ---------- restore and clear are for owners ----------
 r = await admin('POST', `/companies/${co}/versions/2/restore`, {});

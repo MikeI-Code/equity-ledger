@@ -1,0 +1,98 @@
+// @ts-check
+// Classes, plans and share values are not in the ledger, yet the ledger is read through them. Changing them must not
+// alter what was already issued: no new entry would explain the difference.
+import { deriveState } from './model.js';
+import { effectiveLedger } from './corrections.js';
+
+/** @typedef {import('./types.js').RawData} Data */
+/** @typedef {import('./types.js').CompanyData} CompanyData */
+/** @typedef {import('./types.js').DerivedState} State */
+/** @typedef {{ code: string, message: string, entryId: string }} Problem */
+/** A class or plan as stored, not yet checked. */
+/** @typedef {import('./types.js').RawEntry} Row */
+
+/** @type {(code: string, message: string, entryId?: string) => Problem} */
+const problem = (code, message, entryId = '') => ({ code, message, entryId });
+const finite = (/** @type {unknown} */ v) => (
+  v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))
+);
+
+/** The authorized count is a limit, so it cannot be dropped, and a new class must have one. */
+/** @type {(previous: Data, next: Data) => Problem[]} */
+function authorizedFieldProblems(previous, next) {
+  const before = new Map((previous.classes || []).map((/** @type {Row} */ c) => [c.id, c]));
+  const out = [];
+  for (const cls of next.classes || []) {
+    const old = before.get(cls.id);
+    const whole = finite(cls.authorized) && Number.isSafeInteger(Number(cls.authorized))
+      && Number(cls.authorized) >= 0;
+    if (old ? finite(old.authorized) && !finite(cls.authorized) : !whole) {
+      out.push(problem('bad_authorized', `${cls.name}: enter the authorized shares as a whole number.`));
+    }
+  }
+  return out;
+}
+
+/** A class in use keeps its kind, and a plan that has granted keeps its class. */
+/** @type {(previous: Data, next: Data, state: State) => Problem[]} */
+function frozenProblems(previous, next, state) {
+  const out = [];
+  const used = new Set([...state.allCerts, ...state.grants].map((x) => x.classId));
+  for (const old of previous.classes || []) {
+    const now = (next.classes || []).find((/** @type {Row} */ c) => c.id === old.id);
+    if (now && now.kind !== old.kind && used.has(old.id)) {
+      out.push(problem('class_in_use', `${old.name}: shares are recorded in this class, so its kind cannot change.`));
+    }
+  }
+  const drawnOn = new Set(effectiveLedger(previous).filter((e) => e.type === 'grant' || e.type === 'issue')
+    .map((e) => e.poolId));
+  for (const old of previous.pools || []) {
+    const now = (next.pools || []).find((/** @type {Row} */ p) => p.id === old.id);
+    if (now && old.classId && now.classId !== old.classId && drawnOn.has(old.id)) {
+      out.push(problem('class_in_use', `${old.name}: awards were made from this plan, so its share class cannot `
+        + 'change.'));
+    }
+  }
+  return out;
+}
+
+/** The saved ledger, read through the new classes, plans and values, must give the same certificates and payouts. */
+/** @type {(previous: Data, next: Data, state: State) => Problem[]} */
+function rewriteProblems(previous, next, state) {
+  const outside = (/** @type {Data} */ d) => JSON.stringify([d.classes, d.pools, d.fmvs]);
+  if (outside(previous) === outside(next)) return [];
+  let now;
+  try {
+    const mixed = { ...previous, classes: next.classes, pools: next.pools, fmvs: next.fmvs };
+    now = deriveState(/** @type {CompanyData} */ (mixed), '9999-12-31');
+  } catch {
+    return []; // a missing class or plan is reported as an unknown reference
+  }
+  const certs = new Map(now.allCerts.map((c) => [c.id, c]));
+  const changed = state.allCerts.find((c) => {
+    const other = certs.get(c.id);
+    return !other || other.label !== c.label || other.classId !== c.classId || other.shares !== c.shares;
+  });
+  const payouts = new Map(now.payouts.map((p) => [p.id, p]));
+  const paid = state.payouts.find((p) => {
+    const other = payouts.get(p.id);
+    return !other || other.shares !== p.shares || other.cash !== p.cash || other.fmv !== p.fmv;
+  });
+  if (!changed && !paid) return [];
+  const what = changed ? `certificate ${changed.label}` : `the payment on ${paid?.label}`;
+  return [problem('history_rewritten', `This change would alter ${what}, which is already recorded. Change the class, `
+    + 'plan or share value back, or correct the ledger entry first.', changed?.id || paid?.id)];
+}
+
+/**
+ * Problems with how classes, plans and share values changed.
+ * @param {Data} previous
+ * @param {Data} next
+ * @param {State | undefined} state the previous data replayed to the end, when it could be
+ * @returns {Problem[]}
+ */
+export function outsideProblems(previous, next, state) {
+  const fields = authorizedFieldProblems(previous, next);
+  if (!state) return fields;
+  return [...fields, ...frozenProblems(previous, next, state), ...rewriteProblems(previous, next, state)];
+}

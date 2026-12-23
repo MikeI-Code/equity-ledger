@@ -177,6 +177,8 @@ export interface IssueEntry extends EntryBase {
   label?: string;
   source?: string;
   poolId?: string;
+  /** The SAFE or note these shares were issued for. */
+  safeId?: string;
   restricted?: Partial<VestingTerms>;
   vesting?: { months: number; cliff?: number; vestStart?: Day } & AccelerationTerms;
   fmvOverride?: FmvOverride;
@@ -365,6 +367,8 @@ export interface ReplayOptions {
   problems?: ReplayProblem[];
   /** Certificate numbers to keep, so that correcting an earlier issue does not renumber the later ones. */
   labels?: { byId: Map<string, string>; counters: Record<string, number> };
+  /** Called after the last entry of each day, with the certificates and plans as they then stand. */
+  onDay?: (date: Day, certs: Certificate[], pools: PoolState[]) => void;
 }
 
 /** contract: a stock split of one class or of all of them. */

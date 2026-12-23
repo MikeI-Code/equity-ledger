@@ -490,7 +490,10 @@ export function ocfToLedger(input, { existing = null } = {}) {
       if (t.quantity_converted != null || t.balance_security_id) { skip(t, 'partial conversion is not modelled'); continue; }
       const res = arr(t.resulting_security_ids).map(id => issBySec.get(id));
       if (!res.length || res.some(r => !r || r.object_type !== 'TX_STOCK_ISSUANCE')) { skip(t, 'the resulting stock issuance was not found'); continue; }
-      entries.push({ id: mint(t.id), type: 'safe_convert', date, safeId: sec.entryId, shares: res.reduce((a, r) => a + (posInt(r.quantity) || 0), 0), origin: origin(t) }); secs.delete(t.security_id); ok(t); continue;
+      entries.push({ id: mint(t.id), type: 'safe_convert', date, safeId: sec.entryId, shares: res.reduce((a, r) => a + (posInt(r.quantity) || 0), 0), origin: origin(t) });
+      const made = new Set(res.map(r => secs.get(r.security_id)?.entryId));
+      for (const x of entries) if (x.type === 'issue' && made.has(x.id)) x.safeId = sec.entryId;
+      secs.delete(t.security_id); ok(t); continue;
     }
     if (RETRACTION.has(T)) {
       if (issBySec.has(t.security_id)) { ok(t); warn(`Security ${t.security_id} was retracted by ${t.id}; its issuance is not imported.`); } else skip(t, `security ${t.security_id} is unknown`);

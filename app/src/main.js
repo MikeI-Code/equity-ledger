@@ -22,6 +22,7 @@ import { openSignedImport, openSignedReview, signedImportsSection, handleSignedA
 import { linksFor } from './signedImport.js';
 import { exportableData, maskEin } from './docSensitive.js';
 import { applyDraftToData } from './pendingImport.js';
+import { unusedReserve } from './reserve.js';
 import { dealRoomsPage, installDealRooms, resetDealRooms } from './dealRooms.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm, handleGuestForm, uploadInboxHtml, waitingUploads } from './portalAdmin.js';
 import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
@@ -1829,7 +1830,7 @@ for (const type of /** @type {const} */ (['click', 'change', 'input'])) app.addE
 app.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   ev.preventDefault();
-  handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded, current: () => data }).then(r => {
+  handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded, current: () => data, by: user.email }).then(r => {
     if (r?.message) { if (location.hash.startsWith('#/documents')) toast(r.message); else ui.portalMsg = r.message; } if (r?.changed) save(); if (r?.documents) uploads.key = null;
     if (r?.reload) return reloadPortal(); render();
   }).catch(e => { ui.portalMsg = e.message; render(); });
@@ -2016,6 +2017,7 @@ app.addEventListener('change', (ev) => {
     const file = ev.target.files[0]; if (!file) return;
     file.text().then(t => importCompanyFile(JSON.parse(t), {
       data: () => data,
+      user: () => user.email,
       replace: (d) => { data = d; save(); render(); },
       reopen: () => { go('dashboard'); render(); },
     })).catch(e => alert(e.message));
@@ -2060,7 +2062,7 @@ app.addEventListener('submit', async (ev) => {
       let id = d.holderId;
       if (!id) { if (!d.name.trim()) return err('Choose a stakeholder or type a name.'); const s = { id: uid('sh'), name: d.name.trim(), email: (d.email || '').trim(), type: d.type, relationship: d.relationship, title: '', employeeId: '', costCenter: '', address: '' }; data.stakeholders.push(s); id = s.id; }
       const k = data.classes.find(x => x.id === d.classId); const st = deriveState(data, '9999-12-31');
-      const used = st.certs.filter(x => x.classId === k.id).reduce((a, x) => a + x.shares, 0) + st.pools.filter(p => p.classId === k.id).reduce((a, p) => a + p.reservedTotal, 0);
+      const used = st.certs.filter(x => x.classId === k.id).reduce((a, x) => a + x.shares, 0) + unusedReserve(st, k.id);
       if (used + +d.shares > k.authorized) return err(`Only ${num(k.authorized - used)} ${k.name} shares are left to issue. Raise the authorized count on the Share classes step if the certificate allows more.`);
       addTx({ type: 'issue', date: d.date, holderId: id, classId: k.id, shares: +d.shares, price: +d.price || 0, note: 'Recorded at setup' }); break;
     }
@@ -2124,9 +2126,7 @@ app.addEventListener('submit', async (ev) => {
       if (!d.holderId) return err('Choose a stakeholder.');
       const st = deriveState(data, '9999-12-31'); const cls = data.classes.find(c => c.id === d.classId);
       const issued = st.certs.filter(c => c.classId === cls.id).reduce((a, c) => a + c.shares, 0);
-      const poolIds = st.pools.filter(p => p.classId === cls.id).map(p => p.id);
-      const reserved = st.pools.filter(p => p.classId === cls.id).reduce((a, p) => a + p.reservedTotal, 0)
-        - st.grants.filter(g => poolIds.includes(g.poolId)).reduce((a, g) => a + g.exercised, 0);
+      const reserved = unusedReserve(st, cls.id);
       if (issued + reserved + +d.shares > cls.authorized) return err(`Not enough authorized ${cls.name}: ${num(cls.authorized - issued - reserved)} left after the plan reserve.`);
       if (+d.vestMonths > 0 && (+d.vestCliff || 0) > +d.vestMonths) return err('The cliff cannot be longer than the vesting period.');
       addTx({ type: 'issue', date: d.date, holderId: d.holderId, classId: d.classId, shares: +d.shares, price: +d.price, ...(+d.vestMonths > 0 ? { vesting: { months: +d.vestMonths, cliff: +d.vestCliff || 0, ...accelFromForm(d) } } : {}) }); break;

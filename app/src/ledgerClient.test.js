@@ -19,7 +19,9 @@ const server = new MemoryAccountStore();
 const clone = (/** @type {any} */ v) => JSON.parse(JSON.stringify(v));
 
 const issue = (/** @type {string} */ id, /** @type {number} */ shares, /** @type {object} */ rest = {}) => (
-  { id, type: 'issue', date: '2024-01-01', holderId: 'sh1', classId: 'cs', shares, price: 1, ...rest }
+  // the server only accepts new entries in the saver's name, recorded just now
+  { id, type: 'issue', date: '2024-01-01', recorded: new Date().toISOString(), by: 'ada@example.test', holderId: 'sh1',
+    classId: 'cs', shares, price: 1, ...rest }
 );
 const start = {
   company: { name: 'Acme Test Inc.' },
@@ -119,7 +121,8 @@ const invite = await (await call(jar, `/api/account/companies/${co}/invites`, {
 })).json();
 await post('/invites/accept', { token: invite.token });
 const now = await saved();
-await post(`/companies/${co}/data`, { data: { ...now.data, ledger: [...now.data.ledger, issue('theirs', 10)] } },
+const theirEntry = issue('theirs', 10, { by: 'bo@example.test' });
+await post(`/companies/${co}/data`, { data: { ...now.data, ledger: [...now.data.ledger, theirEntry] } },
   'PUT', { 'if-match': String(now.version) });
 await change((d) => d.ledger.push(issue('mine', 20)));
 assert(store.syncStatus().state === 'conflict', 'a stale save is a conflict');

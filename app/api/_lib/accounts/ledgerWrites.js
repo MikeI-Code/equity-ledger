@@ -7,10 +7,11 @@
 import { requireRole, AccountError, audit, checkData } from './service.js';
 import { encryptJson, decryptJson } from './datakey.js';
 import { checkSave } from '../../../src/ledgerCheck.js';
+import { attributionProblems } from '../../../src/attribution.js';
 
 /** @typedef {import('./store.js').MemoryAccountStore} Store */
 /** @typedef {import('../../../src/types.js').RawData} Data */
-/** @typedef {{ user: { id: string } }} Auth */
+/** @typedef {{ user: { id: string, email: string } }} Auth */
 /** @typedef {{ store: Store, keys: object, auth: Auth, companyId: string, now: number }} Target */
 
 const WRITE = ['owner', 'admin'];
@@ -86,7 +87,9 @@ export async function putCompanyData(store, keys, auth, companyId, { data, ifMat
   const expected = expectedVersion(ifMatch);
   checkData(data);
   const record = await currentRecord(store, companyId, expected);
-  const problems = checkSave(decryptJson(keys, companyId, record), data);
+  const previous = decryptJson(keys, companyId, record);
+  const broken = checkSave(previous, data);
+  const problems = broken.length ? broken : attributionProblems(previous, data, auth.user.email, now);
   if (problems.length) {
     const detail = { version: expected, ...refusalDetail(problems) };
     await audit(store, { companyId, userId: auth.user.id, action: 'data.refused', detail }, now);

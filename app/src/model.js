@@ -4,6 +4,7 @@
 import { normalizeOcrText } from './ocrText.js';
 import { effectiveLedger, mergedName, META_TYPES } from './corrections.js';
 import { allocate, multiplyMoney, roundCents, roundTo, sumMoney } from './money.js';
+import { unusedReserve } from './reserve.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
 const roundDiff = (price) => roundTo(price, 10);
@@ -283,6 +284,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   // Restricted stock keeps its schedule when it is split by a transfer.
   const scaled = (c, n) => c.restricted ? { ...c.restricted, original: c.restricted.original * n / c.shares } : undefined;
   const entries = [...effectiveLedger(data)].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  let day = ''; // for opts.onDay, which sees the totals at the end of each day that has entries
   const cocs = cocList(data).filter(c => c.date <= asOf);
   // vesting_amend entries (append-only corrections: the vesting terms of an issuance, e.g. from a formation record) replace the terms of the issue they name
   // A vesting_amend can carry the schedule (a `restricted` block, or a `vesting` { months, cliff, vestStart? }), the acceleration
@@ -296,6 +298,8 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const limbo = [];      // grants whose holder left (qualifying, double trigger) before any change of control
   for (const e of entries) {
     if (e.date > asOf) continue;
+    if (day && e.date !== day) opts.onDay?.(day, certs, pools);
+    day = e.date;
     switch (e.type) {
       case 'issue': {
         const cls = clsById[e.classId];
@@ -460,6 +464,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
       }
     }
   }
+  if (day) opts.onDay?.(day, certs, pools);
   // limbo grants: a change of control in the pre-window vests their unvested units; once the window has
   // closed without one, what is still unvested is cancelled. Inside the window the units stay outstanding.
   for (const g of limbo) {
@@ -498,15 +503,24 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   return { changesOfControl: cocs, certs: certs.filter(c => c.status === 'outstanding'), allCerts: certs, grants, safes, pools, repurchases, forfeits, payouts, asOf };
 }
 
-// Certificate numbers as the ledger first read, so correcting one entry does not renumber the others.
+// A certificate keeps the number it got when it first appeared, and no number is given out twice: the ledger is
+// numbered as it read just before and just after each correction, in the order recorded.
 function originalLabels(data) {
-  const original = (data.ledger || []).filter(e => !META_TYPES.includes(e.type));
+  const ledger = data.ledger || [];
   const labels = { byId: new Map(), counters: {} };
-  for (const c of deriveState({ ...data, ledger: original }, '9999-12-31', { labels }).allCerts) {
-    labels.byId.set(c.id, c.label);
-    const [, prefix, n] = /^(.*)-(\d+)$/.exec(c.label) || [];
-    if (prefix !== undefined) labels.counters[prefix] = Math.max(labels.counters[prefix] || 0, +n);
-  }
+  const number = (entries) => {
+    for (const c of deriveState({ ...data, ledger: entries }, '9999-12-31', { labels }).allCerts) {
+      if (labels.byId.has(c.id)) continue;
+      labels.byId.set(c.id, c.label);
+      const [, prefix, n] = /^(.*)-(\d+)$/.exec(c.label) || [];
+      if (prefix !== undefined) labels.counters[prefix] = Math.max(labels.counters[prefix] || 0, +n);
+    }
+  };
+  ledger.forEach((e, i) => {
+    if (e.type !== 'correction') return;
+    if (ledger[i - 1]?.type !== 'correction') number(ledger.slice(0, i));
+    number(ledger.slice(0, i + 1));
+  });
   return labels;
 }
 
@@ -1493,8 +1507,7 @@ export function checkDraftSet(data, set) {
       const want = set.rows.filter(r => r.classId === cls.id).reduce((a, r) => a + (r.shares || 0), 0);
       if (!want) continue;
       const issued = st.certs.filter(c => c.classId === cls.id).reduce((a, c) => a + c.shares, 0);
-      const pools = st.pools.filter(p => p.classId === cls.id);
-      const reserved = pools.reduce((a, p) => a + p.reservedTotal, 0) - st.grants.filter(g => pools.some(p => p.id === g.poolId)).reduce((a, g) => a + g.exercised, 0);
+      const reserved = unusedReserve(st, cls.id);
       const left = cls.authorized - issued - reserved;
       if (want > left) issues.push(`${cls.name}: this set issues ${want.toLocaleString()} but only ${Math.max(0, left).toLocaleString()} are authorized and unreserved.`);
     }

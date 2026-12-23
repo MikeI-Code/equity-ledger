@@ -24,7 +24,7 @@ const realDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) &
 // Field kinds: id, str, bool, date, int (any integer), int+ (>0), int0 (>=0), num (>=0), num+ (>0), frac (0..1),
 // enum:a|b, ref:holder|class|pool|cert|grant|safe
 const KINDS = {
-  issue: { req: { holderId: 'ref:holder', classId: 'ref:class', shares: 'int+', price: 'num' }, opt: { poolId: 'ref:pool', source: 'str', label: 'str', vesting: 'vesting' } },
+  issue: { req: { holderId: 'ref:holder', classId: 'ref:class', shares: 'int+', price: 'num' }, opt: { poolId: 'ref:pool', safeId: 'ref:safe', source: 'str', label: 'str', vesting: 'vesting' } },
   grant: { req: { label: 'str', holderId: 'ref:holder', shares: 'int+', strike: 'num', optionType: 'enum:ISO|NSO|RSU|SAR|WARRANT', vestStart: 'date', months: 'int+' },
     opt: { poolId: 'ref:pool', classId: 'ref:class', awardType: 'enum:ISO|NSO|RSU|SAR|WARRANT', cliffMonths: 'int0', every: 'int+', expiresOn: 'date', settleIn: 'enum:cash|shares' } },
   exercise: { req: { grantId: 'ref:grant', shares: 'int+' }, opt: {} },
@@ -292,7 +292,7 @@ export function companyFromDraft(draft, name, { by = '', files = [], report, for
 export function applyDraftToData(data, draft, meta, { by = '', format = 'ocf' } = {}) {
   data.stakeholders.push(...draft.stakeholders); data.classes.push(...draft.classes); data.pools.push(...draft.plans); (data.fmvs || (data.fmvs = [])).push(...draft.fmvs);
   const now = new Date().toISOString();
-  for (const e of draft.entries) data.ledger.push({ recorded: now, by, ...e });
+  for (const e of draft.entries) data.ledger.push({ ...e, recorded: now, by });
   (data.imports || (data.imports = [])).push({ id: uid('imp'), at: now, by, format, files: meta.files, mapped: meta.report.mapped, skipped: meta.report.skipped.length, mismatches: meta.report.reconciliation.mismatches });
   recordDecision(data, { actor: by, action: 'accepted', source: 'ocf', at: now, summary: `Imported ${(meta.files || []).join(', ') || 'an Open Cap Table file'}: ${draft.entries.length} ledger entr${draft.entries.length === 1 ? 'y' : 'ies'}, ${draft.stakeholders.length} stakeholder${draft.stakeholders.length === 1 ? '' : 's'}${format === 'assistant' ? ' (staged by an assistant)' : ''}`, ledgerIds: draft.entries.map((e) => e.id) });
   return data;

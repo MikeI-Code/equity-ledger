@@ -2,6 +2,7 @@
 // Loading a company file over the open company. On the server the ledger is append-only, so a file that would change
 // or drop recorded entries cannot replace it; it can become a new company instead.
 import { checkSave } from './ledgerCheck.js';
+import { attributionProblems } from './attribution.js';
 import { normalizeData } from './model.js';
 import { serverMode, createCompany, currentCompany, flush, syncStatus } from './store.js';
 import { confirmDialog, toast } from './ui.js';
@@ -11,6 +12,7 @@ import { confirmDialog, toast } from './ui.js';
  * @param {import('./types.js').RawData} parsed
  * @param {{
  *   data: () => import('./types.js').RawData,
+ *   user: () => string,
  *   replace: (data: import('./types.js').CompanyData) => void,
  *   reopen: () => void,
  * }} ctx
@@ -19,7 +21,9 @@ import { confirmDialog, toast } from './ui.js';
 export async function importCompanyFile(parsed, ctx) {
   if (!Array.isArray(parsed?.ledger) || !Array.isArray(parsed?.classes)) return toast('Not a company file.', 'error');
   const file = normalizeData(parsed);
-  if (!serverMode() || !currentCompany() || !checkSave(ctx.data(), file).length) return ctx.replace(file);
+  const fits = () => !checkSave(ctx.data(), file).length
+    && !attributionProblems(ctx.data(), file, ctx.user(), Date.now()).length;
+  if (!serverMode() || !currentCompany() || fits()) return ctx.replace(file);
   const ok = await confirmDialog('Create a new company from this file?', {
     text: 'This file would change or drop entries already recorded here, so it cannot replace this company. '
       + 'It can be loaded as a separate company.',

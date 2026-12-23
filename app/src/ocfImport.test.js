@@ -131,6 +131,7 @@ const optsOf = (r, holder, asOf) => st(r, asOf).s.grants.filter(g => g.holderId 
   const conv = { object_type: 'TX_CONVERTIBLE_CONVERSION', id: 'cv1', date: '2024-08-01', security_id: 'ssafe', reason_text: 'Series A', trigger_id: 'trg', resulting_security_ids: ['sconv'] };
   const r2 = run([safe, conv, stockIss('cv1i', 'sconv', 'B', 'pre', 250000, '2.00', '2024-08-01')]);
   assert(r2.draft.entries.some(x => x.type === 'safe_convert' && x.shares === 250000) && r2.draft.entries.find(x => x.type === 'issue').source === 'SAFE conversion', 'SAFE conversion: entry and result issue');
+  assert(r2.draft.entries.find(x => x.type === 'issue').safeId === r2.draft.entries.find(x => x.type === 'safe').id, 'SAFE conversion: the issue names its SAFE');
   assert(st(r2).s.safes[0].status === 'converted' && held(r2, 'B', 'pre') === 250000 && r2.report.reconciliation.ok, 'SAFE converted: B holds 250,000 Series A');
   const other = run([{ ...safe, conversion_triggers: [{ type: 'ELECTIVE_AT_WILL', trigger_id: 't', conversion_right: { type: 'CONVERTIBLE_CONVERSION_RIGHT', conversion_mechanism: { type: 'FIXED_AMOUNT_CONVERSION', converts_to_quantity: '100' } } }] }]);
   assert(other.report.skipped.length === 1 && /mechanism/.test(other.report.skipped[0].reason), 'a convertible with an unmodelled mechanism is skipped');
