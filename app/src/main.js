@@ -41,6 +41,7 @@ import { checkGrantStrike, valuationAlerts, fmvTypeLabel, fmvDetail, recordFmv, 
 import { multiplyMoney, roundPrice, sumMoney } from './money.js';
 import { createRegistry, liveContext } from './registry.js';
 import { appFeatures } from './features.js';
+import { consentSetup } from './governancePages.js';
 
 const app = document.getElementById('app');
 installUi();
@@ -95,7 +96,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView, ...features.pages() };
+  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView, ...features.pages() };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -200,11 +201,11 @@ function security() {
 // Sidebar: every page, grouped by the job it does. NAV stays the flat list of [route, label].
 const NAV_GROUPS = [
   ['Overview', [['dashboard', 'Overview']]],
-  ['Ownership', [['captable', 'Ownership table'], ['voting', 'Voting power'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity']]],
+  ['Ownership', [['captable', 'Ownership table'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity']]],
   ['Equity', [['issue', 'Issue equity'], ['waiting', 'Equity in waiting'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Deal room']]],
   ['Modeling', [['safemodel', 'Model SAFEs'], ['round', 'Model a round'], ['waterfall', 'Exit payout'], ['sale', 'Sale & acceleration'], ['scenarios', 'Scenarios'], ['valuation', 'Valuation']]],
-  ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['consents', 'Consents'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
+  ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
   ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
   ['Company', [['entity', 'Company profile'], ['settings', 'Share classes & plans'], ['setup', 'Company setup'], ['companies', 'Companies'], ['security', 'Security'], ['how', 'How it works']]],
 ];
@@ -221,7 +222,7 @@ for (const feature of appFeatures(context)) features.register(feature);
 const navGroups = features.navigation(NAV_GROUPS);
 const NAV = navGroups.flatMap(g => g[1]);
 // Detail pages light up the list page they belong to.
-const NAV_PARENT = { ...features.parents(), stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', consent: 'consents', report: 'reports', 'report-builder': 'reports', scenario: 'scenarios' };
+const NAV_PARENT = { ...features.parents(), stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', report: 'reports', 'report-builder': 'reports', scenario: 'scenarios' };
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '?';
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
 function shell(page, body) {
@@ -638,82 +639,6 @@ function raiseView() {
     ${mx.count && bm.p50 ? `<table><thead><tr><th>SAFE</th><th>Investor</th><th class="r">Cap</th><th class="r">Discount</th><th>Against the market</th></tr></thead><tbody>${mx.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${holderName(r.holderId)}</td><td class="r">${r.cap ? money(r.cap) : 'None'}</td><td class="r">${r.discount ? pct(r.discount, 0) : '—'}</td><td>${r.position || 'no cap'}</td></tr>`).join('')}</tbody></table>` : ''}
   </section></div>
   <section class="card scroll"><div class="row between"><h2>Funding history</h2><a href="#/rounds">All details →</a></div>${(() => { const fr = fundingRounds(data); return fr.length ? roundsTable(fr) : '<p class="muted">No financings yet.</p>'; })()}</section>`;
-}
-
-// Consents: board and shareholder written consents. Set up who takes part and reusable
-// resolution templates, draft a consent, circulate it, record each response, and see when
-// it has the approvals it needs.
-const CONSENT_TEMPLATES = {
-  board: [
-    ['Approve option grants', 'the stock option grants listed in the attached schedule are approved, at an exercise price equal to the fair market value of the common stock on the grant date.'],
-    ['Adopt a 409A valuation', 'the independent valuation of the common stock dated as shown is adopted as its fair market value for option grants until it is replaced.'],
-    ['Appoint an officer', 'the person named is appointed to the office stated, to serve at the pleasure of the board.'],
-    ['Open a bank account', 'the officers are authorized to open and operate accounts in the company\'s name with the bank named and to sign its standard resolutions.'],
-    ['Approve the annual budget', 'the operating budget for the coming fiscal year, as presented to the board, is approved.'],
-  ],
-  shareholder: [
-    ['Increase the option pool', 'the number of shares reserved under the equity incentive plan is increased by the number stated.'],
-    ['Increase authorized shares', 'an amendment to the certificate of incorporation increasing the authorized shares to the number stated is approved.'],
-    ['Elect directors', 'the persons named are elected as directors to serve until their successors are elected and qualified.'],
-    ['Approve a financing', 'the sale of preferred stock on the terms presented, and the related amendments to the certificate of incorporation, are approved.'],
-  ],
-};
-function consentSetup(body) {
-  const s = data.consentSetup || (data.consentSetup = {});
-  if (!s[body]) s[body] = { participants: body === 'board' ? data.stakeholders.filter(x => /board|director/i.test((x.relationship || '') + ' ' + (x.title || ''))).map(x => x.id) : [], templates: CONSENT_TEMPLATES[body].map(([title, text]) => ({ id: uid('ctpl'), title, text })) };
-  return s[body];
-}
-const CONSENT_STATUS = { draft: 'Draft', circulating: 'Out for approval', passed: 'Approved', failed: 'Not approved', withdrawn: 'Withdrawn' };
-const ruleLabel = (r) => r === 'unanimous' ? 'Unanimous' : r === 'majority' ? 'Majority' : `At least ${r}%`;
-function consentsView() {
-  const body = query().get('body') === 'shareholder' ? 'shareholder' : 'board';
-  const st = deriveState(data, today()); const setupB = consentSetup(body);
-  const list = (data.consents || []).filter(c => c.body === body).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
-  const rows = list.map(c => ({ c, t: consentTally(data, st, c) }));
-  const count = (s) => rows.filter(r => r.t.status === s).length;
-  const approvedSets = drafts().filter(s => s.status !== 'draft');
-  const label = body === 'board' ? 'Board' : 'Shareholder';
-  return `<div class="head"><h1>Consents</h1></div>
-  <nav class="tabs" aria-label="Consent type"><a href="#/consents" class="${body === 'board' ? 'on' : ''}">Board</a><a href="#/consents?body=shareholder" class="${body === 'shareholder' ? 'on' : ''}">Shareholder</a></nav>
-  <p class="muted">${body === 'board' ? 'Directors approve actions in writing instead of meeting. Each director has one vote; written board consents normally need every director.' : 'Stockholders approve actions in writing. Votes are the shares each holder has today (preferred counted as converted); holders of a majority of the votes outstanding can usually act without a meeting.'}</p>
-  <div class="kpis">${kpi('Drafts', count('draft'))}${kpi('Out for approval', count('circulating'))}${kpi('Approved', count('passed'))}${kpi('Not approved', count('failed'))}</div>
-  <details class="card" ${body === 'board' && !setupB.participants.length ? 'open' : ''}><summary><b>Manage ${label.toLowerCase()} consents</b> <span class="muted">${body === 'board' ? `${setupB.participants.length} director${setupB.participants.length === 1 ? '' : 's'}, ` : ''}${setupB.templates.length} templates</span></summary>
-    ${body === 'board' ? `<h2>Directors</h2><form class="stack" data-form="cs-dirs" data-body="board"><fieldset>${data.stakeholders.map(s => `<label class="check"><input type="checkbox" name="ids" value="${s.id}" ${setupB.participants.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('') || '<span class="muted">Add stakeholders first.</span>'}</fieldset><button class="btn small">Save directors</button></form>` : '<p class="muted">Every holder of voting shares takes part, weighted by shares. Mark a class as non-voting on Share classes &amp; plans to leave it out.</p>'}
-    <h2>Templates</h2><ul class="issues">${setupB.templates.map(t => `<li><b>${esc(t.title)}</b> <span class="muted">${esc(t.text)}</span> <button class="btn ghost small" data-act="cs-tpldel" data-body="${body}" data-id="${t.id}">Remove</button></li>`).join('')}</ul>
-    <form class="grid-form" data-form="cs-tpladd" data-body="${body}"><label>Title<input name="title" required></label><label>Resolution text<input name="text" required placeholder="the … is approved."></label><button class="btn small">Add template</button></form></details>
-  <section class="card"><h2>New ${label.toLowerCase()} consent</h2><form class="stack" data-form="cs-new" data-body="${body}">
-    <div class="grid-form"><label>Title<input name="title" required placeholder="e.g. Q3 option grants"></label>
-    <label>Start from a template<select data-cs-tpl data-body="${body}"><option value="">Choose…</option>${setupB.templates.map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select></label>
-    ${approvedSets.length && body === 'board' ? `<label>Or from an equity draft set<select data-cs-set><option value="">Choose…</option>${approvedSets.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>` : ''}
-    <label>Approval needed<select name="threshold"><option value="${body === 'board' ? 'unanimous' : 'majority'}">${body === 'board' ? 'Unanimous' : 'Majority of votes outstanding'}</option><option value="${body === 'board' ? 'majority' : 'unanimous'}">${body === 'board' ? 'Majority of directors' : 'Unanimous'}</option><option value="66.67">At least two thirds</option><option value="75">At least 75%</option></select></label></div>
-    <label>Resolutions <span class="muted">(one per paragraph; each starts "RESOLVED,")</span><textarea name="resolutions" rows="5" required></textarea></label>
-    <button class="btn primary">Create draft</button></form></section>
-  <section class="card scroll"><h2>${label} consents</h2>${rows.length ? `<table><thead><tr><th>Title</th><th>Created</th><th>Rule</th><th>Status</th>${body === 'board' ? '<th>Signature</th>' : ''}<th class="r">Approved</th><th></th></tr></thead><tbody>${rows.map(({ c, t }) => `<tr><td><a href="#/consent/${c.id}">${esc(c.title)}</a></td><td>${(c.created || '').slice(0, 10)}</td><td>${ruleLabel(t.rule)}</td><td><span class="tag ${t.status}">${CONSENT_STATUS[t.status]}</span></td>${body === 'board' ? `<td>${sigCell('consent', c.id, 'consent')}</td>` : ''}<td class="r">${body === 'board' ? `${t.yes} of ${t.total}` : pct(t.total ? t.yes / t.total : 0)}</td><td><a href="#/consent/${c.id}">Open</a></td></tr>`).join('')}</tbody></table>` : emptyState('Nothing awaiting a signature', 'A consent records a decision without a meeting. Start one from a template and it collects approvals here.')}</section>`;
-}
-// Board consents can be signed by the directors through SignuDoc. The consent is effective when the envelope completes;
-// the approval count above is still the ledger's own tally from the responses recorded here (nothing in the ledger changes).
-function consentSignature(c) {
-  const env = sigFor('consent', c.id, 'consent'), eff = consentEffective(forDocRef(sigEnvs(), docRef('consent', 'consent', c.id)));
-  const canSend = sigWriter() && c.circulated && !c.withdrawn && (!env || !['sent', 'draft'].includes(env.status));
-  const menu = menuFor(env);
-  return `<section class="card"><div class="head"><h2>Director signatures</h2>${pillOf(env)}${eff.effective ? ` <span class="tag ok">Effective ${esc(new Date(eff.on).toLocaleDateString('en-US', { dateStyle: 'medium' }))}</span>` : ''}</div>
-    <p class="muted">${eff.effective ? 'Every director has signed, so this consent is effective.' : env && ['sent', 'draft'].includes(env.status) ? 'Waiting for the directors to sign. The consent is effective when the last one signs.' : c.circulated ? 'Send the consent to the directors to sign electronically. It is effective when the last director signs.' : 'Send the consent for approval first, then send it for signature.'}</p>
-    <div class="row">${canSend ? signSendBtn('consent', 'consent', c.id) : ''}${menu ? rowMenu(c.title, menu) : ''}</div></section>`;
-}
-function consentView(id) {
-  const c = (data.consents || []).find(x => x.id === id); if (!c) return '<p>Consent not found. <a href="#/consents">All consents</a></p>';
-  const t = consentTally(data, deriveState(data, today()), c);
-  const board = c.body === 'board';
-  return `<div class="head"><h1>${esc(c.title)}</h1><span class="tag ${t.status}">${CONSENT_STATUS[t.status]}</span></div>
-  <p class="muted"><a href="#/consents${board ? '' : '?body=shareholder'}">‹ ${board ? 'Board' : 'Shareholder'} consents</a> · ${ruleLabel(t.rule)} approval</p>
-  <div class="kpis">${kpi('For', board ? t.yes : num(t.yes))}${kpi('Against', board ? t.no : num(t.no))}${kpi('Not yet responded', board ? t.out : num(t.out))}${kpi('Needed to approve', board ? t.needed : num(t.needed))}</div>
-  ${t.total ? `<div class="stack-bar big"><i style="width:${(t.yes / t.total * 100).toFixed(2)}%;background:var(--vz-good)" title="For"></i><i style="width:${(t.no / t.total * 100).toFixed(2)}%;background:var(--vz-bad)" title="Against"></i></div>` : `<p class="error">${board ? 'No directors are set for this consent.' : 'Nobody holds voting shares yet.'}</p>`}
-  ${board ? consentSignature(c) : ''}
-  <section class="card"><h2>Resolutions</h2>${(c.resolutions || []).map(r => `<p><b>RESOLVED,</b> ${esc(r)}</p>`).join('')}
-    <div class="row">${!c.circulated && !c.withdrawn ? `<button class="btn primary" data-act="cs-circ" data-id="${c.id}">Send for approval</button>` : ''}<button class="btn" data-act="cs-print" data-id="${c.id}">Open consent document</button>${c.circulated && !c.withdrawn && t.status === 'circulating' ? `<button class="btn" data-act="cs-withdraw" data-id="${c.id}">Withdraw</button>` : ''}${!c.circulated || c.withdrawn ? `<button class="btn danger" data-act="cs-del" data-id="${c.id}">Delete</button>` : ''}</div>
-    ${!c.circulated ? '<p class="muted">Responses can be recorded once the consent is sent for approval. Sending records today\'s date; share the consent document with each signer yourself.</p>' : ''}</section>
-  <section class="card scroll"><h2>${board ? 'Directors' : 'Stockholders'}</h2><table><thead><tr><th>Name</th>${board ? '' : '<th class="r">Votes</th><th class="r">%</th>'}<th>Response</th><th>Date</th><th></th></tr></thead><tbody>
-  ${t.voters.map(v => { const r = (c.responses || {})[v.holderId] || {}; return `<tr><td>${holderName(v.holderId)}</td>${board ? '' : `<td class="r">${num(v.weight)}</td><td class="r">${pct(v.weight / t.total)}</td>`}<td>${r.answer === 'approve' ? 'Approves' : r.answer === 'reject' ? 'Does not approve' : '<span class="muted">Waiting</span>'}</td><td>${r.date || ''}</td><td>${c.circulated && !c.withdrawn ? `<form class="row" data-form="cs-resp" data-id="${c.id}" data-holder="${v.holderId}"><input name="date" type="date" value="${r.date || today()}" aria-label="Response date"><button class="btn small" name="answer" value="approve">Approve</button><button class="btn small" name="answer" value="reject">Reject</button>${r.answer ? '<button class="btn ghost small" name="answer" value="">Clear</button>' : ''}</form>` : ''}</td></tr>`; }).join('')}</tbody></table></section>`;
 }
 
 // Scenarios: save named "what if" models (a sale, or a priced round), reopen them later
@@ -2157,14 +2082,6 @@ function capabilitiesSection() {
   <div class="scroll"><table><thead><tr><th>Question it answers</th><th>Here</th><th>Notes</th></tr></thead><tbody>${CAPABILITIES.map(([q, link, s, note]) => `<tr><td>${q}</td><td><span class="tag ${s}">${L[s]}</span>${link ? ` <a href="#/${link}">Open</a>` : ''}</td><td class="muted">${note}</td></tr>`).join('')}</tbody></table></div>
   <p class="muted">${CAPABILITIES.filter(c => c[2] === 'yes').length} of ${CAPABILITIES.length} built in full.</p></section>`;
 }
-function votingView() {
-  const st = deriveState(data, ui.asOf), v = votingPower(data, st);
-  return `<div class="head"><h1>Voting power</h1>${asOfBar()}</div>
-  <p class="muted">Each common share has one vote and preferred shares vote as if converted (shares × conversion ratio). Classes marked non-voting, unexercised options and SAFEs carry no votes. Mark a class non-voting on <a href="#/consents">Consents</a>.</p>
-  <div class="kpis">${kpi('Total votes', num(v.total))}${kpi('Preferred share of the vote', pct(v.preferredPct))}${kpi('Holders needed for a majority', v.controlGroupSize || '—')}${kpi('Non-voting shares', num(v.nonVotingShares))}</div>
-  <div class="grid2"><section class="card scroll"><h2>By holder</h2><table><thead><tr><th>Holder</th><th class="r">Votes</th><th class="r">Share</th></tr></thead><tbody>${v.rows.map(r => `<tr><td>${holderName(r.holderId)}</td><td class="r">${num(r.votes)}</td><td class="r">${pct(r.pct)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nobody holds voting shares yet.</td></tr>'}</tbody></table></section>
-  <section class="card scroll"><h2>By class</h2><table><thead><tr><th>Class</th><th class="r">Votes</th><th class="r">Share</th></tr></thead><tbody>${v.byClass.map(r => `<tr><td>${clsName(r.classId)}</td><td class="r">${num(r.votes)}</td><td class="r">${pct(r.pct)}</td></tr>`).join('')}</tbody></table></section></div>`;
-}
 function how() {
   return `<div class="head"><h1>How it works</h1></div>${capabilitiesSection()}
   <section class="card prose">
@@ -2274,7 +2191,7 @@ app.addEventListener('click', async (ev) => {
   }
   else if (act === 'forgetdevice') { forgetDevice(user.email); render(); }
   else if (act === 'board-del') { if (await sure('Remove this seat?')) { data.board.seats = data.board.seats.filter(s => s.id !== b.dataset.id); save(); render(); } }
-  else if (act === 'board-sync') { consentSetup('board').participants = [...new Set((data.board?.seats || []).map(s => s.directorId).filter(Boolean))]; save(); render(); }
+  else if (act === 'board-sync') { consentSetup(context, 'board').participants = [...new Set((data.board?.seats || []).map(s => s.directorId).filter(Boolean))]; save(); render(); }
   else if (act === 'info-unsend') { if (data.company.infoSent) { delete data.company.infoSent[b.dataset.id]; save(); render(); } }
   else if (act === 'fmv-del') { if (await sure('Remove this 409A value?')) { data.fmvs = (data.fmvs || []).filter(f => f.id !== b.dataset.id); save(); render(); } }
   else if (act.startsWith('dr-')) {
@@ -2368,15 +2285,6 @@ app.addEventListener('click', async (ev) => {
     u.sentOn = today(); save();
   }
   else if (act === 'upd-del') { if (await sure('Delete this update?')) { data.updates = (data.updates || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
-  else if (act.startsWith('cs-')) {
-    const c = (data.consents || []).find(x => x.id === b.dataset.id);
-    if (act === 'cs-tpldel') { const s = consentSetup(b.dataset.body); s.templates = s.templates.filter(t => t.id !== b.dataset.id); save(); render(); }
-    else if (!c) return;
-    else if (act === 'cs-circ') { c.circulated = today(); save(); render(); }
-    else if (act === 'cs-withdraw') { if (await sure('Withdraw this consent? Responses are kept on record.')) { c.withdrawn = today(); save(); render(); } }
-    else if (act === 'cs-del') { if (await sure('Delete this consent?')) { data.consents = data.consents.filter(x => x !== c); save(); go('consents' + (c.body === 'board' ? '' : '?body=shareholder')); } }
-    else if (act === 'cs-print') showHtml(writtenConsentDoc(data, c, consentTally(data, deriveState(data, today()), c), id => data.stakeholders.find(s => s.id === id)?.name || 'Unknown'), c.title);
-  }
   else if (act === 'cls-vote') { const k = data.classes.find(x => x.id === b.dataset.id); if (k) { k.voting = k.voting === false ? undefined : false; save(); render(); } }
   else if (act === 'scn-del') { if (await sure('Delete this scenario?')) { data.scenarios = (data.scenarios || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
   else if (act === 'rp-gen') generateReport(b.dataset.id, b.dataset.custom);
@@ -2412,22 +2320,6 @@ app.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-capcol]')) {
     const chosen = [...app.querySelectorAll('[data-capcol]')].filter(x => x.checked).map(x => x.dataset.capcol);
     location.hash = withQuery(route()[0], { cols: (chosen.length ? chosen : DEFAULT_CAP_COLS).join(',') });
-  }
-  if (ev.target.matches('[data-cs-tpl]') && ev.target.value) {
-    const t = consentSetup(ev.target.dataset.body).templates.find(x => x.id === ev.target.value); const f = ev.target.closest('form');
-    if (t) { const ta = f.querySelector('[name="resolutions"]'); ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + t.text; const ti = f.querySelector('[name="title"]'); if (!ti.value) ti.value = t.title; }
-    ev.target.value = '';
-  }
-  if (ev.target.matches('[data-cs-set]') && ev.target.value) {
-    const s = drafts().find(x => x.id === ev.target.value); const f = ev.target.closest('form');
-    if (s) {
-      const total = s.rows.reduce((a, r) => a + r.shares, 0);
-      const lines = s.rows.map(r => `${data.stakeholders.find(h => h.id === r.holderId)?.name || 'Unknown'}: ${num(r.shares)} ${s.kind === 'options' ? `${r.optionType || ''} options at ${price(r.strike)} per share` : `shares at ${price(r.price)} per share`}`).join('; ');
-      const ta = f.querySelector('[name="resolutions"]');
-      ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + `the ${s.kind === 'options' ? 'grant of stock options' : 'issuance of shares'} described in "${s.name}" (${s.rows.length} recipient${s.rows.length === 1 ? '' : 's'}, ${num(total)} shares in total) is approved: ${lines}.`;
-      const ti = f.querySelector('[name="title"]'); if (!ti.value) ti.value = s.name;
-    }
-    ev.target.value = '';
   }
   if (ev.target.closest('form')?.dataset.form === 'scn-edit') {
     const f = ev.target.closest('form'); const s = (data.scenarios || []).find(x => x.id === f.dataset.id);
@@ -2532,20 +2424,6 @@ app.addEventListener('submit', async (ev) => {
     case 'scn-compare': { const ids = new FormData(f).getAll('ids'); location.hash = withQuery('scenarios', { compare: ids.join(',') }); return; }
     case 'rp-search': location.hash = withQuery('reports', { search: d.search.trim() }); return;
     case 'rp-save': { const o = reportOpts(f.dataset.id); const c = { id: uid('rep'), base: f.dataset.id, name: d.name.trim(), opts: { from: o.from, to: o.to, months: o.months, columns: [...o.columns] } }; (data.customReports || (data.customReports = [])).push(c); save(); go('reports?tab=custom'); return; }
-    case 'cs-dirs': consentSetup('board').participants = new FormData(f).getAll('ids'); save(); break;
-    case 'cs-tpladd': consentSetup(f.dataset.body).templates.push({ id: uid('ctpl'), title: d.title.trim(), text: d.text.trim() }); save(); break;
-    case 'cs-new': {
-      const body = f.dataset.body; const resolutions = d.resolutions.split(/\n\s*\n|\r?\n/).map(x => x.trim().replace(/^RESOLVED,\s*/i, '')).filter(Boolean);
-      if (body === 'board' && !consentSetup('board').participants.length) return alert('Choose the directors under "Manage board consents" first.');
-      const c = { id: uid('cons'), body, title: d.title.trim(), resolutions, threshold: d.threshold, participants: body === 'board' ? [...consentSetup('board').participants] : [], responses: {}, created: new Date().toISOString() };
-      (data.consents || (data.consents = [])).push(c); save(); go('consent/' + c.id); return;
-    }
-    case 'cs-resp': {
-      const c = (data.consents || []).find(x => x.id === f.dataset.id); if (!c || !c.circulated || c.withdrawn) return;
-      const answer = ev.submitter?.value || '';
-      if (answer) c.responses[f.dataset.holder] = { answer, date: d.date || today() }; else delete c.responses[f.dataset.holder];
-      save(); break;
-    }
     case 'bench': data.benchmarks = { source: d.source.trim(), p25: +d.p25 || 0, p50: +d.p50 || 0, p75: +d.p75 || 0 }; save(); break;
     case 'upd': {
       const rec = { subject: d.subject.trim(), date: d.date, highlights: d.highlights.trim(), lowlights: d.lowlights.trim(), asks: d.asks.trim(), metrics: 'metrics' in d, recipients: new FormData(f).getAll('recipients') };
