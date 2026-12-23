@@ -114,5 +114,24 @@ await app.submit({ form: 'plan-save', id: 'plan' }, { name: 'Plan', classId: 'co
 assert.equal(plan().recycle, undefined);
 assert.match(html(), /already lapsed/);
 
+// what the form says is what the record holds
+const fresh = adminCompany();
+fresh.documents = [{ id: 'doc1', name: 'Plan.pdf' }];
+reset(fresh);
+const saved = ledger().length;
+const sar = {
+  ...fields, label: 'ES-20', awardType: 'SAR', vestingTemplateId: '', settleIn: 'shares', acceleration: 'double',
+  accelIfNotAssumed: 'on', allowEarlyExercise: '', window_default: '', window_for_cause: '', strike: '3',
+  fmvOverride: 'Board approved a lower price',
+};
+await app.submit({ form: 'grant' }, sar);
+const granted = ledger()[saved];
+assert.deepEqual([granted.awardType, granted.settleIn, granted.accelIfNotAssumed], ['SAR', 'shares', true]);
+assert.equal(granted.fmvOverride.reason, 'Board approved a lower price');
+show('plan/plan');
+await app.submit({ form: 'plan-save', id: 'plan' }, { ...terms, awardTypes: ['ISO', 'RSU', 'SAR'], vestingTemplateId: '', documentId: 'doc1' });
+assert.equal(plan().documentId, 'doc1');
+accepted(fresh);
+
 console.log('pass  plan editor and grant form');
 process.exit(0);

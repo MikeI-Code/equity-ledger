@@ -25,6 +25,9 @@ assert.equal(ledger().length, count, 'the first press only previews');
 assert.match(html(), /Share classes/);
 assert.match(html(), /480 → <b>4,800<\/b>/);
 assert.match(html(), />Record</);
+app.decline();
+await app.submit({ form: 'stock-split' }, split);
+assert.equal(ledger().length, count, 'answering No records nothing');
 await app.submit({ form: 'stock-split' }, split);
 assert.equal(ledger().length, count + 1);
 const made = ledger()[count];
@@ -73,6 +76,9 @@ assert.equal(ledger().length, count);
 assert.match(html(), /below the fair market value/);
 await app.submit({ form: 'option-reprice' }, { ...reprice, strike: '4' });
 assert.match(html(), /\$1\.00.*→/s);
+app.decline();
+await app.submit({ form: 'option-reprice' }, { ...reprice, strike: '4' });
+assert.equal(ledger().length, count, 'nor here');
 await app.submit({ form: 'option-reprice' }, { ...reprice, strike: '4' });
 assert.equal(ledger().length, count + 1);
 assert.deepEqual(
@@ -81,6 +87,18 @@ assert.deepEqual(
 );
 assert.equal(grant().strike, 4);
 accepted(before);
+
+// a price below the fair market value goes through only with a reason, which the entry keeps
+reset(structuredClone(before));
+const low = { ...reprice, strike: '0.5', fmvOverride: 'Board approved' };
+show('equity-events?tab=reprice');
+await app.submit({ form: 'option-reprice' }, low);
+await app.submit({ form: 'option-reprice' }, low);
+assert.equal(ledger().at(-1).fmvOverride.reason, 'Board approved');
+reset(structuredClone(before));
+show('equity-events?tab=reprice');
+await app.submit({ form: 'option-reprice' }, { ...reprice, strike: '4' });
+await app.submit({ form: 'option-reprice' }, { ...reprice, strike: '4' });
 
 // the repricing in the history says what changed, why and on what approval
 const history = show('ledger?sel=' + ledger()[count].id);
