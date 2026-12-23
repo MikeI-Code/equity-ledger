@@ -28,6 +28,7 @@ import { unusedReserve } from './reserve.js';
 import { dealRoomsPage, installDealRooms, resetDealRooms } from './dealRooms.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm, handleGuestForm, uploadInboxHtml, waitingUploads } from './portalAdmin.js';
 import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
+import { restrictedPage } from './accessPages.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
 import { mergedName, lastUndoable, effectiveLedger } from './corrections.js';
@@ -115,6 +116,8 @@ function renderView() {
   if (page === 'invite' && arg) { app.innerHTML = authFrame(invitePage(arg, user)); return; }
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
+  // a custom role has no company record here, only the view the server builds for it
+  if (currentRole() === 'custom') { app.innerHTML = page === 'security' ? shell(page, security()) : shell('dashboard', restrictedPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
   const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, valuation, settings, security, how, safemodel, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, ...features.pages() };
   const view = views[page] || dashboard;
@@ -253,7 +256,9 @@ function shell(page, body) {
   const coName = data?.company?.name || '';
   const past = ui.asOf !== today();
   const dates = data ? milestoneDates(data).slice(0, 14) : [];
-  const rail = navGroups.map(([g, items]) => `<div class="rail-group${items.some(([p]) => p === active) ? ' has-on' : ''}" data-group="${g.toLowerCase()}" role="group" aria-label="${g}">
+  // a custom role has one page of its own besides the account ones
+  const groups = currentRole() === 'custom' ? navGroups.map(([g, items]) => [g, items.filter(([p]) => ['dashboard', 'companies', 'security'].includes(p))]).filter(([, items]) => items.length) : navGroups;
+  const rail = groups.map(([g, items]) => `<div class="rail-group${items.some(([p]) => p === active) ? ' has-on' : ''}" data-group="${g.toLowerCase()}" role="group" aria-label="${g}">
       <a class="rail-ico" href="#/${items[0][0]}" title="${g}" aria-label="${g}">${ICON[g.toLowerCase()]}<span class="rail-gl">${g}</span></a>
       <div class="rail-fly"><p class="rail-flyh">${g}</p>${items.map(([p, l]) => `<a href="#/${p}" ${active === p ? 'class="on" aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</div></div>`).join('');
   const asOf = data ? `<div class="ctx-asof${past ? ' past' : ''}" title="${past ? 'Reading the past: every figure is as it stood on this day' : 'Every figure is read as of this day'}"><span>As of</span><input type="date" name="asof" data-asof value="${ui.asOf}" aria-label="As-of date">

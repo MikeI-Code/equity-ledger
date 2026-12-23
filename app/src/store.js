@@ -80,12 +80,16 @@ export const canWrite = () => !serverMode() || !S.companyId || S.role === 'owner
 
 export async function selectCompany(id) {
   await saveBeforeLeaving();
-  const r = await api('GET', `/companies/${encodeURIComponent(id)}/data`);
+  // a custom role never receives the company record, only the view the server builds for it (accessPages.js)
+  const limited = S.companies.find(c => c.id === id)?.role === 'custom';
+  const r = limited ? { role: 'custom', version: 0, data: null }
+    : await api('GET', `/companies/${encodeURIComponent(id)}/data`);
   S.companyId = id; S.role = r.role; S.version = r.version; S.json = r.data == null ? null : JSON.stringify(r.data); S.dirty = false; S.conflict = null;
   S.base = S.json; S.historyImport = false;
   globalThis.EQUITY_COMPANY_ID = id; // the holder portal admin uses the session for this company
   try { localStorage.setItem(SELECTED + ':' + S.user.id, id); } catch { /* private mode */ }
-  setStatus('saved', r.role === 'viewer' ? 'View only' : 'All changes saved');
+  if (limited) setStatus('idle');
+  else setStatus('saved', r.role === 'viewer' ? 'View only' : 'All changes saved');
   return r;
 }
 export async function reloadCompany() { S.dirty = false; S.conflict = null; return S.companyId ? selectCompany(S.companyId) : null; }
@@ -107,6 +111,11 @@ export async function deleteCompany(id) {
   await refreshCompanies();
   if (!S.companyId && S.companies[0]) await selectCompany(S.companies[0].id);
 }
+/** A call under one company, for features whose routes need nothing else from here (accessPages.js). */
+export const companyRequest = (method, id, path, body, headers = {}) => (
+  api(method, `/companies/${encodeURIComponent(id)}${path}`, body, headers)
+);
+export const accountUrl = (path) => API() + path;
 export const membersOf = (id) => api('GET', `/companies/${encodeURIComponent(id)}/members`);
 export const inviteMember = (id, email, role) => api('POST', `/companies/${encodeURIComponent(id)}/invites`, { email, role });
 export const revokeInvite = (id, inviteId) => api('DELETE', `/companies/${encodeURIComponent(id)}/invites/${encodeURIComponent(inviteId)}`);

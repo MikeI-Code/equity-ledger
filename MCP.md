@@ -120,6 +120,8 @@ the safest target, because you can review it and delete it. Equity Ledger is a t
 - **Role cap.** A token's scope is `read` or `draft`. It can never exceed the member's role: viewers can only create read
   tokens, and drafting needs an owner or admin. The role is checked **on every call**, so demoting or removing the member
   takes effect immediately, and a token whose member left the company stops working.
+- **Custom roles** (see [ACCOUNTS.md](ACCOUNTS.md#custom-roles)) have no assistant access: they cannot create tokens,
+  and a token made before the member was moved to one stops working.
 - **Expiry and revocation.** Optional expiry (1 to 365 days). Revoke at any time; it takes effect on the next call.
 - **Company isolation.** Tools have no company argument. A token only ever reads the company it was made for.
 - **Drafts only.** The draft tools write a pending import, never ledger entries. Applying one needs a signed-in owner or
