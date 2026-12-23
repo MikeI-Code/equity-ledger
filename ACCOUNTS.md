@@ -58,6 +58,9 @@ Custom roles (`/companies/:id` +): `GET /roles` (owner, admin); `POST /roles`, `
 `POST /roles/preview`, `POST /access-invites {email, roleId}`, `PUT /members/:userId/access {roleId}` (owner);
 `GET /access`, `GET /access/export.csv`, `POST /access/changes {op, args}` with `If-Match` (custom role members).
 
+API keys (owner, admin): `GET|POST /companies/:id/api-keys`, `DELETE /companies/:id/api-keys/:keyId`; the API they
+open is under `/api/v1` ([API.md](API.md)). Single sign-on: `GET /sso/start`, `GET /sso/callback` (below).
+
 Holder portal admin routes (`/api/portal/publish`, `/invites`, `/revoke`, `/admin/status`, `/requests`) also accept
 the account session plus header `X-Company-Id`, when the user is owner/admin of that company; they then see and change
 only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` still works and acts on the default company.

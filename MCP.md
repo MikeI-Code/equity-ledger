@@ -6,6 +6,9 @@ accepts each draft in the app. The assistant can never change the cap table by i
 
 It is available in server mode only (`app/server/serve.mjs`, see [ACCOUNTS.md](ACCOUNTS.md)) at `POST /api/mcp`.
 
+Keys for the read API ([API.md](API.md)) are a different thing: an MCP token does not open `/api/v1`, and an API key
+does not open `/api/mcp`.
+
 ## Why access tokens and not sign-in
 
 The server is normally reachable only over a private network (for example a Tailscale tailnet). A cloud-hosted
