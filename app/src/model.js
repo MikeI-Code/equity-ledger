@@ -516,7 +516,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         const unvested = c.shares - restrictedVested(rc, e.date, cocs);
         const n = Math.min(e.shares == null ? unvested : e.shares, unvested);
         const award = e.terminated && rsaAwards.find((a) => a.id === c.awardId);
-        if (award) award.terminatedOn = e.date;
+        if (award) award.terminatedOn = rc.restricted.terminatedOn;
         if (!e.terminated) note(e, 'repurchase_over', (e.shares ?? Math.max(1, unvested)) - Math.max(0, n));
         if (!(n > 0)) { if (e.terminated) c.restricted = rc.restricted; break; } // nothing to buy back (all vested, e.g. accelerated), but the departure still counts
         const px = e.price != null ? +e.price : c.price;

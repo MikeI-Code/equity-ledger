@@ -83,6 +83,11 @@ check(figures(both) === figures(explicit) && total(both) === total(explicit), 'M
 const shares = (/** @type {any} */ data) => deriveState(data, '2029-12-31').certs
   .filter((c) => c.status === 'outstanding').reduce((sum, c) => sum + c.shares, 0);
 check(shares(both) === shares(explicit), 'M4: and the departure date of the shares stands');
+// the free text of a repurchase is not why the person left
+const worded = firm([grant({ allowEarlyExercise: true }), bought,
+  { ...back, terminated: true, reason: 'company buyback', terminationReason: 'without_cause' }]);
+const departure = award(worded).events.find((/** @type {{ type: string }} */ e) => e.type === 'terminate');
+check(departure.reason === 'without_cause', `M4: the reason of the departure: ${departure.reason}`);
 // one unvested share bought back without a departure is a forfeiture of that unit, not of the grant
 const oneBack = firm([grant({ allowEarlyExercise: true }), bought, back]);
 check(total(oneBack) < total(firm([grant({ allowEarlyExercise: true }), bought])), 'M4: bought back units reverse');

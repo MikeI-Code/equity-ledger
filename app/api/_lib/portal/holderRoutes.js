@@ -4,10 +4,11 @@
 
 import { createAccountStore } from '../accounts/store.js';
 import { loadKeys } from '../accounts/datakey.js';
-import { CAP_TABLE_LEVELS, DEFAULT_LEVEL, holderCompany } from './capTableView.js';
+import { CAP_TABLE_LEVELS, DEFAULT_LEVEL, holderCompany, levelOf } from './capTableView.js';
 import { exportAll, readOwn, saveOwn } from './beneficiaries.js';
 import { PortalError } from './service.js';
 import { holderIdentity } from './identity.js';
+import { keptHolder, sameHolder } from '../../../src/corrections.js';
 
 /** @typedef {Record<string, any>} Store an account store (accounts/store.js) */
 
@@ -16,6 +17,21 @@ const json = (/** @type {number} */ status, /** @type {unknown} */ body) => new 
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 const notFound = () => new PortalError(404, 'not_found', 'No such route.');
+
+/**
+ * The level that applies to each person, under the id of the kept record.
+ * @param {Store} accounts
+ * @param {Record<string, string | undefined>} env
+ * @param {string} companyId
+ * @param {any[]} rows the stored levels
+ */
+async function effectiveLevels(accounts, env, companyId, rows) {
+  const { data } = await holderIdentity(accounts, env, companyId, '');
+  const people = new Set(rows.map((r) => keptHolder(data || {}, r.holderId)));
+  return Object.fromEntries(await Promise.all([...people].map(async (kept) => (
+    [kept, await levelOf(accounts, companyId, { data, kept, ids: sameHolder(data || {}, kept) })]
+  ))));
+}
 
 /**
  * /admin/holder-... Only a signed-in owner or admin of the company: the shared admin token is not enough for
@@ -34,7 +50,7 @@ export async function holderAdminRoute({ path, method, data, env, now, scope, ac
     const rows = await accounts.listCapTableLevels(companyId);
     const saved = await accounts.listBeneficiaries(companyId);
     return json(200, {
-      levels: Object.fromEntries(rows.map((/** @type {any} */ r) => [r.holderId, r.level])),
+      levels: await effectiveLevels(accounts, env, companyId, rows),
       beneficiaries: saved.filter((/** @type {any} */ r) => r.entries > 0).length,
     });
   }
@@ -44,8 +60,13 @@ export async function holderAdminRoute({ path, method, data, env, now, scope, ac
     if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(holderId) || !CAP_TABLE_LEVELS.includes(level)) {
       throw new PortalError(400, 'invalid_request', 'Choose a person and one of: ' + CAP_TABLE_LEVELS.join(', ') + '.');
     }
-    await accounts.setCapTableLevel({ companyId, holderId, level: level === DEFAULT_LEVEL ? null : level,
-      updatedAt: now, updatedBy: userId });
+    // the default is normally no row; where a merged record has its own level, the default has to be written
+    // down, or that record's level would apply instead
+    const { ids } = await holderIdentity(accounts, env, companyId, holderId);
+    const others = await Promise.all([...ids].filter((id) => id !== holderId)
+      .map((id) => accounts.getCapTableLevel(companyId, id)));
+    await accounts.setCapTableLevel({ companyId, holderId,
+      level: level === DEFAULT_LEVEL && !others.some(Boolean) ? null : level, updatedAt: now, updatedBy: userId });
     await accounts.addAudit({ companyId, userId, action: 'portal.cap_table_level',
       detail: { personId: holderId, level }, at: now });
     return json(200, { holderId, level });

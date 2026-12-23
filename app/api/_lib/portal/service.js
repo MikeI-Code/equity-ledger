@@ -11,6 +11,7 @@ import { multiplyMoney } from '../../../src/money.js';
 import { windowShut } from '../../../src/exerciseWindow.js';
 import { canMove, requestKind } from './requestStates.js';
 import { emitEvent } from '../events.js';
+import { outdatedPage } from './identity.js';
 
 export class PortalError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -250,15 +251,21 @@ export async function holderView(store, session, { requireTwoStep = false, canEm
 }
 const publicRequest = (r) => ({ id: r.id, grantId: r.grantId, grantLabel: r.grantLabel, shares: r.shares, cost: r.cost, status: r.status, createdAt: r.createdAt, decidedAt: r.decidedAt || null, note: r.note || '', decisionNote: r.decisionNote || '' });
 
+/** The holder's published page, unless it is outdated. session.holderIds is set by ../portal.js. */
+async function ownPage(store, session) {
+  const rec = await store.get('snapshots', session.holderId);
+  return rec && !outdatedPage(rec.snapshot, session.holderIds) ? rec : null;
+}
+
 // Which signing envelope/signer pairs the holder may open: only those in their own snapshot, marked theirs.
 export async function holderSigner(store, session, envelopeId, signerId) {
-  const rec = await store.get('snapshots', session.holderId);
+  const rec = await ownPage(store, session);
   const sig = (rec?.snapshot?.signatures || []).find(s => s.envelopeId === envelopeId);
   const signer = sig?.signers?.find(x => x.id === signerId && x.mine);
   return sig && signer ? { signature: sig, signer } : null;
 }
 export async function holderOwnsEnvelope(store, session, envelopeId) {
-  const rec = await store.get('snapshots', session.holderId);
+  const rec = await ownPage(store, session);
   return (rec?.snapshot?.signatures || []).some(s => s.envelopeId === envelopeId && s.signers?.some(x => x.mine));
 }
 
@@ -273,7 +280,7 @@ function refuseClosedWindow(award, now) {
   }
 }
 export async function createExerciseRequest(store, session, { grantId, shares, note }, now = Date.now()) {
-  const rec = await store.get('snapshots', session.holderId);
+  const rec = await ownPage(store, session);
   const award = (rec?.snapshot?.awards || []).find(a => a.id === grantId);
   if (!award) throw new PortalError(404, 'not_found', 'That award was not found.');
   // the published numbers may be older than the closing date, so it is compared with today

@@ -52,7 +52,9 @@ function eventsOf(/** @type {Row[]} */ ledger, /** @type {Row} */ award, /** @ty
     const certId = e.type === 'repurchase' ? boughtEarly.get(e.certId) || e.certId : e.certId;
     if ((e.type === 'terminate' || (e.type === 'repurchase' && e.terminated)) && !ended && ends(e, award, certId)) {
       ended = true;
-      events.push({ type: 'terminate', date: e.date, reason: e.reason || e.terminationReason || 'other' });
+      // a repurchase's `reason` is free text; why the person left is its terminationReason, as the ledger reads it
+      const why = e.type === 'repurchase' ? e.terminationReason : e.reason;
+      events.push({ type: 'terminate', date: e.date, reason: why || 'other' });
     } else if (e.type === 'repurchase' && certId === award.id && !e.terminated) {
       events.push({ type: 'forfeit', date: e.date, units: units(e.shares), entryId: e.id, byCompany: true });
     } else if (e.grantId === award.id && Object.hasOwn(OWN_EVENTS, e.type)) {

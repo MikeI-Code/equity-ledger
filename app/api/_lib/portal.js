@@ -293,6 +293,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     // ---------- holder: signed in ----------
     const session = await svc.getSession(store, readCookie(req), now);
     const needSession = () => { if (!session) throw new PortalError(401, 'not_signed_in', 'Sign in to continue.'); return session; };
+    const person = async () => asPerson(env, await uploadContext(env, accounts, needSession()), session);
     if (path === '/me' && m === 'GET') {
       let view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env), canEmail: !!mail });
       if (!view.mustSetUpTwoStep && !session.guest) {
@@ -302,8 +303,8 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
       const offers = view.mustSetUpTwoStep || session.guest ? [] : await offersForHolder({ env, store, company: ctx, signing, now }, session);
       const asked = view.mustSetUpTwoStep || session.guest ? {} : await exerciseForHolder({ env, store, company: ctx, signing, now }, session);
-      const person = await asPerson(env, ctx, session);
-      return json(200, { ...view, ...asked, offers, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, person), tenders: await tenders.holderTenders(ctx, store, session, now), ...await noticesForHolder(ctx, person) } : {}) });
+      const who = await asPerson(env, ctx, session);
+      return json(200, { ...view, ...asked, offers, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, who), tenders: await tenders.holderTenders(ctx, store, session, now), ...await noticesForHolder(ctx, who) } : {}) });
     }
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
@@ -382,7 +383,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       return json(200, await tenders.elect(ctx, store, session, { offerId: te[1], shares: data.shares }, now));
     }
     if (path === '/requests' && m === 'POST') {
-      const request = await svc.createExerciseRequest(store, needSession(), data, now);
+      const request = await svc.createExerciseRequest(store, await person(), data, now);
       await exerciseEvent(env, now, 'exercise.requested', session.companyId, request, session.holderId);
       await tell(notify, async (n) => {
         const ctx = await uploadContext(env, accounts, session);
@@ -405,13 +406,13 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (!ID.test(envelopeId)) return err(400, 'invalid_request', 'Bad envelope.');
       if (sm[2] === 'embed-link' && m === 'POST') {
         const signerId = String(data.signerId || '');
-        const ok = await svc.holderSigner(store, session, envelopeId, signerId);
+        const ok = await svc.holderSigner(store, await person(), envelopeId, signerId);
         if (!ok) return err(403, 'forbidden', 'You are not a signer on that document.');
         if (['completed', 'declined', 'voided', 'expired'].includes(ok.signature.status) || ok.signer.status === 'signed') return err(409, 'not_open', 'This document is no longer open for signing.');
         return await portalEmbedLink(env, envelopeId, signerId, data.origin);
       }
       if (m === 'GET' && sm[3]) {
-        if (!(await svc.holderOwnsEnvelope(store, session, envelopeId))) return err(403, 'forbidden', 'You are not a signer on that document.');
+        if (!(await svc.holderOwnsEnvelope(store, await person(), envelopeId))) return err(403, 'forbidden', 'You are not a signer on that document.');
         return await portalSignedFile(env, envelopeId, sm[3], { signing });
       }
     }

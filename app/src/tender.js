@@ -43,7 +43,9 @@ const whole = (/** @type {unknown} */ n) => Number.isSafeInteger(n) && Number(n)
  * @param {Offer} offer
  */
 export function offerProblem(data, offer) {
-  const known = (/** @type {string} */ id) => list(data, 'stakeholders').some((s) => s.id === id);
+  // an offer keeps the ids it was made with, so a holder merged since is looked up as the record kept
+  const known = (/** @type {string} */ id) => list(data, 'stakeholders')
+    .some((s) => s.id === keptHolder(data, id));
   const checks = /** @type {[boolean, string][]} */ ([
     [!!offer.name?.trim(), 'Give the offer a name.'],
     [list(data, 'classes').some((c) => c.id === offer.classId), 'Choose a share class.'],

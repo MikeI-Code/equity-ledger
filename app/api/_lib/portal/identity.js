@@ -19,3 +19,15 @@ export async function holderIdentity(accounts, env, companyId, holderId) {
   const data = /** @type {Row} */ (decryptJson(loadKeys(env), companyId, record));
   return { data, kept: keptHolder(data, holderId), ids: sameHolder(data, holderId) };
 }
+
+/**
+ * A published page that took in another record's holdings is wrong once that merge is undone, and nothing on it may
+ * be shown or acted on until it is published again. Unknown records count as not this person.
+ * @param {any} snapshot
+ * @param {Iterable<string> | undefined} ids the records that are this person today
+ * @returns {boolean}
+ */
+export function outdatedPage(snapshot, ids) {
+  const mine = new Set(ids);
+  return !!snapshot?.holder?.includes?.some((/** @type {string} */ id) => !mine.has(id));
+}

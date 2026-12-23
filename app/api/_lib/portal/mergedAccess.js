@@ -15,18 +15,26 @@ import { revokeHolder } from './service.js';
  * @param {string} holderId
  * @returns {Promise<{ revoked: boolean }>}
  */
-export async function removeAccess({ store, company, env, scope, now }, holderId) {
-  const ids = company
-    ? (await holderIdentity(company.accounts, env, company.companyId, holderId)).ids : new Set([holderId]);
-  let revoked = false;
-  for (const id of ids) {
-    if (company) await rooms.endAllFor(company.accounts, company.companyId, id, now);
-    // the id asked for is validated even when it is empty; the others come from the company's own record
-    revoked = (await revokeHolder(store, id, scope)).revoked || revoked;
-    // after access is gone, so that a failure here cannot leave the person signed in
-    if (company) await forgetLevel(company.accounts, company.companyId, id);
-  }
+export async function removeAccess(request, holderId) {
+  const { company, env } = request;
+  // the id asked for goes first, so that records that cannot be read never leave it signed in
+  let revoked = await removeOne(request, holderId);
+  if (!company) return { revoked };
+  const { ids } = await holderIdentity(company.accounts, env, company.companyId, holderId);
+  for (const id of ids) if (id !== holderId) revoked = (await removeOne(request, id)) || revoked;
   return { revoked };
+}
+
+/** @returns {Promise<boolean>} whether this id had anything to remove */
+async function removeOne(
+  /** @type {{ store: any, company: Company, scope: any, now: number }} */ { store, company, scope, now },
+  /** @type {string} */ id,
+) {
+  if (company) await rooms.endAllFor(company.accounts, company.companyId, id, now);
+  const { revoked } = await revokeHolder(store, id, scope);
+  // after access is gone, so that a failure here cannot leave the person signed in
+  if (company) await forgetLevel(company.accounts, company.companyId, id);
+  return revoked;
 }
 
 /** Two rows of one person as one, with what each says; the kept record's own values come first. */

@@ -229,7 +229,8 @@ function form3921Card(ctx) {
     `value="${comp.year}"></label></form>\n    <p class="muted">One record per ISO exercise in the year, with ` +
     'what the form asks for. Employees must receive theirs by January 31.</p>\n    <table><thead><tr>' +
     '<th>Employee</th><th>Grant</th><th>Grant date</th><th>Exercise date</th><th class="r">Exercise price</th>' +
-    '<th class="r">409A value on exercise</th><th class="r">Shares</th></tr></thead>' +
+    `<th class="r">${rows.length && form3921(data, comp.year).some((r) => r.fmvNote) ? 'Value used' : '409A value'} `
+    + 'on exercise</th><th class="r">Shares</th></tr></thead>' +
     `<tbody>${rows.join('') || emptyRow(7, `No ISO exercises in ${comp.year}.`)}</tbody></table>` +
     `${form3921Gaps(ctx)}</section>`
   );

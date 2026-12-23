@@ -72,6 +72,15 @@ const settled = settlement(undone, offer, [{ holderId: 'ada', shares: 100 }],
   { today: '2026-12-01', newId: () => `t${n += 1}` });
 check(settled.entries.map((e) => e.certId).join() === 'a', 'Ada\'s election takes Ada\'s certificate');
 
+const naming = { ...offer, holderIds: ['ada', 'bo'] };
+const afterMerge = settlement(merged, naming, [{ holderId: 'ada', shares: 50 }],
+  { today: '2026-12-01', newId: () => `u${n += 1}` });
+check(!afterMerge.problem && afterMerge.entries.length === 1, 'an offer naming a merged holder settles: '
+  + afterMerge.problem);
+const toAda = settlement(merged, { ...offer, buyer: 'ada', holderIds: [] }, [],
+  { today: '2026-12-01', newId: () => `u${n += 1}` });
+check(toAda.problem !== 'Choose who is buying.', 'a merged buyer is still a buyer: ' + toAda.problem);
+
 // ---------- publishing ----------
 const published = snapshotsForPublish(merged, '2026-11-10');
 const adaPage = published.find((p) => p.holderId === 'ada')?.snapshot;
@@ -145,6 +154,9 @@ const asked = await portal('/requests', { cookie: ada, body: {
 check(asked.status === 200, 'Ada asks to exercise: ' + JSON.stringify(asked.body).slice(0, 200));
 await portal('/tenders/to1/election', { cookie: ada, body: { shares: 60 } });
 
+const signed = { envelopeId: 'env1', title: 'Notice', status: 'sent', delivery: 'embedded',
+  signers: [{ id: 's1', ref: 'holder-ada', status: 'sent' }] };
+
 // merged: Ada's sign-in reads as the kept record
 const joined = mergeStakeholders(data, 'bo', 'ada', { by: 'owner@example.test', date: '2026-10-01' });
 data = await save(joined);
@@ -166,7 +178,15 @@ check((await store.list('elections')).length === 1, 'merged: changing an electio
 
 // a page published while merged holds both people's holdings, so it is withheld once the merge is undone
 await portal('/publish', { ...admin, body: { snapshots: snapshotsForPublish(data, '2026-11-10', {
-  holderIds: ['bo'] }) } });
+  holderIds: ['bo'] }).map((e) => (
+  { ...e, snapshot: { ...e.snapshot, signatures: [{ ...signed, signers: [{ id: 's1', mine: true }] }] } })) } });
+const openFile = () => portal('/sign/envelopes/env1/files/signed', { cookie: bo });
+check((await openFile()).status !== 403, 'merged: the document is hers too');
+// the default level set on the kept record holds, and is what the admin is shown
+await level('bo', 'own');
+check((await portal('/me', { cookie: ada })).body.capTableLevel === 'own', 'merged: the admin restored the default');
+const shown = (await portal('/admin/holder-settings', admin)).body.levels;
+check(!shown.ada && (shown.bo || 'own') === 'own', 'and is shown it: ' + JSON.stringify(shown));
 check(!!(await portal('/me', { cookie: bo })).body.snapshot, 'merged: the page is shown');
 
 const back = unmerge(data, data.ledger.at(-1));
@@ -177,6 +197,8 @@ check(!boNow.exercise.awards.g1 && boNow.requests.length === 0, 'undone: Bo sees
 check(boNow.tenders[0].limit === 400 && boNow.tenders[0].elected === 0, 'undone: nor her election');
 check(boNow.snapshot === null, 'undone: nor the page that included her holdings');
 check((await portal('/beneficiaries', { cookie: bo })).body.beneficiaries.length === 0, 'undone: nor beneficiaries');
+check((await openFile()).status === 403, 'undone: nor her documents');
+check((await portal('/me', { cookie: ada })).body.capTableLevel === 'none', 'undone: her own level returns');
 me = (await portal('/me', { cookie: ada })).body;
 check(!!me.exercise.awards.g1 && me.tenders[0].elected === 70, 'undone: Ada keeps her own');
 

@@ -10,7 +10,7 @@
 
 import { capTable, classOwnership, deriveState, normalizeData, todayLocal } from '../../../src/model.js';
 import { scrubEins } from '../../../src/docSensitive.js';
-import { holderIdentity } from './identity.js';
+import { holderIdentity, outdatedPage } from './identity.js';
 
 export const CAP_TABLE_LEVELS = ['none', 'own', 'summary', 'full'];
 export const DEFAULT_LEVEL = 'own';
@@ -76,20 +76,13 @@ export async function holderCompany(accounts, session, env) {
  * @param {import('./identity.js').Identity} who
  * @returns {Promise<string>}
  */
-async function levelOf(store, companyId, who) {
+export async function levelOf(store, companyId, who) {
   const own = await store.getCapTableLevel(companyId, who.kept);
   if (own) return own;
   const others = await Promise.all([...who.ids].map((id) => store.getCapTableLevel(companyId, id)));
   const set = others.filter(Boolean).sort((a, b) => CAP_TABLE_LEVELS.indexOf(a) - CAP_TABLE_LEVELS.indexOf(b));
   return set[0] || DEFAULT_LEVEL;
 }
-
-/**
- * A published page that took in another record's holdings is wrong once that merge is undone.
- * @param {any} snapshot
- * @param {Set<string>} ids
- */
-const outdated = (snapshot, ids) => !!snapshot?.holder?.includes?.some((/** @type {string} */ id) => !ids.has(id));
 
 /**
  * Adds `capTable` to the holder's view, or takes the company totals out, according to their level. When the level
@@ -118,8 +111,7 @@ export async function withCapTableLevel(view, { accounts, session, env, now }) {
     console.error('[portal] cap table level not read:', /** @type {Error} */ (e).message);
     level = 'none';
   }
-  const stored = known ? !outdated(view.snapshot, who.ids) : !view.snapshot?.holder?.includes;
-  const current = stored ? view.snapshot : null;
+  const current = outdatedPage(view.snapshot, known ? who.ids : []) ? null : view.snapshot;
   const snapshot = current && level === 'none' ? ownHoldingsOnly(current) : current;
   const out = { ...view, snapshot, capTableLevel: level };
   if (!store || (level !== 'summary' && level !== 'full')) return out;

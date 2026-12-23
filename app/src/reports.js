@@ -11,6 +11,7 @@ import { asIssued } from './ocfEvents.js';
 const tagged = (data) => (data?.ledger || []).some((t) => t.tags?.length);
 const netColumns = (data) => ((data?.ledger || []).some((t) => t.method === 'net') ? [['withheld', 'Shares withheld'], ['issued', 'Shares issued']] : []);
 const valueNoteColumns = (data) => (effectiveLedger(data).some((t) => t.type === 'exercise' && valueOnExercise(data, t).note) ? [['valueNote', 'Value check']] : []);
+const recordedValues = (data) => effectiveLedger(data).some((t) => t.type === 'exercise' && Number(t.fmv) > 0);
 const byDate = (a, b) => (a.date || '').localeCompare(b.date || '');
 const inPeriod = (d, o) => (!o.from || d >= o.from) && (!o.to || d <= o.to);
 
@@ -113,7 +114,7 @@ export const REPORTS = [
   {
     id: 'exercises', category: 'Equity awards', name: 'Exercise report', period: true,
     blurb: 'Option exercises in the period: shares, exercise price, cash paid and the 409A value on the day.',
-    columns: (data) => [['date', 'Exercise date'], ['holder', 'Holder'], ['grant', 'Grant'], ['type', 'Type'], ['shares', 'Shares'], ['strike', 'Exercise price'], ['paid', 'Cash paid'], ['fmv', '409A value per share'], ['spread', 'Spread (FMV − price) × shares'], ['certificate', 'Certificate'], ...netColumns(data), ...valueNoteColumns(data)],
+    columns: (data) => [['date', 'Exercise date'], ['holder', 'Holder'], ['grant', 'Grant'], ['type', 'Type'], ['shares', 'Shares'], ['strike', 'Exercise price'], ['paid', 'Cash paid'], ['fmv', recordedValues(data) ? 'Value per share used' : '409A value per share'], ['spread', 'Spread (FMV − price) × shares'], ['certificate', 'Certificate'], ...netColumns(data), ...valueNoteColumns(data)],
     rows(data, o) {
       const h = helpers(data);
       const made = new Map(deriveState(data, '9999-12-31').exercises.map(x => [x.id, x])); // price and count on the day

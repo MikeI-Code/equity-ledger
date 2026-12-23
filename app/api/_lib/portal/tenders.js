@@ -36,7 +36,7 @@ function offerView(/** @type {Row} */ data, /** @type {any} */ offer, /** @type 
     currency: reportingCurrency(data), opensOn: offer.opensOn, closesOn: offer.closesOn,
     maxShares: offer.maxShares, state: offerState(data, offer, today),
     buyer: offer.buyer === BUYER_COMPANY ? data.company?.name || 'The company'
-      : named(data.stakeholders, offer.buyer),
+      : named(data.stakeholders, keptHolder(data, offer.buyer)),
     limit: sellingLimit(data, offer, holderId, today), elected: own?.shares || 0,
   };
 }
