@@ -7,7 +7,9 @@ import { keptNumbers, certPrefix, withPrefix, numberedFrom, UNNUMBERED } from '.
 import { allocate, multiplyMoney, roundCents, roundTo, sumMoney } from './money.js';
 import { unusedReserve } from './reserve.js';
 import { mergeNotes } from './mergeUndo.js';
-import { applySplit, applyReprice, convertCertificate, splitFactor, classesAt, restrictedPart } from './equityEvents.js';
+import {
+  applySplit, applyReprice, convertCertificate, splitFactor, classesAt, restrictedPart,
+} from './equityEvents.js';
 import { closingDate, lapsedUnits } from './exerciseWindow.js';
 import {
   isPhantom, offerStatus, isAccepted, isRefused, nextOffer, approvalFrom, applyOutcome, netExercise,
