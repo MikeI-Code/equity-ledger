@@ -16,6 +16,7 @@ import { readZipEntries } from './ocfImport.js';
 import { normalizeOcrText } from './ocrText.js';
 import { makeItem, profileItem, holderRef, defaultClass, findHolder, findClass, commonClass, issuedOf, norm } from './docApply.js';
 import { deriveState, describeAcceleration } from './model.js';
+import { effectiveLedger } from './corrections.js';
 
 export class FormationError extends Error { constructor(message, problems = []) { super(message); this.name = 'FormationError'; this.problems = problems; } }
 
@@ -357,7 +358,7 @@ export const founderVesting = (f, incorporated) => {
 };
 // the terms in force for an issuance on the ledger (an append-only vesting_amend entry wins over the entry itself)
 export function ledgerVesting(data, tx) {
-  const am = [...(data.ledger || [])].filter((e) => e.type === 'vesting_amend' && e.certId === tx.id).pop();
+  const am = [...effectiveLedger(data)].filter((e) => e.type === 'vesting_amend' && e.certId === tx.id).pop();
   const r = am?.restricted || tx.restricted || (tx.vesting && +tx.vesting.months > 0 ? { vestStart: tx.date, months: +tx.vesting.months, cliffMonths: +tx.vesting.cliff || 0 } : null);
   return r && +r.months > 0 ? { vestStart: r.vestStart || tx.date, months: +r.months, cliffMonths: +r.cliffMonths || 0 } : null;
 }
@@ -397,7 +398,7 @@ export function accelerationFromFiles(record, files) {
 // A founder issuance already on the ledger: same holder name and same number of shares.
 export function findFounderIssuance(data, name, shares) {
   const h = findHolder(data, name); if (!h || shares == null) return null;
-  return (data.ledger || []).filter((e) => e.type === 'issue' && e.holderId === h.id && +e.shares === +shares).sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+  return effectiveLedger(data).filter((e) => e.type === 'issue' && e.holderId === h.id && +e.shares === +shares).sort((a, b) => a.date.localeCompare(b.date))[0] || null;
 }
 // Pool shares from a percentage of the fully diluted total: pool / (founder shares + pool) = pct.
 export function poolShares(record, authorized) {
@@ -501,7 +502,7 @@ export function proposeFormation(record, data, { overrides = {}, filename = '', 
         continue;
       }
       if (acc && !fv) warnings.push(`${f.name}: the purchase agreement has acceleration terms, but the record gives no vesting, so they are not proposed.`);
-      const sameHolderOther = findHolder(data, f.name) && (data.ledger || []).filter((e) => e.type === 'issue' && e.holderId === findHolder(data, f.name).id);
+      const sameHolderOther = findHolder(data, f.name) && effectiveLedger(data).filter((e) => e.type === 'issue' && e.holderId === findHolder(data, f.name).id);
       const entry = { type: 'issue', date: incorporated, classId: cls.id, shares: f.shares, price: 0, note: `${tag}: founder shares. The price paid is not in the record.`, holderName: f.name, ...(fv ? { restricted: { ...fv.restricted, ...(acc ? accelFields(acc.terms) : {}) } } : {}) };
       const problems = [];
       if (sameHolderOther?.length) problems.push(`The ledger already has ${sameHolderOther.map((e) => count(e.shares)).join(', ')} shares issued to ${f.name}, not ${count(f.shares)}. Check that this is not the same issuance.`);

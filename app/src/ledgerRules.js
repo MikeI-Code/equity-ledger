@@ -1,0 +1,76 @@
+// What a ledger entry of each type must carry. ledgerCheck.js applies these to NEW entries only, so data saved by
+// older versions is never rejected. Unknown extra fields are allowed: a newer app may add them.
+// To add an entry type, add one line to ENTRY_RULES (and teach deriveState about it).
+
+/**
+ * Field rules. A trailing '?' means the field may be left out (or be null).
+ *   count  whole number above zero        delta  whole number, not zero (plan reserve adjustments go down)
+ *   whole  whole number, zero or more     money  finite number, zero or more
+ *   paid   money above zero               day    real YYYY-MM-DD date ('' allowed when optional)
+ *   holder | class | pool                 id of a record in the company ('' allowed when optional)
+ *   cert | grant | safe                   id of a certificate, grant or SAFE the ledger creates
+ *   text   non-empty string               oldId / newId: stakeholder ids of a merge
+ * @type {Record<string, {fields: Record<string, string>, oneOf?: string[]}>}
+ */
+export const ENTRY_RULES = {
+  issue: { fields: { holderId: 'holder', classId: 'class', shares: 'count', price: 'money?', poolId: 'pool?' } },
+  transfer: { fields: { certId: 'cert', toHolderId: 'holder', shares: 'count' } },
+  cancel_cert: { fields: { certId: 'cert' } },
+  repurchase: { fields: { certId: 'cert', shares: 'count?', price: 'money?' } },
+  pool: { fields: { poolId: 'pool', shares: 'delta' } },
+  grant: {
+    fields: {
+      holderId: 'holder', shares: 'count', poolId: 'pool?', classId: 'class?', strike: 'money?', vestStart: 'day?',
+      months: 'whole?', cliffMonths: 'whole?', every: 'whole?', expiresOn: 'day?',
+    },
+  },
+  exercise: { fields: { grantId: 'grant', shares: 'count', fmv: 'money?' } },
+  settle: { fields: { grantId: 'grant', shares: 'count?' } },
+  forfeit: { fields: { grantId: 'grant', shares: 'count?' } },
+  terminate: {
+    fields: { grantId: 'grant?', certId: 'cert?', holderId: 'holder?' }, oneOf: ['grantId', 'certId', 'holderId'],
+  },
+  change_of_control: { fields: {} },
+  safe: {
+    fields: { holderId: 'holder', amount: 'paid', cap: 'money?', discount: 'money?', rate: 'money?', maturity: 'day?' },
+  },
+  safe_convert: { fields: { safeId: 'safe', shares: 'whole?' } },
+  safe_amend: { fields: { safeId: 'safe', cap: 'money?', discount: 'money?' } },
+  vesting_amend: { fields: { certId: 'cert' } },
+  correction: { fields: { targetId: 'text', reason: 'text' } },
+  holder_merge: { fields: { fromId: 'text', toId: 'holder', fromName: 'text' } },
+};
+
+/** Field names as a person would say them. */
+export const FIELD_NAMES = {
+  holderId: 'stakeholder', toHolderId: 'receiving stakeholder', classId: 'share class', poolId: 'equity plan',
+  certId: 'certificate', grantId: 'grant', safeId: 'SAFE or note', shares: 'number of shares', price: 'price',
+  strike: 'exercise price', amount: 'amount', cap: 'valuation cap', discount: 'discount', rate: 'interest rate',
+  vestStart: 'vesting start date', expiresOn: 'expiry date', maturity: 'maturity date', months: 'vesting months',
+  cliffMonths: 'cliff months', every: 'vesting interval', fmv: 'value per share', reason: 'reason',
+  targetId: 'entry being corrected', fromId: 'merged record', toId: 'kept record', fromName: 'merged name',
+};
+
+/**
+ * Whether a value is a real calendar date written YYYY-MM-DD.
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isDay(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + 'T00:00:00Z');
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/** Checks for the rules that are about the value alone (the rest are references, checked against the company). */
+export const VALUE_CHECKS = {
+  count: { ok: (v) => Number.isSafeInteger(v) && v > 0, say: 'must be a whole number above zero' },
+  delta: { ok: (v) => Number.isSafeInteger(v) && v !== 0, say: 'must be a whole number other than zero' },
+  whole: { ok: (v) => Number.isSafeInteger(v) && v >= 0, say: 'must be a whole number, zero or more' },
+  money: { ok: (v) => isNumber(v) && v >= 0, say: 'must be a number, zero or more' },
+  paid: { ok: (v) => isNumber(v) && v > 0, say: 'must be a number above zero' },
+  day: { ok: isDay, say: 'must be a real date (YYYY-MM-DD)' },
+  text: { ok: (v) => typeof v === 'string' && v.trim() !== '', say: 'is missing' },
+};

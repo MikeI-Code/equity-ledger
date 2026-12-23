@@ -2,6 +2,7 @@
 // a short description, its columns and a rows() function. Options: asOf (a date), from/to
 // (a period for transaction reports) and months (for the vesting distribution).
 import { todayLocal, deriveState, capTable, vestingSchedule, vestedShares, addMonths, fmvAt } from './model.js';
+import { effectiveLedger } from './corrections.js';
 
 const byDate = (a, b) => (a.date || '').localeCompare(b.date || '');
 const inPeriod = (d, o) => (!o.from || d >= o.from) && (!o.to || d <= o.to);
@@ -12,7 +13,7 @@ function helpers(data) {
   const pool = (id) => data.pools.find(p => p.id === id)?.name || '';
   const all = deriveState(data, '9999-12-31');
   const cert = (id) => all.allCerts.find(c => c.id === id);
-  const grant = (id) => data.ledger.find(t => t.type === 'grant' && t.id === id);
+  const grant = (id) => effectiveLedger(data).find(t => t.type === 'grant' && t.id === id);
   return { name, cls, pool, all, cert, grant };
 }
 
@@ -36,10 +37,10 @@ export const REPORTS = [
     columns: () => [['date', 'Date'], ['event', 'Event'], ['holder', 'Stakeholder'], ['security', 'Security'], ['shares', 'Shares'], ['amount', 'Amount'], ['note', 'Note']],
     rows(data, o) {
       const h = helpers(data);
-      return [...data.ledger].filter(t => inPeriod(t.date, o)).sort(byDate).map(t => {
+      return [...effectiveLedger(data)].filter(t => inPeriod(t.date, o)).sort(byDate).map(t => {
         const c = t.certId ? h.cert(t.certId) : null; const g = t.grantId ? h.grant(t.grantId) : null;
         const holder = t.holderId || t.toHolderId || c?.holderId || g?.holderId;
-        const security = t.classId ? h.cls(t.classId) : c ? c.label : g ? g.label : t.poolId ? h.pool(t.poolId) : t.safeId ? (data.ledger.find(x => x.id === t.safeId)?.label || '') : t.label || '';
+        const security = t.classId ? h.cls(t.classId) : c ? c.label : g ? g.label : t.poolId ? h.pool(t.poolId) : t.safeId ? (effectiveLedger(data).find(x => x.id === t.safeId)?.label || '') : t.label || '';
         return { date: t.date, event: EVENT[t.type] || t.type, holder: holder ? h.name(holder) : '', security, shares: t.shares || '', amount: t.amount || (t.shares && t.price ? t.shares * t.price : ''), note: t.note || t.source || '' };
       });
     },
@@ -108,7 +109,7 @@ export const REPORTS = [
     columns: () => [['date', 'Exercise date'], ['holder', 'Holder'], ['grant', 'Grant'], ['type', 'Type'], ['shares', 'Shares'], ['strike', 'Exercise price'], ['paid', 'Cash paid'], ['fmv', '409A value per share'], ['spread', 'Spread (FMV − price) × shares'], ['certificate', 'Certificate']],
     rows(data, o) {
       const h = helpers(data);
-      return data.ledger.filter(t => t.type === 'exercise' && inPeriod(t.date, o)).sort(byDate).map(t => {
+      return effectiveLedger(data).filter(t => t.type === 'exercise' && inPeriod(t.date, o)).sort(byDate).map(t => {
         const g = h.grant(t.grantId); const c = h.cert(t.id); const n = c ? c.shares : t.shares; const f = fmvAt(data, t.date);
         return { date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike: g?.strike || 0, paid: n * (g?.strike || 0), fmv: f ? f.value : '', spread: f ? Math.max(0, f.value - (g?.strike || 0)) * n : '', certificate: c?.label || '' };
       });
@@ -138,7 +139,7 @@ export const REPORTS = [
     columns: () => [['date', 'Date'], ['from', 'From'], ['to', 'To'], ['class', 'Class'], ['shares', 'Shares'], ['oldCert', 'Certificate surrendered'], ['newCert', 'Certificate issued']],
     rows(data, o) {
       const h = helpers(data);
-      return data.ledger.filter(t => t.type === 'transfer' && inPeriod(t.date, o)).sort(byDate).map(t => { const c = h.cert(t.certId); const n = h.cert(t.id); return { date: t.date, from: h.name(c?.holderId), to: h.name(t.toHolderId), class: h.cls(c?.classId), shares: t.shares, oldCert: c?.label || '', newCert: n?.label || '' }; });
+      return effectiveLedger(data).filter(t => t.type === 'transfer' && inPeriod(t.date, o)).sort(byDate).map(t => { const c = h.cert(t.certId); const n = h.cert(t.id); return { date: t.date, from: h.name(c?.holderId), to: h.name(t.toHolderId), class: h.cls(c?.classId), shares: t.shares, oldCert: c?.label || '', newCert: n?.label || '' }; });
     },
   },
   {
@@ -147,7 +148,7 @@ export const REPORTS = [
     columns: () => [['date', 'Date'], ['certificate', 'Certificate'], ['holder', 'Stakeholder'], ['class', 'Class'], ['shares', 'Shares'], ['note', 'Note']],
     rows(data, o) {
       const h = helpers(data);
-      return data.ledger.filter(t => t.type === 'cancel_cert' && inPeriod(t.date, o)).sort(byDate).map(t => { const c = h.cert(t.certId); return { date: t.date, certificate: c?.label || '', holder: h.name(c?.holderId), class: h.cls(c?.classId), shares: c?.shares || 0, note: t.note || '' }; });
+      return effectiveLedger(data).filter(t => t.type === 'cancel_cert' && inPeriod(t.date, o)).sort(byDate).map(t => { const c = h.cert(t.certId); return { date: t.date, certificate: c?.label || '', holder: h.name(c?.holderId), class: h.cls(c?.classId), shares: c?.shares || 0, note: t.note || '' }; });
     },
   },
   {
@@ -156,7 +157,7 @@ export const REPORTS = [
     columns: () => [['date', 'Date'], ['label', 'Instrument'], ['kind', 'Type'], ['holder', 'Investor'], ['amount', 'Amount'], ['cap', 'Valuation cap'], ['discount', 'Discount'], ['rate', 'Interest rate'], ['maturity', 'Maturity'], ['status', 'Status']],
     rows(data, o) {
       const h = helpers(data);
-      return data.ledger.filter(t => t.type === 'safe' && inPeriod(t.date, o)).sort(byDate).map(t => { const conv = data.ledger.find(x => x.type === 'safe_convert' && x.safeId === t.id && x.date <= o.asOf); return { date: t.date, label: t.label, kind: t.kind === 'note' ? 'Convertible note' : 'SAFE', holder: h.name(t.holderId), amount: t.amount, cap: t.cap || '', discount: t.discount || '', rate: t.rate || '', maturity: t.maturity || '', status: conv ? 'Converted ' + conv.date : 'Outstanding' }; });
+      return effectiveLedger(data).filter(t => t.type === 'safe' && inPeriod(t.date, o)).sort(byDate).map(t => { const conv = effectiveLedger(data).find(x => x.type === 'safe_convert' && x.safeId === t.id && x.date <= o.asOf); return { date: t.date, label: t.label, kind: t.kind === 'note' ? 'Convertible note' : 'SAFE', holder: h.name(t.holderId), amount: t.amount, cap: t.cap || '', discount: t.discount || '', rate: t.rate || '', maturity: t.maturity || '', status: conv ? 'Converted ' + conv.date : 'Outstanding' }; });
     },
   },
   {
@@ -187,7 +188,7 @@ export const REPORTS = [
   },
 ];
 
-const EVENT = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service ended', safe: 'Convertible issued', safe_convert: 'Convertible converted' };
+const EVENT = { correction: 'Entry corrected', holder_merge: 'Stakeholders merged', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service ended', safe: 'Convertible issued', safe_convert: 'Convertible converted' };
 function monthKeys(o) { const n = Math.max(1, Math.min(36, +o.months || 12)); const out = []; let m = o.asOf.slice(0, 7); for (let i = 0; i < n; i++) { m = nextMonth(m); out.push(m); } return out; }
 function nextMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; }
 function prevMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; }
