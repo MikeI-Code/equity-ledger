@@ -26,8 +26,8 @@ function timeTranches(/** @type {Row} */ entry) {
 }
 
 /** Whether a departure entry ends service for an award. */
-const ends = (/** @type {Row} */ e, /** @type {Row} */ award) => (
-  e.grantId === award.id || e.certId === award.id
+const ends = (/** @type {Row} */ e, /** @type {Row} */ award, /** @type {string | undefined} */ certId) => (
+  e.grantId === award.id || certId === award.id
   || (!e.grantId && !e.certId && e.holderId === award.holderId && e.date >= award.date)
 );
 
@@ -42,15 +42,18 @@ const OWN_EVENTS = {
 };
 
 /** The ledger entries that change what an award costs, apart from offers and sales of the company. */
-function eventsOf(/** @type {Row[]} */ ledger, /** @type {Row} */ award, /** @type {(d: string) => number} */ factor) {
+function eventsOf(/** @type {Row[]} */ ledger, /** @type {Row} */ award, /** @type {(d: string) => number} */ factor,
+  /** @type {Map<string, string>} */ boughtEarly) {
   const events = /** @type {Row[]} */ ([]);
   let ended = false;
   for (const e of ledger) {
     const units = (/** @type {number | undefined | null} */ n) => (n == null ? Infinity : n / factor(e.date));
-    if ((e.type === 'terminate' || (e.type === 'repurchase' && e.terminated)) && !ended && ends(e, award)) {
+    // a repurchase names a certificate; shares bought early belong to the award they were exercised from
+    const certId = e.type === 'repurchase' ? boughtEarly.get(e.certId) || e.certId : e.certId;
+    if ((e.type === 'terminate' || (e.type === 'repurchase' && e.terminated)) && !ended && ends(e, award, certId)) {
       ended = true;
       events.push({ type: 'terminate', date: e.date, reason: e.reason || e.terminationReason || 'other' });
-    } else if (e.type === 'repurchase' && e.certId === award.id && !e.terminated) {
+    } else if (e.type === 'repurchase' && certId === award.id && !e.terminated) {
       events.push({ type: 'forfeit', date: e.date, units: units(e.shares), entryId: e.id, byCompany: true });
     } else if (e.grantId === award.id && Object.hasOwn(OWN_EVENTS, e.type)) {
       events.push({ ...OWN_EVENTS[e.type](e, units), date: e.date });
@@ -82,6 +85,7 @@ export function expenseAwards(data) {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const state = deriveState(data, END);
   const held = new Map([...state.grants, ...state.phantoms, ...state.rsaAwards].map((g) => [g.id, g]));
+  const boughtEarly = new Map(state.allCerts.flatMap((c) => (c.earlyFrom ? [[c.id, c.earlyFrom]] : [])));
   const common = data.classes.find((c) => c.kind === 'common')?.id;
   const awards = ledger.filter((e) => e.type === 'grant').map((entry) => {
     const type = awardTypeOf(entry);
@@ -92,7 +96,7 @@ export function expenseAwards(data) {
       start: entry.vestStart || entry.date, shares: entry.shares, strike: +entry.strike || 0,
       expires: entry.expiresOn || addMonths(entry.date, 120), excluded: exclusion(entry, type), classId,
     };
-    const events = eventsOf(ledger, base, factor);
+    const events = eventsOf(ledger, base, factor, boughtEarly);
     const refused = refusedOn(held.get(entry.id), entry);
     if (refused) events.push({ type: 'refused', date: refused });
     const departed = events.find((e) => e.type === 'terminate');

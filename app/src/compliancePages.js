@@ -220,7 +220,8 @@ function form3921Card(ctx) {
     (r) =>
       `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.grantDate}</td>` +
       `<td>${r.exerciseDate}</td>${cell(price(r.exercisePrice))}` +
-      `${cell(r.fmvOnExercise == null ? 'Missing' : price(r.fmvOnExercise))}${cell(num(r.shares))}</tr>`,
+      `${cell((r.fmvOnExercise == null ? 'Missing' : price(r.fmvOnExercise))
+        + (r.fmvNote ? `<div class="muted">${esc(r.fmvNote)}</div>` : ''))}${cell(num(r.shares))}</tr>`,
   );
   return (
     '<section class="card scroll"><h2>Form 3921 data</h2>\n    <form class="row" data-form="comp-input">' +

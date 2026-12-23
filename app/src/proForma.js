@@ -96,6 +96,15 @@ function exerciseOf(g, chosen, price) {
   return { units, issued, cash: 0 };
 }
 
+/** A SAR settled in cash, which is the default, issues nothing: its gain is paid to the holder. */
+function cashSar(/** @type {Row} */ g, /** @type {Row} */ chosen, /** @type {number} */ price) {
+  const units = unitsFor(g, chosen);
+  if (units === null) return { problem: `${g.label}: give a whole number of units.` };
+  if (!(price > 0)) return { problem: `${g.label}: give a price per share to work out the payment.` };
+  if (price <= g.strike) return { problem: `${g.label}: nothing to pay, its price is not below the share price.` };
+  return { units, issued: 0, cash: 0, payout: multiplyMoney(units, roundPrice(price - g.strike)) };
+}
+
 /** The class an exercise delivers shares of. */
 function classOfAward(/** @type {CompanyData} */ data, /** @type {Row} */ state, /** @type {Row} */ g) {
   const pool = state.pools.find((/** @type {Row} */ p) => p.id === g.poolId);
@@ -137,9 +146,13 @@ export function proForma(data, terms, today) {
   };
   for (const c of conversions.rows) line(c.holderId).shares += c.shares;
 
+  /** @type {{ id: string, label: string, holderId: string, type: Row['awardType'], units: number, issued: number,
+   *   cash: number, payout?: number }[]} */
   const exercises = [];
+  let returned = 0;
   for (const g of awards.filter((a) => terms.exercise?.[a.id])) {
-    const done = exerciseOf(g, terms.exercise[g.id], price);
+    const inCash = g.awardType === 'SAR' && g.settleIn !== 'shares';
+    const done = (inCash ? cashSar : exerciseOf)(g, terms.exercise[g.id], price);
     if ('problem' in done) {
       problems.push(done.problem);
       continue;
@@ -147,10 +160,13 @@ export function proForma(data, terms, today) {
     const delivered = convert(classOfAward(data, state, g), done.issued);
     line(g.holderId).options -= done.units;
     line(g.holderId).shares += delivered;
+    // units a SAR does not turn into shares go back to its plan
+    const plan = g.awardType === 'SAR' && state.pools.find((x) => x.id === g.poolId);
+    if (plan && plan.recycle !== false) returned += done.units - done.issued;
     exercises.push({ id: g.id, label: g.label, holderId: g.holderId, type: g.awardType, ...done });
   }
 
-  const pool = table.poolAvailable;
+  const pool = table.poolAvailable + returned;
   const sum = (/** @type {(h: { shares: number, options: number }) => number} */ of) => (
     [...holders.values()].reduce((a, h) => a + of(h), 0)
   );

@@ -1,7 +1,7 @@
 // Report library: ready-made reports generated from the ledger. Each report has a category,
 // a short description, its columns and a rows() function. Options: asOf (a date), from/to
 // (a period for transaction reports) and months (for the vesting distribution).
-import { todayLocal, deriveState, capTable, vestingSchedule, vestedShares, addMonths, fmvAt } from './model.js';
+import { todayLocal, deriveState, capTable, vestingSchedule, vestedShares, addMonths, fmvAt, valueOnExercise } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { offerStatus } from './awardEvents.js';
 import { multiplyMoney, roundTo, sumMoney } from './money.js';
@@ -10,6 +10,7 @@ import { asIssued } from './ocfEvents.js';
 
 const tagged = (data) => (data?.ledger || []).some((t) => t.tags?.length);
 const netColumns = (data) => ((data?.ledger || []).some((t) => t.method === 'net') ? [['withheld', 'Shares withheld'], ['issued', 'Shares issued']] : []);
+const valueNoteColumns = (data) => (effectiveLedger(data).some((t) => t.type === 'exercise' && valueOnExercise(data, t).note) ? [['valueNote', 'Value check']] : []);
 const byDate = (a, b) => (a.date || '').localeCompare(b.date || '');
 const inPeriod = (d, o) => (!o.from || d >= o.from) && (!o.to || d <= o.to);
 
@@ -112,13 +113,13 @@ export const REPORTS = [
   {
     id: 'exercises', category: 'Equity awards', name: 'Exercise report', period: true,
     blurb: 'Option exercises in the period: shares, exercise price, cash paid and the 409A value on the day.',
-    columns: (data) => [['date', 'Exercise date'], ['holder', 'Holder'], ['grant', 'Grant'], ['type', 'Type'], ['shares', 'Shares'], ['strike', 'Exercise price'], ['paid', 'Cash paid'], ['fmv', '409A value per share'], ['spread', 'Spread (FMV − price) × shares'], ['certificate', 'Certificate'], ...netColumns(data)],
+    columns: (data) => [['date', 'Exercise date'], ['holder', 'Holder'], ['grant', 'Grant'], ['type', 'Type'], ['shares', 'Shares'], ['strike', 'Exercise price'], ['paid', 'Cash paid'], ['fmv', '409A value per share'], ['spread', 'Spread (FMV − price) × shares'], ['certificate', 'Certificate'], ...netColumns(data), ...valueNoteColumns(data)],
     rows(data, o) {
       const h = helpers(data);
       const made = new Map(deriveState(data, '9999-12-31').exercises.map(x => [x.id, x])); // price and count on the day
       return effectiveLedger(data).filter(t => t.type === 'exercise' && inPeriod(t.date, o)).sort(byDate).map(t => {
-        const g = h.grant(t.grantId); const c = h.cert(t.id); const x = made.get(t.id); const n = x ? x.units : c ? c.shares : t.shares; const strike = x ? x.strike : g?.strike || 0; const f = fmvAt(data, t.date);
-        return { ...(x?.method === 'net' ? { withheld: x.withheld, issued: x.issued } : {}), date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike, paid: x?.method === 'net' ? 0 : multiplyMoney(n, strike), fmv: f ? f.value : '', spread: f ? multiplyMoney(n, roundTo(Math.max(0, f.value - strike), 10)) : '', certificate: c?.label || '' };
+        const g = h.grant(t.grantId); const c = h.cert(t.id); const x = made.get(t.id); const n = x ? x.units : c ? c.shares : t.shares; const strike = x ? x.strike : g?.strike || 0; const f = valueOnExercise(data, t);
+        return { ...(x?.method === 'net' ? { withheld: x.withheld, issued: x.issued } : {}), date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike, paid: x?.method === 'net' ? 0 : multiplyMoney(n, strike), fmv: f.value ?? '', spread: f.value === null ? '' : multiplyMoney(n, roundTo(Math.max(0, f.value - strike), 10)), ...(f.note ? { valueNote: f.note } : {}), certificate: c?.label || '' };
       });
     },
   },
@@ -128,7 +129,7 @@ export const REPORTS = [
     columns: () => [['grant', 'Grant'], ['holder', 'Holder'], ['ended', 'Service ended'], ['cancelled', 'Unvested cancelled'], ['vestedLeft', 'Vested not exercised'], ['deadline', 'Exercise by'], ['status', 'Status']],
     rows(data, o) {
       const { name } = helpers(data); const st = deriveState(data, o.asOf);
-      return [...st.grants, ...st.phantoms].filter(g => g.terminatedOn).map(g => { const left = Math.max(0, g.vested - g.exercised); return { grant: g.label, holder: name(g.holderId), ended: g.terminatedOn, cancelled: g.cancelled, vestedLeft: left, deadline: g.windowClosesOn || '', status: !left ? 'Closed' : g.windowLapsed || g.expired ? 'Lapsed' : g.windowClosesOn ? 'Window open' : 'No deadline' }; });
+      return [...st.grants, ...st.phantoms].filter(g => g.terminatedOn).map(g => { const left = Math.max(0, g.vested - g.exercised); return { grant: g.label, holder: name(g.holderId), ended: g.terminatedOn, cancelled: g.cancelled - g.cashedOut - g.forfeitedVested, vestedLeft: left, deadline: g.windowClosesOn || '', status: !left ? 'Closed' : g.windowLapsed || g.expired ? 'Lapsed' : g.windowClosesOn ? 'Window open' : 'No deadline' }; });
     },
   },
   {

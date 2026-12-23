@@ -287,13 +287,33 @@ export function lockThrough(data, report, through, { by, on }) {
 
 const OPTION_TYPES = ['ISO', 'NSO', 'SAR', 'WARRANT'];
 
+/**
+ * What was exercised and what was settled for cash in the range, each at the price of its own day. Units are in the
+ * shares of the end date; units times price is the same on either side of a split.
+ * @param {ReturnType<typeof deriveState>} end
+ * @param {Award} award
+ * @param {Report} report
+ */
+function taken(end, award, report) {
+  const within = (/** @type {Row} */ x) => x.grantId === award.id && x.date >= report.from && x.date <= report.to;
+  const sum = (/** @type {Row[]} */ list, /** @type {(x: Row) => number} */ priceOf) => ({
+    units: list.reduce((n, x) => n + Math.floor((x.units * award.factor(report.to)) / award.factor(x.date)), 0),
+    value: list.reduce((n, x) => n + x.units * priceOf(x), 0),
+  });
+  const rights = end.payouts.filter(within);
+  return {
+    exercised: sum([...end.exercises.filter(within), ...rights], (x) => x.strike ?? x.base),
+    cashSettled: sum(end.cashOuts.filter(within), (x) => strikeOn(award, x.date, true)),
+  };
+}
+
 /** Options outstanding, from opening to closing, with weighted-average prices, in the shares of the end date. */
 function optionRollForward(/** @type {CompanyData} */ data, /** @type {Report} */ report,
   /** @type {ReturnType<typeof measuredAwards>['items']} */ items) {
   const start = deriveState(data, addDays(report.from, -1));
   const end = deriveState(data, report.to);
-  const names = /** @type {const} */ (['opening', 'granted', 'exercised', 'forfeited', 'expired', 'closing',
-    'exercisable']);
+  const names = /** @type {const} */ (['opening', 'granted', 'exercised', 'settled for cash', 'forfeited', 'expired',
+    'closing', 'exercisable']);
   const sums = Object.fromEntries(names.map((n) => [n, { units: 0, value: 0 }]));
   for (const { award, missing } of items) {
     if (missing || !OPTION_TYPES.includes(award.type) || award.date > report.to) continue;
@@ -304,21 +324,26 @@ function optionRollForward(/** @type {CompanyData} */ data, /** @type {Report} *
     const of = (/** @type {Row | undefined} */ g, /** @type {string} */ name) => Math.floor((g?.[name] || 0) * factor);
     const opening = of(then, 'outstanding');
     const granted = award.date >= report.from ? Math.floor(award.shares * award.factor(report.to)) : 0;
-    const exercised = now.exercised - of(then, 'exercised');
+    const { exercised, cashSettled } = taken(end, award, report);
     const expired = (now.lapsed || 0) - of(then, 'lapsed');
     const units = {
-      opening, granted, exercised, expired, closing: now.outstanding, exercisable: now.exercisable,
-      forfeited: opening + granted - exercised - expired - now.outstanding,
+      opening, granted, exercised: exercised.units, 'settled for cash': cashSettled.units, expired,
+      closing: now.outstanding, exercisable: now.exercisable,
+      forfeited: opening + granted - exercised.units - cashSettled.units - expired - now.outstanding,
     };
     // the opening line keeps the price of that day, so a repricing in the range does not restate it
     const toEnd = then ? award.factor(report.to) / award.factor(addDays(report.from, -1)) : 1;
     const prices = { opening: then ? then.strike / toEnd : 0, granted: award.strike / award.factor(report.to) };
     for (const n of names) {
       sums[n].units += units[n];
-      sums[n].value += units[n] * (n === 'opening' || n === 'granted' ? prices[n] : now.strike);
+      if (n === 'opening' || n === 'granted') sums[n].value += units[n] * prices[n];
+      else if (n === 'exercised') sums[n].value += exercised.value;
+      else if (n === 'settled for cash') sums[n].value += cashSettled.value;
+      else sums[n].value += units[n] * now.strike;
     }
   }
-  return names.map((n) => ({
+  // the cash line appears only when something was settled that way
+  return names.filter((n) => n !== 'settled for cash' || sums[n].units).map((n) => ({
     line: n, units: sums[n].units, price: sums[n].units ? sums[n].value / sums[n].units : null,
   }));
 }
@@ -377,7 +402,8 @@ export function disclosure(data, report, built) {
   const measuredOnes = built.items.filter((m) => !m.missing);
   const granted = measuredOnes.filter((m) => m.award.date >= report.from && m.award.date <= report.to);
   const options = granted.filter((m) => OPTION_TYPES.includes(m.award.type) && m.assumption.method === 'black_scholes');
-  const units = granted.reduce((sum, m) => sum + m.award.shares, 0);
+  // in the shares of the end date, like the roll-forwards; units times value is the same either side of a split
+  const units = granted.reduce((sum, m) => sum + Math.round(m.award.shares * m.award.factor(report.to)), 0);
   const left = measuredOnes.map((m) => unrecognised(m.award, report.to, m.policy));
   const amount = sumMoney(left.map((x) => roundCents(x.amount)));
   const total = left.reduce((sum, x) => sum + x.amount, 0);

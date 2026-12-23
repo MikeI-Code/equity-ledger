@@ -23,7 +23,9 @@ export function prepareElection(data, txId, asOf) {
   const t = effectiveLedger(data).find(x => x.id === txId), cert = st.certs.find(c => c.id === txId);
   if (!row || row.status !== 'due' || !t || !cert) return null;
   const holder = data.stakeholders.find(s => s.id === cert.holderId), notes = [];
-  const paid = t.type === 'grant' ? t.strike : t.price, hasPaid = paid != null && paid !== '' && Number.isFinite(+paid);
+  // an early exercise entry carries no price: the price and count are those of the day it was made
+  const bought = t.type === 'exercise' ? st.exercises.find(x => x.id === txId) : null;
+  const paid = t.type === 'grant' ? t.strike : bought ? bought.strike : t.price, hasPaid = paid != null && paid !== '' && Number.isFinite(+paid);
   const common = data.classes.find(c => c.id === cert.classId)?.kind === 'common';
   const f = common ? fmvAt(data, t.date) : null, fmv = f?.valid && +f.value > 0 ? +f.value : '';
   const restrictions = restrictionText(cert.restricted), vested = cert.restricted ? restrictedVested({ ...cert, shares: t.shares }, t.date) : t.shares;

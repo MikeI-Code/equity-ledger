@@ -110,7 +110,8 @@ function detailView(/** @type {PageContext} */ ctx, /** @type {string} */ id) {
   ));
   const exercised = result.exercises.map((e) => (
     `<li>${esc(e.label)} (${holderName(e.holderId)}): ${num(e.units)} units, ${num(e.issued)} shares issued`
-    + `${e.cash ? `, ${money(e.cash)} paid` : ''}</li>`
+    + `${e.cash ? `, ${money(e.cash)} paid` : ''}`
+    + `${e.payout ? `, ${money(e.payout)} paid to the holder in cash` : ''}</li>`
   ));
   const done = [...converted, ...exercised];
   return `<div class="head"><h1>${esc(p.name)}</h1><button class="btn" data-act="pf-csv" data-id="${esc(p.id)}">`

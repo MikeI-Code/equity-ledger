@@ -1327,6 +1327,8 @@ export interface Form3921Row {
   exercisePrice: number;
   fmvOnExercise: number | null;
   shares: number;
+  /** Set when the value recorded on the exercise and the 409A record differ. */
+  fmvNote?: string;
 }
 
 export interface SbcExpense {
