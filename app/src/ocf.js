@@ -123,7 +123,7 @@ export function toOCF(data, { asOf } = {}) {
         tx.push({ object_type: 'TX_CONVERTIBLE_CONVERSION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.safeId), resulting_security_ids: res ? [SEC_ID(res.id)] : [] });
         break;
       }
-      case 'split': case 'reprice': case 'convert_class': case 'cash_out':
+      case 'split': case 'reprice': case 'convert_class': case 'cash_out': case 'anti_dilution':
         tx.push(...eventTransactions(e, { certs: certById, classes: data.classes }));
         break;
       case 'performance': {

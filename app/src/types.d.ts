@@ -78,6 +78,8 @@ export interface ShareClass {
   participationCap?: number;
   seniority?: number;
   conversionRatio?: number;
+  /** Price protection; absent means none. */
+  antiDilution?: 'none' | 'broad' | 'narrow' | 'ratchet';
   proRata?: boolean;
   infoRights?: boolean;
   majorInvestorMin?: number;
@@ -380,6 +382,21 @@ export interface ReplayOptions {
   onDay?: (date: Day, certs: Certificate[], pools: PoolState[], classes: ShareClass[]) => void;
 }
 
+/**
+ * A preferred class's conversion price lowered by its anti-dilution terms. Liquidation preference is unchanged.
+ */
+export interface AntiDilutionEntry extends EntryBase {
+  type: 'anti_dilution';
+  classId: string;
+  priceBefore: number;
+  priceAfter: number;
+  /** 'broad' | 'narrow' | 'ratchet', or words for one recorded by hand. */
+  basis?: string;
+  /** The price of the round that triggered it. */
+  newIssuePrice?: number;
+  reason?: string;
+}
+
 /** contract: a stock split of one class or of all of them. */
 export interface SplitEntry extends EntryBase {
   type: 'split';
@@ -456,6 +473,7 @@ export type LedgerEntry =
   | GrantEntry
   | ExerciseEntry
   | SettleEntry
+  | AntiDilutionEntry
   | ForfeitEntry
   | RepurchaseEntry
   | TerminateEntry
@@ -658,6 +676,8 @@ export interface DerivedState {
   }[];
   /** Each split applied, with the fractions of a share it dropped (for cash in lieu). */
   splits: { id: string; date: Day; dropped: DroppedFraction[] }[];
+  /** Anti-dilution adjustments applied by the date. */
+  adjustments: { id: string; date: Day; classId: string }[];
   /** Share classes with their terms as of the date, after any split. */
   classes: ShareClass[];
   asOf: Day;
@@ -900,6 +920,8 @@ export interface RoundInput {
   includeSafes?: boolean;
   extraSafes?: Partial<Safe>[];
   onDate?: Day;
+  /** Default true: the anti-dilution shares are counted in the pre-money. */
+  antiDilutionInPreMoney?: boolean;
 }
 
 export interface RoundModel {
@@ -910,6 +932,8 @@ export interface RoundModel {
   post: number;
   postMoney: number;
   safes: { safe: Safe & { converting: number }; shares: number; amount: number; price: number }[];
+  /** Present when a preferred class has price protection. */
+  antiDilution?: import('./antiDilution.js').Adjustment & { inPreMoney: boolean; infeasible: boolean };
 }
 
 export interface Waterfall {

@@ -25,6 +25,7 @@ export const needsPlan = (/** @type {CompanyData} */ data, /** @type {RoundModel
  */
 export const terms = (data, r) => JSON.stringify([
   roundPrice(r.price), r.newShares, r.poolAdd, needsPlan(data, r), r.safes.map((s) => [s.safe.id, s.shares]),
+  (r.antiDilution?.rows || []).map((a) => [a.classId, a.priceBefore, a.priceAfter]),
 ]);
 
 /**
@@ -80,6 +81,13 @@ function roundEntries(data, { st, f, r, date, by, classId, investorId }) {
   }
   const leadShares = take ? pr.leadShares : r.newShares;
   if (leadShares > 0) issue(investorId, leadShares, { price: roundPrice(r.price), note: f.className });
+  // a down round lowers the conversion price of the protected classes: that is recorded, not only modelled
+  for (const a of (r.antiDilution?.rows || []).filter((row) => row.priceAfter < row.priceBefore)) {
+    add({
+      type: 'anti_dilution', date, classId: a.classId, basis: a.term, priceBefore: a.priceBefore,
+      priceAfter: a.priceAfter, newIssuePrice: roundPrice(r.price), note: f.className + ' down round',
+    });
+  }
   return entries;
 }
 

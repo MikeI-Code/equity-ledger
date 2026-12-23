@@ -11,6 +11,7 @@ export interface Ui {
     targetPoolPct: number | string;
     includeSafes: boolean;
     proRataTake?: boolean;
+    adAfter?: boolean;
     className: string;
     investor: string;
   };
