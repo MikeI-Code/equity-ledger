@@ -39,6 +39,7 @@ assert.deepEqual(groups, {
     'manage=Manage equity',
     'departure=Person leaves',
     'equity-events=Splits & repricing',
+    'tenders=Tender offers',
     'safes=SAFEs & notes',
     'ledger=Transaction ledger',
   ].join('|'),

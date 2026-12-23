@@ -52,6 +52,7 @@ const PAGES = [
   'plan/missing',
   'equity-events?tab=convert',
   'equity-events?tab=reprice',
+  'tenders',
   'safes',
   'ledger',
   'raise',

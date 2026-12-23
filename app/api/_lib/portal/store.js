@@ -1,13 +1,13 @@
-// Pluggable storage for the portal. One tiny async interface over five tables:
+// Pluggable storage for the portal. One tiny async interface over six tables:
 //   get(table, key) -> value|null     put(table, key, value, {holderId, expiresAt})
 //   del(table, key)                   list(table, {holderId}) -> [{key, value}]
-// Tables: snapshots, invites, accounts, sessions, requests. Values may carry companyId (migration 003 column). Implementations: MemoryStore (tests),
+// Tables: snapshots, invites, accounts, sessions, requests, elections (tender offers). Values may carry companyId (migration 003 column). Implementations: MemoryStore (tests),
 // JsonFileStore (dev: one JSON file), PgStore (production: DATABASE_URL, see server/migrations).
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const TABLES = ['snapshots', 'invites', 'accounts', 'sessions', 'requests'];
+export const TABLES = ['snapshots', 'invites', 'accounts', 'sessions', 'requests', 'elections'];
 const check = (t) => { if (!TABLES.includes(t)) throw new Error('Unknown table ' + t); return t; };
 const clone = (v) => JSON.parse(JSON.stringify(v));
 

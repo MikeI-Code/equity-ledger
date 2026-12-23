@@ -22,9 +22,9 @@ export const ENTRY_RULES = {
       holderId: 'holder', classId: 'class', shares: 'count', price: 'money?', poolId: 'pool?', safeId: 'safe?',
     },
   },
-  transfer: { fields: { certId: 'cert', toHolderId: 'holder', shares: 'count' } },
+  transfer: { fields: { certId: 'cert', toHolderId: 'holder', shares: 'count', tenderId: 'text?' } },
   cancel_cert: { fields: { certId: 'cert' } },
-  repurchase: { fields: { certId: 'cert', shares: 'count?', price: 'money?' } },
+  repurchase: { fields: { certId: 'cert', shares: 'count?', price: 'money?', tenderId: 'text?' } },
   pool: { fields: { poolId: 'pool', shares: 'delta' } },
   grant: {
     fields: {
@@ -88,7 +88,8 @@ export const FIELD_NAMES = {
   approval: 'approval record', consentId: 'consent', approvedOn: 'approval date', ref: 'approval reference',
   withheldShares: 'shares withheld', withheldToPool: 'return of withheld shares', early: 'early exercise',
   allowEarlyExercise: 'early exercise permission', envelopeId: 'signature envelope', tags: 'tags',
-  targetId: 'entry being corrected', fromId: 'merged record', toId: 'kept record', fromName: 'merged name',
+  targetId: 'entry being corrected', tenderId: 'tender offer',
+  fromId: 'merged record', toId: 'kept record', fromName: 'merged name',
 };
 
 /**

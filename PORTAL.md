@@ -254,3 +254,22 @@ Holder (cookie `portal_session`):
 - The portal shows the 83(b) status the admin has recorded; it cannot file anything. An owner or admin can fill in the
   election from the ledger (Manage equity > 83(b) elections > Prepare 83(b)) and send it to the holder to sign; the holder
   prints it, adds their taxpayer ID and mails it.
+
+## Tender offers
+
+Under **Equity > Tender offers** an owner or admin records an offer: a share class, a price per share, a first and
+last day, the most shares bought in all, an optional limit per holder, the buyer (the company or a named person) and
+optionally who may take part.
+
+- Holders who may sell see the terms in the portal after signing in, and say how many shares they would sell. They
+  can change or withdraw the answer until the last day. They see only their own answer.
+- Only fully vested shares of the class can be offered. Options must be exercised first.
+- The server checks every answer against the company's records and its own date, not the browser's.
+- After the last day, **Work out settlement** reads the answers, cuts everyone back in the same proportion if too much
+  was offered (whole shares; leftovers go to the largest remainders), and on confirmation records ledger entries
+  dated that day: a buyback by the company, or a transfer to the buyer. Holdings are read again at that moment.
+- A stock split dated on or after the opening day stops settlement: cancel the offer and make a new one.
+- Elections are stored in `portal_elections` (migration 018).
+
+The app does not move money, work out tax, produce offer documents or send notices about an offer. Tender offers are
+regulated; take legal advice.

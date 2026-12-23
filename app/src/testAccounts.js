@@ -10,8 +10,9 @@ export const ORIGIN = 'https://equity.example.test';
  */
 export function accountClient(handle, env, store) {
   const person = (cookie = '') => {
-    const call = async (/** @type {string} */ method, /** @type {string} */ path, /** @type {object} */ body) => {
-      const headers = { origin: ORIGIN, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) };
+    const call = async (/** @type {string} */ method, /** @type {string} */ path, /** @type {object} */ body,
+      /** @type {Record<string, string>} */ extra = {}) => {
+      const headers = { origin: ORIGIN, 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...extra };
       const init = { method, headers, ...(method === 'GET' ? {} : { body: JSON.stringify(body || {}) }) };
       const res = await handle(new Request(ORIGIN + '/api/account' + path, init), env, { store });
       return {
@@ -21,7 +22,11 @@ export function accountClient(handle, env, store) {
       };
     };
     return {
+      cookie,
       get: (/** @type {string} */ path) => call('GET', path, {}),
+      put: (/** @type {string} */ path, /** @type {object} */ body, /** @type {Record<string, string>} */ headers) => (
+        call('PUT', path, body, headers)
+      ),
       post: (/** @type {string} */ path, /** @type {object} */ body) => call('POST', path, body),
       patch: (/** @type {string} */ path, /** @type {object} */ body) => call('PATCH', path, body),
       del: (/** @type {string} */ path) => call('DELETE', path, {}),
