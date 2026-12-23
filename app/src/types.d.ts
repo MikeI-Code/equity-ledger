@@ -445,6 +445,9 @@ export interface ApprovalEntry extends EntryBase {
 /** contract: vested units cancelled for a recorded payout. */
 export interface CashOutEntry extends EntryBase {
   type: 'cash_out';
+  /** Set by the request and payment workflow; the replay does not read them. */
+  requestId?: string;
+  payment?: Record<string, unknown>;
   grantId: string;
   units: number;
   pricePerUnit: number;
@@ -862,6 +865,8 @@ export interface Election83bRecord {
 /** One company's whole file. Lists added over time are optional: normalizeData fills the ones it must. */
 export interface CompanyData {
   company: Company;
+  /** Bank instructions, payment days, net exercise, tax estimate rates and the cash-out window (exerciseTerms.js). */
+  exerciseSettings?: Record<string, unknown>;
   /** How many ledger entries are numbered by date; later ones in the order recorded (certNumbers.js). */
   numberedFrom?: number;
   stakeholders: Stakeholder[];

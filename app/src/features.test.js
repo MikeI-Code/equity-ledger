@@ -63,6 +63,7 @@ assert.deepEqual(groups, {
     'deadlines=Deadlines',
     'consents=Consents',
     'offers=Offers & approvals',
+    'exercises=Exercises & cash-outs',
     'decisions=Decisions',
     'board=Board of directors',
   ].join('|'),

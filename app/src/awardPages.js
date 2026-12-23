@@ -5,6 +5,7 @@ import { deriveState, uid, fmvAt } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { previewEntries } from './ledgerCheck.js';
 import { netWithheld } from './awardEvents.js';
+import { earlyRule } from './exerciseTerms.js';
 import { grantApprovalCard } from './approvalPages.js';
 import { multiplyMoney } from './money.js';
 import { sharePrice } from './fmt.js';
@@ -40,9 +41,7 @@ const failed = (/** @type {string} */ message) => ({ entries: /** @type {Row[]} 
 
 /** Whether the award may be exercised before it vests. */
 function earlyAllowed(/** @type {PageContext} */ ctx, /** @type {Row} */ g) {
-  const plan = ctx.data.pools.find((p) => p.id === g.poolId);
-  return ['ISO', 'NSO'].includes(g.awardType) && !g.conditions?.length && !g.terminatedOn
-    && !!(g.allowEarlyExercise ?? plan?.allowEarlyExercise);
+  return earlyRule(g, ctx.data.pools.find((p) => p.id === g.poolId));
 }
 
 // ---------- exercise ----------

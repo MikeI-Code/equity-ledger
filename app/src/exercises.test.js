@@ -9,6 +9,8 @@ import { grantOf } from './testAdmin.js';
 import { TOKEN, offerServer } from './testOfferServer.js';
 import { onEvent } from '../api/_lib/events.js';
 import { sweepAllDeadlines } from '../api/_lib/portal/requestRoutes.js';
+import { recordRequest } from './exerciseFlow.js';
+import { settingsFrom } from './exercisePages.js';
 import { cashOutBar, exerciseSettings, payoutPerUnit, paymentDeadline, taxEstimate } from './exerciseTerms.js';
 import { holderRoute } from '../server/public-portal.mjs';
 
@@ -40,7 +42,8 @@ const windowed = exerciseSettings({ exerciseSettings: { cashOut: {
 } } });
 assert(cashOutBar({ awardType: 'ISO', strike: 1 }, windowed, '2026-12-23') === ''
   && /from 2026-12-01 to 2026-12-31/.test(cashOutBar({ awardType: 'ISO', strike: 1 }, windowed, '2027-01-01'))
-  && /still in service/.test(cashOutBar({ awardType: 'ISO', strike: 1, terminatedOn: 'x' }, windowed, '2026-12-23'))
+  && /still in service/.test(cashOutBar({ awardType: 'ISO', strike: 1, terminatedOn: 'x' }, windowed,
+    '2026-12-23'))
   && /no cash-out/.test(cashOutBar({ awardType: 'ISO' }, exerciseSettings({}), '2026-12-23')), 'cash-out eligibility');
 
 // ---------- a company ----------
@@ -160,7 +163,8 @@ async function setup(/** @type {Record<string, any>} */ settings = {}) {
     'the shares are issued with a certificate');
   view = await t.me(t.ada);
   assert(view.exercise.payment === null && view.exercise.awards.g1.units === 250, 'units and instructions follow');
-  assert(!JSON.stringify([Object.values(t.server.store.t.requests), heard]).includes(BANK), 'bank details are never copied into request rows or events');
+  assert(!JSON.stringify([Object.values(t.server.store.t.requests), heard]).includes(BANK),
+    'bank details are never copied into request rows or events');
 }
 
 // ---------- a saved entry completes the request even if nobody says so; a reported payment can be undone ----------
@@ -289,3 +293,71 @@ async function setup(/** @type {Record<string, any>} */ settings = {}) {
 assert(holderRoute('POST', '/requests/quote') && holderRoute('POST', '/requests/xr_1/payment')
   && !holderRoute('POST', '/admin/requests/xr_1/confirm') && !holderRoute('GET', '/requests'),
 'only the holder routes are public');
+
+// ---------- the admin's app: one entry, even when a save fails ----------
+{
+  const t = await setup();
+  const { id } = (await t.ask(t.ada, { grantId: 'g1', shares: 10 })).json.request;
+  await t.decide(id, { decision: 'approved' });
+  const real = globalThis.fetch;
+  globalThis.sessionStorage = /** @type {any} */ ({ getItem: () => TOKEN, setItem() {}, removeItem() {} });
+  globalThis.fetch = /** @type {any} */ (async (/** @type {string} */ url, /** @type {any} */ init) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    const out = await t.server.call(url.replace('/api/portal', ''), { method: init.method || 'GET', body,
+      token: TOKEN });
+    return new Response(JSON.stringify(out.json), { status: out.status });
+  });
+  const app = structuredClone(t.data);
+  let outcome = 'refused';
+  let state = 'saved';
+  const ctx = /** @type {any} */ ({
+    get data() {
+      return app;
+    },
+    user: { email: 'admin@example.test' },
+    save: () => {},
+    flush: async () => {
+      state = outcome;
+      if (outcome === 'saved') t.server.save(app);
+    },
+    syncStatus: () => ({ state, message: 'Refused.', problems: [{ message: 'Not saved.' }] }),
+  });
+  const entries = () => app.ledger.filter((/** @type {any} */ e) => e.requestId === id).length;
+  // the server stamps the entry with today's real time
+  assert((await recordRequest(ctx, id, {})).join() === 'Not saved.' && entries() === 0,
+    'a refused save takes the entry back');
+  assert((await t.list())[0].status === 'payment_reported', 'and the request is not completed');
+  outcome = 'conflict';
+  state = 'saved';
+  assert((await recordRequest(ctx, id, {})).length === 1 && entries() === 1, 'a conflict keeps it for keeping');
+  // the person settles the conflict, so saving works again
+  outcome = 'saved';
+  state = 'saved';
+  assert((await recordRequest(ctx, id, {})).length === 0 && entries() === 1,
+    'pressing again saves the same entry and completes the request');
+  assert((await recordRequest(ctx, id, {})).length === 0 && entries() === 1
+    && (await t.list())[0].status === 'completed', 'and once more does nothing');
+  globalThis.fetch = real;
+}
+
+// ---------- settings as typed, and the page ----------
+{
+  const typed = {
+    instructions: BANK, payDays: '14', netAllowed: 'on', taxRates: 'Federal: 22\nState: 5.5%', opensOn: '2026-12-01',
+    closesOn: '2026-12-31', pricePerShare: '5', types: ['ISO', 'RSU'],
+  };
+  const made = settingsFrom(typed, {}, 'admin@example.test', '2026-12-23');
+  assert(made.taxRates[1].rate === 0.055 && made.cashOut?.types.length === 2 && made.payDays === 14
+    && made.instructionsUpdatedBy === 'admin@example.test', 'settings are read from the form');
+  const again = settingsFrom(typed, { exerciseSettings: made }, 'other@example.test', '2027-01-01');
+  assert(again.instructionsUpdatedOn === '2026-12-23', 'who changed the bank details is kept until they change');
+  for (const wrong of [{ taxRates: 'Federal' }, { payDays: '0' }, { types: '' }, { closesOn: '2026-11-01' }]) {
+    let refused = false;
+    try {
+      settingsFrom({ ...typed, ...wrong, ...(wrong.types === '' ? { types: [] } : {}) }, {}, 'a', '2026-12-23');
+    } catch {
+      refused = true;
+    }
+    assert(refused, 'refuses ' + JSON.stringify(wrong));
+  }
+}
