@@ -32,7 +32,9 @@ export const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 1
 export function monthsBetween(a, b) {
   const d1 = new Date(a), d2 = new Date(b);
   let m = (d2.getUTCFullYear() - d1.getUTCFullYear()) * 12 + (d2.getUTCMonth() - d1.getUTCMonth());
-  if (d2.getUTCDate() < d1.getUTCDate()) m -= 1;
+  // the last day of a shorter month completes it, as addMonths() dates that installment
+  const lastDay = new Date(Date.UTC(d2.getUTCFullYear(), d2.getUTCMonth() + 1, 0)).getUTCDate();
+  if (d2.getUTCDate() < d1.getUTCDate() && d2.getUTCDate() < lastDay) m -= 1;
   return m;
 }
 
@@ -74,6 +76,12 @@ export function addDays(date, n) {
 // ---------- Vesting ----------
 // Time-based vesting: total months, cliff months, release every `every` months.
 function baseVested(grant, asOf) {
+  const basis = grant.vestBasis; // kept by a split: what has vested on the old figures, then split
+  if (basis) {
+    const then = baseVested({ ...grant, shares: basis.shares, vestBasis: undefined }, asOf);
+    if (then >= basis.shares) return grant.shares;
+    return Math.min(grant.shares, basis.ratios.reduce((v, [n, d]) => Math.floor((v * n) / d), then));
+  }
   // A warrant with no vesting terms is fully vested from the day it is issued.
   if (!grant.months && String(grant.awardType || '').toUpperCase() === 'WARRANT') return grant.shares;
   const end = grant.terminatedOn && grant.terminatedOn < asOf ? grant.terminatedOn : asOf;
@@ -104,7 +112,7 @@ function baseVested(grant, asOf) {
 //  - Not assumed: if the CoC has acquirerAssumes === false and the grant has accelIfNotAssumed, ALL unvested
 //    units vest at the CoC (any acceleration setting, accelPct ignored) while the holder is in service.
 //  - Whatever accelPct leaves unvested keeps vesting on the normal schedule (until termination).
-export const TERMINATION_REASONS = { without_cause: 'Without cause', good_reason: 'Good reason', for_cause: 'For cause', resignation: 'Resignation', other: 'Other' };
+export const TERMINATION_REASONS = { without_cause: 'Without cause', good_reason: 'Good reason', for_cause: 'For cause', resignation: 'Resignation', death: 'Death', disability: 'Disability', other: 'Other' };
 export const QUALIFYING_REASONS = ['without_cause', 'good_reason'];
 /**
  * @param {string | undefined} r
@@ -228,7 +236,7 @@ function vestedNet(g, date, cocs) {
 
 // Restricted stock (an RSA, or founder shares bought subject to vesting) is issued up front; the
 // company can buy back what has not vested. cert.restricted = { vestStart, months, cliffMonths, every, original, terminatedOn }.
-const restrictedAsGrant = (r) => ({ shares: r.original, vestStart: r.vestStart, months: r.months, cliffMonths: r.cliffMonths, every: r.every, terminatedOn: r.terminatedOn, terminationReason: r.terminationReason, acceleration: r.acceleration, accelPct: r.accelPct, doubleTriggerWindowMonths: r.doubleTriggerWindowMonths, preWindowMonths: r.preWindowMonths, accelIfNotAssumed: r.accelIfNotAssumed });
+const restrictedAsGrant = (r) => ({ shares: r.original, vestStart: r.vestStart, months: r.months, cliffMonths: r.cliffMonths, every: r.every, terminatedOn: r.terminatedOn, terminationReason: r.terminationReason, acceleration: r.acceleration, accelPct: r.accelPct, doubleTriggerWindowMonths: r.doubleTriggerWindowMonths, preWindowMonths: r.preWindowMonths, accelIfNotAssumed: r.accelIfNotAssumed, vestBasis: r.vestBasis });
 export function restrictedVested(c, asOf, cocs) {
   const r = c.restricted;
   if (!r || !r.months) return c.shares;
@@ -365,7 +373,8 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const grantClass = (g) => { const pool = pools.find(x => x.id === g.poolId); return clsById[g.classId] || clsById[pool ? pool.classId : commonCls.id] || commonCls; };
   // Restricted stock keeps its schedule when it is split by a transfer.
   const scaled = (c, n) => c.restricted ? { ...c.restricted, original: c.restricted.original * n / c.shares,
-    ...(c.restricted.before ? { before: c.restricted.before * n / c.shares } : {}) } : undefined;
+    ...(c.restricted.before ? { before: c.restricted.before * n / c.shares } : {}),
+    ...(c.restricted.vestBasis ? { vestBasis: { ...c.restricted.vestBasis, shares: c.restricted.vestBasis.shares * n / c.shares } } : {}) } : undefined;
   const entries = [...effectiveLedger(data)].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let day = ''; // for opts.onDay, which sees the totals at the end of each day that has entries
   const cocs = cocList(data).filter(c => c.date <= asOf);
@@ -472,7 +481,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
           break;
         }
         grants.push({ ...e, awardType: type, optionType: e.optionType || type, exercised: 0, settled: 0, cancelled: 0, forfeited: 0, forfeitedUnvested: 0, forfeitedVested: 0, cashPaid: 0, sharesIssued: 0, terminatedOn: null,
-          performanceMissed: 0, cashedOut: 0, ...(e.conditions ? { conditions: e.conditions.map((c) => ({ ...c })) } : {}) });
+          performanceMissed: 0, cashedOut: 0, vestBasis: undefined, ...(e.conditions ? { conditions: e.conditions.map((c) => ({ ...c })) } : {}) });
         if (e.offer?.status === 'declined') withdraw(grants[grants.length - 1], pools);
         break;
       }
@@ -527,7 +536,8 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: g.holderId, classId: cls.id, shares: net ? net.issued : n, price: net ? 0 : g.strike, date: e.date, status: 'outstanding', source: (net ? 'net exercise of ' : 'exercise of ') + g.label,
           ...(net ? { netExercise: true } : {}),
           ...(unvested ? { poolId: g.poolId, earlyFrom: g.id, restricted: { vestStart: g.vestStart, months: +g.months || 0,
-            cliffMonths: +g.cliffMonths || 0, every: +g.every || 1, original: g.shares, before, ...accelTerms(g) } } : {}) });
+            cliffMonths: +g.cliffMonths || 0, every: +g.every || 1, original: g.shares, before, ...accelTerms(g),
+            ...(g.vestBasis ? { vestBasis: g.vestBasis } : {}) } } : {}) });
         break;
       }
       case 'cash_out': {
@@ -704,12 +714,16 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
  * @returns {import('./types.js').CapTable}
  */
 export function capTable(data, state) {
+  const convert = conversionOf(data, state);
   const rows = {};
+  const converted = {}; // holder -> class -> shares counted as the common they convert into
   const row = (id) => rows[id] || (rows[id] = { holderId: id, byClass: {}, options: 0, shares: 0, cash: 0 });
   for (const c of state.certs) {
     const r = row(c.holderId);
     r.byClass[c.classId] = (r.byClass[c.classId] || 0) + c.shares;
     r.shares += c.shares;
+    const own = converted[c.holderId] || (converted[c.holderId] = {});
+    own[c.classId] = (own[c.classId] || 0) + convert(c.classId, c.shares);
     r.cash = sumMoney([r.cash, multiplyMoney(c.shares, c.price || 0)]);
   }
   for (const s of state.safes) if (s.status === 'outstanding') row(s.holderId).cash = sumMoney([row(s.holderId).cash, s.amount]);
@@ -717,16 +731,39 @@ export function capTable(data, state) {
   const poolAvailable = state.pools.reduce((a, p) => a + Math.max(0, p.available), 0);
   const outstanding = Object.values(rows).reduce((a, r) => a + r.shares, 0);
   const optionsOut = Object.values(rows).reduce((a, r) => a + r.options, 0);
-  const fullyDiluted = outstanding + optionsOut + poolAvailable;
-  const list = Object.values(rows).map(r => ({
-    ...r,
-    fd: r.shares + r.options,
-    pctOutstanding: outstanding ? r.shares / outstanding : 0,
-    pctFD: fullyDiluted ? (r.shares + r.options) / fullyDiluted : 0,
-  })).sort((a, b) => b.fd - a.fd);
   const classTotals = {};
-  for (const c of state.certs) classTotals[c.classId] = (classTotals[c.classId] || 0) + c.shares;
-  return { rows: list, outstanding, optionsOut, poolAvailable, fullyDiluted, classTotals };
+  const convertedTotals = {};
+  for (const c of state.certs) {
+    classTotals[c.classId] = (classTotals[c.classId] || 0) + c.shares;
+    convertedTotals[c.classId] = (convertedTotals[c.classId] || 0) + convert(c.classId, c.shares);
+  }
+  const sum = (parts) => Object.values(parts || {}).reduce((a, n) => a + n, 0);
+  const convertedOutstanding = sum(convertedTotals);
+  const fullyDiluted = convertedOutstanding + optionsOut + poolAvailable;
+  const list = Object.values(rows).map(r => {
+    const own = sum(converted[r.holderId]);
+    const fd = own + r.options;
+    return { ...r, fd, pctOutstanding: convertedOutstanding ? own / convertedOutstanding : 0,
+      pctFD: fullyDiluted ? fd / fullyDiluted : 0 };
+  }).sort((a, b) => b.fd - a.fd);
+  return { rows: list, outstanding, optionsOut, poolAvailable, fullyDiluted, classTotals,
+    converted, convertedTotals, convertedOutstanding };
+}
+
+/**
+ * Preferred shares count as the common they convert into wherever ownership is worked out. The ratio is the one in
+ * force on the state's date; each certificate is rounded down as a conversion of it would be.
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @returns {(classId: string, shares: number) => number}
+ */
+export function conversionOf(data, state) {
+  const ratios = new Map(classesAt(data, state).filter((c) => c.kind === 'preferred')
+    .map((c) => [c.id, +c.conversionRatio || 1]));
+  return (classId, shares) => {
+    const ratio = ratios.get(classId) || 1;
+    return ratio === 1 ? shares : Math.floor(shares * ratio + 1e-9);
+  };
 }
 
 // Whoever paid anything, judged on the price and amount recorded rather than on a total rounded to the cent.
@@ -836,7 +873,7 @@ export function majorInvestors(data, state) {
     const prefShares = held.reduce((a, c) => a + r.byClass[c.id], 0);
     return {
       holderId: r.holderId, classes: held.map(c => c.name), prefShares,
-      asConverted: held.reduce((a, c) => a + r.byClass[c.id] * (+c.conversionRatio || 1), 0), pctFD: r.fd / ct.fullyDiluted,
+      asConverted: held.reduce((a, c) => a + ct.converted[r.holderId][c.id], 0), pctFD: r.fd / ct.fullyDiluted,
       major: qualifies.length > 0, proRata: qualifies.some(c => c.proRata), info: qualifies.some(c => c.infoRights),
       shortBy: qualifies.length ? 0 : Math.min(...held.filter(c => c.proRata || c.infoRights).map(c => (+c.majorInvestorMin || 0) - r.byClass[c.id]), Infinity),
     };
@@ -899,7 +936,7 @@ export function safeScenario(data, state, terms, holderId) {
 // Post-round shares by class: existing classes, the new preferred class, options and pool.
 export function proFormaByClass(data, state, r, newClassName) {
   const ct = capTable(data, state);
-  const rows = classesAt(data, state).map(c => ({ name: c.name, shares: ct.classTotals[c.id] || 0 }));
+  const rows = classesAt(data, state).map(c => ({ name: c.name, shares: ct.convertedTotals[c.id] || 0 }));
   rows.push({ name: newClassName + ' (new money)', shares: r.newShares });
   rows.push({ name: newClassName + ' (from SAFEs)', shares: r.safes.reduce((a, s) => a + s.shares, 0) });
   rows.push({ name: 'Options outstanding', shares: ct.optionsOut });
@@ -2004,7 +2041,9 @@ export function capOverview(data, state) {
 export function classOwnership(data, state) {
   const ct = capTable(data, state);
   const rows = classesAt(data, state).map(c => ({ id: c.id, name: c.name, shares: ct.classTotals[c.id] || 0 })).filter(r => r.shares > 0);
-  const withPct = rows.map(r => ({ ...r, pctOutstanding: ct.outstanding ? r.shares / ct.outstanding : 0, pctFD: ct.fullyDiluted ? r.shares / ct.fullyDiluted : 0 }));
+  const withPct = rows.map(r => ({ ...r,
+    pctOutstanding: ct.convertedOutstanding ? ct.convertedTotals[r.id] / ct.convertedOutstanding : 0,
+    pctFD: ct.fullyDiluted ? ct.convertedTotals[r.id] / ct.fullyDiluted : 0 }));
   if (ct.optionsOut) withPct.push({ id: 'options', name: 'Options outstanding', shares: ct.optionsOut, pctOutstanding: 0, pctFD: ct.optionsOut / ct.fullyDiluted });
   if (ct.poolAvailable) withPct.push({ id: 'pool', name: 'Pool available', shares: ct.poolAvailable, pctOutstanding: 0, pctFD: ct.poolAvailable / ct.fullyDiluted });
   return withPct;

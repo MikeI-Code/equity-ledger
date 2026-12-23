@@ -12,7 +12,7 @@ import { previewEntries } from './ledgerCheck.js';
  * @typedef {object} Departure
  * @property {string} holderId
  * @property {string} date the day service ends
- * @property {string} reason without_cause | good_reason | for_cause | resignation | other
+ * @property {string} reason without_cause, good_reason, for_cause, resignation, death, disability, other
  * @property {string} [exercisableUntil] last day to exercise, instead of what each award and plan say
  * @property {boolean} [repurchase] buy back unvested restricted shares at the price paid
  */

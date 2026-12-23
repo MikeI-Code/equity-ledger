@@ -10,7 +10,11 @@
 export const DEFAULT_WINDOW_DAYS = 90;
 /** Award types that are exercised, and so have a window. */
 const WINDOWED = ['ISO', 'NSO', 'SAR'];
-const KEYS = ['default', 'without_cause', 'good_reason', 'for_cause', 'resignation', 'other'];
+/** Why service can end, as TERMINATION_REASONS in model.js names them. */
+export const LEAVING_REASONS = [
+  'without_cause', 'good_reason', 'for_cause', 'resignation', 'death', 'disability', 'other',
+];
+const KEYS = ['default', ...LEAVING_REASONS];
 /** A hundred years: anything longer is a typing mistake, and would leave the range of dates. */
 const MAX_DAYS = 36600;
 

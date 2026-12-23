@@ -80,7 +80,17 @@ function splitClasses(/** @type {Row[]} */ classes, /** @type {Row} */ split) {
 const GRANT_COUNTS = ['cancelled', 'exercised', 'forfeited', 'forfeitedUnvested', 'forfeitedVested', 'sharesIssued',
   'settled', 'lateExercised', 'cashedOut', 'performanceMissed', 'refused', 'withheldReturned'];
 
+/**
+ * The schedule as it was before any split: what has vested is worked out on it and then split, so that a split never
+ * takes a vested unit away (recomputing from the rounded total could).
+ */
+function splitBasis(/** @type {Row} */ held, /** @type {number} */ shares, /** @type {Row} */ split) {
+  const basis = held.vestBasis || { shares, conditions: held.conditions, ratios: [] };
+  return { ...basis, ratios: [...basis.ratios, [split.numerator, split.denominator]] };
+}
+
 function splitGrant(/** @type {Row} */ g, /** @type {Row} */ split) {
+  g.vestBasis = splitBasis(g, g.shares, split);
   const outstanding = times(g.shares - g.exercised - g.cancelled, split);
   for (const field of GRANT_COUNTS) if (g[field]) g[field] = times(g[field], split);
   g.shares = g.exercised + g.cancelled + outstanding;
@@ -117,6 +127,7 @@ function splitCert(/** @type {Row} */ c, /** @type {Row} */ split) {
     const { original, before } = c.restricted;
     c.restricted = {
       ...c.restricted, original: times(original, split), ...(before ? { before: times(before, split) } : {}),
+      vestBasis: splitBasis(c.restricted, original, split),
     };
   }
   if (!shares) c.status = 'cancelled';

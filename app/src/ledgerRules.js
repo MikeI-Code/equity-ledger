@@ -3,7 +3,7 @@
 // older versions is never rejected. Unknown extra fields are allowed: a newer app may add them.
 // To add an entry type, add one line to ENTRY_RULES (and teach deriveState about it).
 
-import { isWindow } from './exerciseWindow.js';
+import { isWindow, LEAVING_REASONS } from './exerciseWindow.js';
 import { isConditions, isOffer, isApproval, isTags, OFFER_STATUSES } from './fieldRules.js';
 
 /**
@@ -57,7 +57,9 @@ export const ENTRY_RULES = {
   settle: { fields: { grantId: 'grant', shares: 'count?' } },
   forfeit: { fields: { grantId: 'grant', shares: 'count?' } },
   terminate: {
-    fields: { grantId: 'grant?', certId: 'cert?', holderId: 'holder?', exercisableUntil: 'day?' },
+    fields: {
+      grantId: 'grant?', certId: 'cert?', holderId: 'holder?', exercisableUntil: 'day?', reason: 'leavingReason?',
+    },
     oneOf: ['grantId', 'certId', 'holderId'],
   },
   change_of_control: { fields: {} },
@@ -129,6 +131,10 @@ export const VALUE_CHECKS = {
     ok: (v) => OFFER_STATUSES.includes(v) && v !== 'expired', say: 'must be offered, accepted or declined',
   },
   method: { ok: (v) => v === 'cash' || v === 'net', say: 'must be cash or net' },
+  // a reason the replay does not know would quietly get the window for "other"
+  leavingReason: {
+    ok: (v) => LEAVING_REASONS.includes(v), say: `must be one of: ${LEAVING_REASONS.join(', ').replace(/_/g, ' ')}`,
+  },
   flag: { ok: (v) => typeof v === 'boolean', say: 'must be true or false' },
   tags: { ok: isTags, say: 'must be up to 20 short labels' },
   window: { ok: isWindow, say: 'must be whole numbers of days by leaving reason, or empty to run until expiry' },

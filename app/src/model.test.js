@@ -761,7 +761,7 @@ console.log('pro-rata checks ok');
 // ---------- Calendar dates don't depend on the computer's time zone (run under several by run-tests.js) ----------
 {
   const { monthsBetween, addMonths, addDays, todayLocal } = await import('./model.js');
-  assert(monthsBetween('2024-01-01', '2024-03-01') === 2 && monthsBetween('2024-01-31', '2024-02-29') === 0 && monthsBetween('2024-01-31', '2024-03-31') === 2, 'months between calendar dates');
+  assert(monthsBetween('2024-01-01', '2024-03-01') === 2 && monthsBetween('2024-01-31', '2024-02-29') === 1 && monthsBetween('2024-01-31', '2024-02-28') === 0 && monthsBetween('2024-01-31', '2024-03-31') === 2, 'months between calendar dates');
   assert(addMonths('2024-01-31', 1) === '2024-02-29' && addMonths('2023-01-31', 1) === '2023-02-28' && addMonths('2024-03-01', 12) === '2025-03-01' && addMonths('2024-03-01', -24) === '2022-03-01' && addMonths('2024-11-15', 3) === '2025-02-15', 'adding months keeps the day, clamped to month end');
   assert(addDays('2024-03-09', 1) === '2024-03-10' && addDays('2024-11-02', 30) === '2024-12-02' && addDays('2025-01-01', -1) === '2024-12-31', 'adding days across daylight-saving changes');
   assert(todayLocal(new Date(2026, 11, 3, 23, 30)) === '2026-12-03', "today is the local calendar date, even late in the evening");

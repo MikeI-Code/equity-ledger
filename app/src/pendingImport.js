@@ -36,7 +36,7 @@ const KINDS = {
   approval: { req: { grantId: 'ref:grant' }, opt: { consentId: 'str', approvedOn: 'date', ref: 'str' }, oneOf: ['consentId', 'approvedOn', 'ref'] },
   settle: { req: { grantId: 'ref:grant' }, opt: { shares: 'int+' } },
   forfeit: { req: { grantId: 'ref:grant' }, opt: { shares: 'int+', reason: 'str' } },
-  terminate: { req: {}, opt: { grantId: 'ref:grant', certId: 'ref:cert', holderId: 'ref:holder', reason: 'enum:without_cause|good_reason|for_cause|resignation|other', exercisableUntil: 'date' }, oneOf: ['grantId', 'certId', 'holderId'] },
+  terminate: { req: {}, opt: { grantId: 'ref:grant', certId: 'ref:cert', holderId: 'ref:holder', reason: 'enum:without_cause|good_reason|for_cause|resignation|death|disability|other', exercisableUntil: 'date' }, oneOf: ['grantId', 'certId', 'holderId'] },
   transfer: { req: { certId: 'ref:cert', toHolderId: 'ref:holder', shares: 'int+' }, opt: {} },
   cancel_cert: { req: { certId: 'ref:cert' }, opt: {} },
   repurchase: { req: { certId: 'ref:cert' }, opt: { shares: 'int+', price: 'num', reason: 'str' } },

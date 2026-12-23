@@ -11,7 +11,7 @@
 //     fractions to 6 decimals, years to 4 decimals; halves round away from zero (with a 1e-9 guard against binary
 //     representation error). Intermediate maths is never rounded.
 import { splitFactor, classesAt } from './equityEvents.js';
-import { blackScholesCall, normCdf, waterfall, fmvAt, fmvExpiry, valuationRefreshMonths, REFRESH_INTERVALS, addMonths } from './model.js';
+import { blackScholesCall, normCdf, waterfall, fmvAt, fmvExpiry, valuationRefreshMonths, REFRESH_INTERVALS, addMonths, conversionOf } from './model.js';
 import { effectiveLedger } from './corrections.js';
 export { REFRESH_INTERVALS, valuationRefreshMonths };
 
@@ -841,12 +841,13 @@ export function appraiserPackage(data, state, run, { includeEin = false, asOf = 
 }
 function capTableRows(data, state) {
   const rows = {};
-  const row = (id) => rows[id] || (rows[id] = { holderId: id, byClass: {}, options: 0, shares: 0 });
-  for (const c of state.certs) { const r = row(c.holderId); r.byClass[c.classId] = (r.byClass[c.classId] || 0) + c.shares; r.shares += c.shares; }
+  const row = (id) => rows[id] || (rows[id] = { holderId: id, byClass: {}, options: 0, shares: 0, asConverted: 0 });
+  const convert = conversionOf(data, state);
+  for (const c of state.certs) { const r = row(c.holderId); r.byClass[c.classId] = (r.byClass[c.classId] || 0) + c.shares; r.shares += c.shares; r.asConverted += convert(c.classId, c.shares); }
   for (const g of state.grants) if (g.outstanding > 0) row(g.holderId).options += g.outstanding;
   const outstanding = Object.values(rows).reduce((a, r) => a + r.shares, 0), optionsOut = Object.values(rows).reduce((a, r) => a + r.options, 0);
   const poolAvailable = state.pools.reduce((a, p) => a + Math.max(0, p.available), 0);
-  const fullyDiluted = outstanding + optionsOut + poolAvailable;
-  const list = Object.values(rows).map(r => ({ ...r, fd: r.shares + r.options, pctFD: fullyDiluted ? (r.shares + r.options) / fullyDiluted : 0 })).sort((a, b) => b.fd - a.fd);
+  const fullyDiluted = Object.values(rows).reduce((a, r) => a + r.asConverted, 0) + optionsOut + poolAvailable;
+  const list = Object.values(rows).map(r => ({ ...r, fd: r.asConverted + r.options, pctFD: fullyDiluted ? (r.asConverted + r.options) / fullyDiluted : 0 })).sort((a, b) => b.fd - a.fd);
   return { rows: list, outstanding, optionsOut, poolAvailable, fullyDiluted };
 }

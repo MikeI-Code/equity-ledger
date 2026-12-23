@@ -73,6 +73,10 @@ export const conditionalUnits = (/** @type {Row} */ g) => Math.min(g.shares, (g.
 /** The part of an award that vests with time. Acceleration applies to this part only. */
 export const timeOnly = (/** @type {Row} */ g) => ({
   ...g, shares: g.shares - conditionalUnits(g), conditions: undefined, outcomes: undefined,
+  // the schedule kept from before a split has conditions of its own to take out
+  ...(g.vestBasis ? {
+    vestBasis: { ...g.vestBasis, conditions: undefined, shares: g.vestBasis.shares - conditionalUnits(g.vestBasis) },
+  } : {}),
 });
 
 /**

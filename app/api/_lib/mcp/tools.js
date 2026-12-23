@@ -101,7 +101,7 @@ export const TOOLS = [
       const safes = st.safes.filter(s => s.status === 'outstanding');
       const totals = { outstandingShares: ct.outstanding, optionsAndAwardsOutstanding: ct.optionsOut, unusedPlanReserve: ct.poolAvailable, fullyDiluted: ct.fullyDiluted, outstandingSafesAndNotes: { count: safes.length, amount: sumMoney(safes.map(s => s.amount)) } };
       if (by === 'class') {
-        const rows = st.classes.map(c => ({ classId: c.id, name: c.name, kind: c.kind, authorized: c.authorized, issued: ct.classTotals[c.id] || 0, pctOutstanding: ct.outstanding ? (ct.classTotals[c.id] || 0) / ct.outstanding : 0 }));
+        const rows = st.classes.map(c => ({ classId: c.id, name: c.name, kind: c.kind, authorized: c.authorized, issued: ct.classTotals[c.id] || 0, pctOutstanding: ct.convertedOutstanding ? (ct.convertedTotals[c.id] || 0) / ct.convertedOutstanding : 0 }));
         return { summary: `Cap table by class as of ${asOf}: ${fmt(ct.outstanding)} shares outstanding in ${rows.filter(r => r.issued).length} class(es); ${fmt(ct.fullyDiluted)} fully diluted.`, data: { asOf, by, classes: rows, totals } };
       }
       const rows = ct.rows.map(r => ({ holderId: r.holderId, name: nm.get(r.holderId) || r.holderId, shares: r.shares, byClass: Object.entries(r.byClass).map(([classId, shares]) => ({ classId, className: cn.get(classId) || classId, shares })), optionsAndAwards: r.options, fullyDiluted: r.fd, pctOutstanding: r.pctOutstanding, pctFullyDiluted: r.pctFD, amountInvested: Math.round((Number(r.cash) || 0) * 100) / 100 }));

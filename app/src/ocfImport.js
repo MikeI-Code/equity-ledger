@@ -670,7 +670,7 @@ export function reconcile(O, draft, asOf, maps = {}) {
   const eOut = [...eStock.values()].reduce((a, b) => a + b, 0), dOut = [...dStock.values()].reduce((a, b) => a + b, 0);
   const eUn = [...eUnits.values()].reduce((a, b) => a + b, 0), dUn = [...dUnits.values()].reduce((a, b) => a + b, 0);
   const dPoolT = [...dPool.values()].reduce((a, b) => a + b, 0);
-  const expectedFD = eOut + eUn + ePool, derivedFD = ct ? ct.fullyDiluted : 0;
+  const expectedFD = eOut + eUn + ePool, derivedFD = ct ? ct.outstanding + ct.optionsOut + ct.poolAvailable : 0; // raw counts, as OCF holds them
   rows.push({ kind: 'total', key: 'fd', label: 'Fully diluted shares (issued + units outstanding + unused reserve)', holder: null, cls: null, expected: expectedFD, derived: derivedFD, diff: derivedFD - expectedFD, ok: expectedFD === derivedFD });
   // class authorized capacity check, from the OCF's own authorized figures
   for (const c of O.stockClasses) { const cap = numOf(c.initial_shares_authorized); const iss = [...eStock].filter(([k]) => k.split('\u0001')[1] === c.id).reduce((a, [, v]) => a + v, 0); if (Number.isFinite(cap) && iss > cap && !O.transactions.some(t => t.object_type === 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT' && t.stock_class_id === c.id)) maps.warn?.(`Class "${c.name || c.id}" has more shares issued (${iss.toLocaleString('en-US')}) than authorized (${cap.toLocaleString('en-US')}) in the OCF file.`); }

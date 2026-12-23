@@ -2,7 +2,7 @@ import { classesAt } from './equityEvents.js';
 import './style.css';
 import { sharePrice } from './fmt.js';
 import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, describeAcceleration, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b, DATA_ROOM_PRESET } from './model.js';
-import { uid, deriveState, capTable, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, form3921, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, deadlines, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS, promisedEquity, promisedSummary, isOpenPromise, checkPromise, promiseDraft } from './model.js';
+import { uid, deriveState, capTable, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, form3921, addMonths, conversionOf, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, deadlines, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS, promisedEquity, promisedSummary, isOpenPromise, checkPromise, promiseDraft } from './model.js';
 import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
 import { electionDoc, electionDiffers, electionSteps } from './election83b.js';
@@ -506,16 +506,17 @@ function classKinds() {
   for (const x of data.classes.filter(x => x.kind === 'preferred').sort((a, b) => (a.seniority || 0) - (b.seniority || 0))) m[x.id] = 'pref-' + Math.min(4, ++p);
   return m;
 }
-function rowParts(r, kinds) {
-  return [...data.classes.filter(c => (r.byClass?.[c.id] || 0) > 0).map(c => ({ k: kinds[c.id], v: r.byClass[c.id], name: c.name })), ...(r.options > 0 ? [{ k: 'opt', v: r.options, name: 'Granted, unexercised' }] : [])];
+function rowParts(r, kinds, ct) {
+  const own = ct.converted[r.holderId] || {}; // preferred is drawn as the common it converts into
+  return [...data.classes.filter(c => (own[c.id] || 0) > 0).map(c => ({ k: kinds[c.id], v: own[c.id], name: c.name })), ...(r.options > 0 ? [{ k: 'opt', v: r.options, name: 'Granted, unexercised' }] : [])];
 }
-const rowKind = (r, kinds) => (r ? rowParts(r, kinds).sort((a, b) => b.v - a.v)[0]?.k : '') || 'common';
+const rowKind = (r, kinds, ct) => (r ? rowParts(r, kinds, ct).sort((a, b) => b.v - a.v)[0]?.k : '') || 'common';
 function ownershipSegments(ct, max = 14) {
   const kinds = classKinds(); const rows = ct.rows.filter(r => r.fd > 0);
   const head = rows.length > max ? rows.slice(0, max - 1) : rows, tail = rows.slice(head.length);
-  const segs = head.map(r => ({ id: r.holderId, name: rawName(r.holderId), href: '#/stakeholder/' + r.holderId, value: r.fd, parts: rowParts(r, kinds) }));
+  const segs = head.map(r => ({ id: r.holderId, name: rawName(r.holderId), href: '#/stakeholder/' + r.holderId, value: r.fd, parts: rowParts(r, kinds, ct) }));
   if (tail.length) {
-    const by = {}; for (const r of tail) for (const p of rowParts(r, kinds)) (by[p.k] = by[p.k] || { ...p, v: 0 }).v += p.v;
+    const by = {}; for (const r of tail) for (const p of rowParts(r, kinds, ct)) (by[p.k] = by[p.k] || { ...p, v: 0 }).v += p.v;
     segs.push({ id: '__rest', name: `${tail.length} smaller holders`, href: '#/captable', value: tail.reduce((a, r) => a + r.fd, 0), parts: Object.values(by) });
   }
   if (ct.poolAvailable > 0) segs.push({ id: '__pool', name: 'Unissued pool', href: '#/settings', value: ct.poolAvailable, parts: [{ k: 'pool', v: ct.poolAvailable, name: 'Reserved, not yet granted' }] });
@@ -523,7 +524,7 @@ function ownershipSegments(ct, max = 14) {
 }
 function classSegments(ct) {
   const kinds = classKinds();
-  const segs = data.classes.filter(c => ct.classTotals[c.id] > 0).map(c => ({ id: c.id, name: c.name, value: ct.classTotals[c.id], parts: [{ k: kinds[c.id], v: ct.classTotals[c.id], name: c.kind === 'preferred' ? 'Preferred, issued' : 'Common, issued' }] }));
+  const segs = data.classes.filter(c => ct.convertedTotals[c.id] > 0).map(c => ({ id: c.id, name: c.name, value: ct.convertedTotals[c.id], parts: [{ k: kinds[c.id], v: ct.convertedTotals[c.id], name: c.kind === 'preferred' ? 'Preferred, issued' : 'Common, issued' }] }));
   if (ct.optionsOut > 0) segs.push({ id: '__opt', name: 'Options outstanding', value: ct.optionsOut, parts: [{ k: 'opt', v: ct.optionsOut, name: 'Granted, unexercised' }] });
   if (ct.poolAvailable > 0) segs.push({ id: '__pool', name: 'Unissued pool', value: ct.poolAvailable, parts: [{ k: 'pool', v: ct.poolAvailable, name: 'Reserved, not yet granted' }] });
   return segs;
@@ -538,7 +539,7 @@ function strataData() {
   const last = snaps[snaps.length - 1].ct;
   const order = []; for (const x of snaps) for (const r of x.ct.rows) if (r.fd > 0 && !order.includes(r.holderId)) order.push(r.holderId);
   const big = new Set(last.rows.slice(0, 8).map(r => r.holderId));
-  const layers = order.filter(id => big.has(id)).map(id => ({ id, name: rawName(id), k: rowKind(last.rows.find(r => r.holderId === id), kinds) }));
+  const layers = order.filter(id => big.has(id)).map(id => ({ id, name: rawName(id), k: rowKind(last.rows.find(r => r.holderId === id), kinds, last) }));
   const rest = order.filter(id => !big.has(id));
   if (rest.length) layers.push({ id: '__rest', name: `${rest.length} other holder${rest.length === 1 ? '' : 's'}`, k: 'common-2' });
   layers.push({ id: '__pool', name: 'Unissued pool', k: 'pool' });
@@ -860,8 +861,9 @@ function capCols() {
 // Each holding behind a stakeholder's row: certificates, outstanding option grants and SAFEs/notes.
 function holderItems(st, id) {
   const cls = (cid) => data.classes.find(c => c.id === cid);
+  const convert = conversionOf(data, st);
   return [
-    ...st.certs.filter(c => c.holderId === id).map(c => ({ date: c.date, label: c.label, cls: cls(c.classId)?.name || '', short: cls(c.classId)?.prefix || cls(c.classId)?.name || '', shares: c.shares, fd: c.shares, cash: multiplyMoney(c.shares, c.price) })),
+    ...st.certs.filter(c => c.holderId === id).map(c => ({ date: c.date, label: c.label, cls: cls(c.classId)?.name || '', short: cls(c.classId)?.prefix || cls(c.classId)?.name || '', shares: c.shares, fd: convert(c.classId, c.shares), cash: multiplyMoney(c.shares, c.price) })),
     ...st.grants.filter(g => g.holderId === id && g.outstanding > 0).map(g => ({ date: g.date, label: g.label, cls: `Options (${g.optionType})`, short: 'Options', shares: 0, fd: g.outstanding, cash: 0 })),
     ...st.safes.filter(s => s.holderId === id && s.status === 'outstanding').map(s => ({ date: s.date, label: s.label, cls: s.kind === 'note' ? 'Convertible note (not in fully diluted)' : 'SAFE (not in fully diluted)', short: s.kind === 'note' ? 'Note' : 'SAFE', shares: 0, fd: 0, cash: s.amount })),
   ].sort((a, b) => a.date.localeCompare(b.date));
@@ -908,8 +910,8 @@ function captable() {
     const body = t.list.map(r => {
       const open = ui.expanded.has(r.holderId); const its = holderItems(st, r.holderId);
       const main = { txs: its.length, classes: [...new Set(its.map(i => i.short))].join(', '), shares: r.shares, pctOutstanding: r.pctOutstanding, fd: r.fd, pctFD: r.pctFD, cash: r.cash };
-      return `<tr data-holder="${r.holderId}"${open ? ' class="open"' : ''}><td class="exp"><button class="btn ghost small" data-act="expand" data-id="${r.holderId}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} row ${holderName(r.holderId)}">${ICON.chev}</button></td><td><a href="#/stakeholder/${r.holderId}">${holderName(r.holderId)}</a></td><td class="scale">${positionBar(startOf[r.holderId] || 0, r.pctFD, rowKind(r, kinds))}</td>${cells(main)}</tr>`
-        + (open ? its.map(i => `<tr class="sub"><td></td><td>${esc(i.label)} <span class="muted fig">${i.date}</span></td><td></td>${cells({ txs: '', classes: i.cls, shares: i.shares || null, pctOutstanding: i.shares ? i.shares / (ct.outstanding || 1) : null, fd: i.fd || null, pctFD: i.fd ? i.fd / (ct.fullyDiluted || 1) : null, cash: i.cash || '' })}</tr>`).join('')
+      return `<tr data-holder="${r.holderId}"${open ? ' class="open"' : ''}><td class="exp"><button class="btn ghost small" data-act="expand" data-id="${r.holderId}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} row ${holderName(r.holderId)}">${ICON.chev}</button></td><td><a href="#/stakeholder/${r.holderId}">${holderName(r.holderId)}</a></td><td class="scale">${positionBar(startOf[r.holderId] || 0, r.pctFD, rowKind(r, kinds, ct))}</td>${cells(main)}</tr>`
+        + (open ? its.map(i => `<tr class="sub"><td></td><td>${esc(i.label)} <span class="muted fig">${i.date}</span></td><td></td>${cells({ txs: '', classes: i.cls, shares: i.shares || null, pctOutstanding: i.shares ? i.fd / (ct.convertedOutstanding || 1) : null, fd: i.fd || null, pctFD: i.fd ? i.fd / (ct.fullyDiluted || 1) : null, cash: i.cash || '' })}</tr>`).join('')
           + `<tr class="sub total"><td></td><td>Subtotal</td><td></td>${cells(main)}</tr>` : '');
     }).join('');
     const totalTx = ct.rows.reduce((a, r) => a + holderItems(st, r.holderId).length, 0);
@@ -918,7 +920,7 @@ function captable() {
     <tr class="pool-row" data-holder="__pool"><td></td><td>Available in option pool</td><td class="scale">${positionBar(startOf.__pool, ct.poolAvailable / (ct.fullyDiluted || 1), 'pool')}</td>${cells({ txs: '', classes: '', shares: null, pctOutstanding: null, fd: ct.poolAvailable, pctFD: ct.poolAvailable / (ct.fullyDiluted || 1), cash: '' })}</tr>
     </tbody><tfoot><tr><td></td><td>Total for the company</td><td></td>${cells({ txs: totalTx, classes: '', shares: ct.outstanding, pctOutstanding: 1, fd: ct.fullyDiluted, pctFD: 1, cash: sumMoney(ct.rows.map(r => r.cash)) })}</tr></tfoot></table>${pager}</section>`;
   })()}
-  ${view === 'class' ? `<section class="card"><h2>By share class</h2>` : '<section class="card hidden-print" hidden><h2>By share class</h2>'}<table><thead><tr><th>Class</th><th class="r">Authorized</th><th class="r">Issued</th><th class="r">Remaining</th><th class="r">Original issue price</th><th>Preference</th></tr></thead><tbody>
+  ${ct.convertedOutstanding !== ct.outstanding ? '<p class="muted">Preferred shares count towards ownership as the common they convert into. Share counts are shown as held.</p>\n  ' : ''}${view === 'class' ? `<section class="card"><h2>By share class</h2>` : '<section class="card hidden-print" hidden><h2>By share class</h2>'}<table><thead><tr><th>Class</th><th class="r">Authorized</th><th class="r">Issued</th><th class="r">Remaining</th><th class="r">Original issue price</th><th>Preference</th></tr></thead><tbody>
   ${classes.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${num(c.authorized)}</td><td class="r">${num(ct.classTotals[c.id] || 0)}</td><td class="r">${num(c.authorized - (ct.classTotals[c.id] || 0))}</td><td class="r">${price(c.issuePrice)}</td><td>${c.kind === 'preferred' ? `${c.liqPref}x, ${c.participating ? 'participating' + (c.participationCap ? ` (cap ${c.participationCap}x)` : '') : 'non-participating'}, seniority ${c.seniority}` : '—'}</td></tr>`).join('')}
   </tbody></table>${st.safes.filter(s => s.status === 'outstanding').length ? `<p class="muted">Outstanding SAFEs are not counted in fully diluted shares until they convert. See <a href="#/safes">SAFEs</a>.</p>` : ''}</section>
   ${view === 'class' ? `<section class="card"><h2>Convertibles</h2>${st.safes.filter(s => s.status === 'outstanding').length ? safeTable(st.safes.filter(s => s.status === 'outstanding')) + `<p class="muted">Total outstanding: ${money(sumMoney(st.safes.filter(s => s.status === 'outstanding').map(s => s.amount)))}</p>` : '<p class="muted">No outstanding convertibles as of this date.</p>'}</section>` : ''}`;

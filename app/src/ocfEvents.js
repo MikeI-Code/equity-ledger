@@ -9,7 +9,7 @@ import { effectiveLedger } from './corrections.js';
 /** OCF's names for why service ended. */
 const OCF_REASONS = /** @type {const} */ ({
   without_cause: 'INVOLUNTARY_OTHER', good_reason: 'VOLUNTARY_GOOD_CAUSE', for_cause: 'INVOLUNTARY_WITH_CAUSE',
-  resignation: 'VOLUNTARY_OTHER',
+  resignation: 'VOLUNTARY_OTHER', death: 'INVOLUNTARY_DEATH', disability: 'INVOLUNTARY_DISABILITY',
 });
 
 /**

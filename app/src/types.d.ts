@@ -12,7 +12,8 @@ export type Instant = string;
 export type AwardType = 'ISO' | 'NSO' | 'RSU' | 'RSA' | 'SAR' | 'WARRANT' | 'PHANTOM';
 export type PlanAwardType = AwardType;
 export type Acceleration = 'none' | 'single' | 'double';
-export type TerminationReason = 'without_cause' | 'good_reason' | 'for_cause' | 'resignation' | 'other';
+export type TerminationReason =
+  'without_cause' | 'good_reason' | 'for_cause' | 'resignation' | 'death' | 'disability' | 'other';
 /** Calendar days after termination by reason; null runs until the award expires (contract). */
 export type ExerciseWindow = Partial<Record<TerminationReason | 'default', number | null>>;
 

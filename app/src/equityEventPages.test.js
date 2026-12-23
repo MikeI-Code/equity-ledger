@@ -42,7 +42,7 @@ accepted(before);
 reset(structuredClone(before));
 show('equity-events');
 await app.submit({ form: 'stock-split' }, { ...split, classId: 'common', auth_seed: '', auth_common: '' });
-assert.match(html(), /This is not dilution/);
+assert.match(html(), /count preferred shares as the common they convert into/);
 
 // ---------- conversion ----------
 reset(structuredClone(before));

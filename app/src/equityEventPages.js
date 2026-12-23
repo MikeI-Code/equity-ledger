@@ -128,8 +128,8 @@ function splitPreview(/** @type {PageContext} */ ctx, /** @type {Values} */ valu
   const dropped = /** @type {Row[]} */ (after.splits.find((/** @type {Row} */ s) => s.id === e.id)?.dropped || []);
   const commonOnly = ctx.data.classes.some((c) => c.id === e.classId && c.kind === 'common');
   const note = commonOnly ? '<p class="note">Only common is split, so preferred share counts stay and each preferred '
-    + 'share converts into more common (see the conversion ratio). The percentages below count one preferred share as '
-    + 'one share, so they move although ownership counted as converted does not. This is not dilution.</p>' : '';
+    + 'share converts into more common (see the conversion ratio). Fully diluted figures count preferred shares as '
+    + 'the common they convert into.</p>' : '';
   return `<h3>Share classes</h3>${table(['Class', 'Shares outstanding', 'Authorized', 'Issue price',
     'Converts to common at'], classRows(ctx, before, after))}${note}
     <h3>Ownership</h3>${table(OWNERS, ownershipRows(ctx, before, after))}
