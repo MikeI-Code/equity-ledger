@@ -52,7 +52,7 @@ import { buildCatalog, resolveItems } from './packageSources.js';
 import { valuationReportHtml } from './valuationReport.js';
 import { checkGrantStrike, valuationAlerts, fmvTypeLabel } from './valuation.js';
 import { multiplyMoney, sumMoney } from './money.js';
-import { createRegistry, liveContext } from './registry.js';
+import { createRegistry, liveContext, settleSubmit } from './registry.js';
 import { appFeatures } from './features.js';
 import { grantCard } from './grantPages.js';
 import { personCard, RELATIONSHIPS } from './personPages.js';
@@ -2053,7 +2053,10 @@ app.addEventListener('submit', async (ev) => {
   const err = (m) => { const e = f.closest('.overlay')?.querySelector('[data-formerr]') || app.querySelector('#formerr'); if (e) { e.textContent = m; e.scrollIntoView({ block: 'nearest' }); } else alert(m); };
   if (kind === 'val-inputs') return; // the valuation inputs recalculate as they change
   const submit = features.form(kind);
-  if (submit) { if (submit({ fields: d, form: f, error: err, event: ev }) !== false) formSaved(kind); return; }
+  if (submit) {
+    await settleSubmit(submit({ fields: d, form: f, error: err, event: ev }), () => formSaved(kind), err);
+    return;
+  }
   if (handlePackagesForm(kind, d, f, pkgCtx(), err)) return;
   if (handleValuationForm(kind, d, f, valCtx(), err)) return;
   switch (kind) {

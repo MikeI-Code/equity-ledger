@@ -22,8 +22,8 @@
  * @property {NavEntry[]} [nav] sidebar and palette entries, placed after the page named (null: first in the group)
  * @property {Record<string, (button: HTMLElement, event: Event) => unknown>} [actions] by data-act
  * @property {Record<string, (button: HTMLElement, event: Event) => unknown>} [actionPrefixes] by start of data-act
- * @property {Record<string, (submission: Submission) => unknown>} [forms] by data-form; returning false means
- *   there is nothing to redraw or confirm
+ * @property {Record<string, (submission: Submission) => unknown>} [forms] by data-form; see settleSubmit for
+ *   what to return
  * @property {Record<string, string>} [saved] data-form to the text confirming that it was saved
  * @property {Partial<Record<'click' | 'change' | 'input', (event: AppEvent) => void>>} [listeners]
  * @property {() => Command[]} [commands] entries for the command palette
@@ -112,6 +112,29 @@ export function createRegistry() {
       return result;
     },
   };
+}
+
+/**
+ * Redraws and confirms after a form, going by what its handler returned. A handler that saves at once returns
+ * anything but false. One that answers with a promise redraws and reports for itself, and resolves to true only
+ * when it saved and leaves the confirmation to this; so nothing claims a save that was refused or declined, and
+ * the page is not redrawn over a message while the work is still running.
+ * @param {unknown} result what the handler returned
+ * @param {() => void} saved redraws and confirms
+ * @param {(message: string) => void} failed
+ * @returns {Promise<void>}
+ */
+export async function settleSubmit(result, saved, failed) {
+  const later = typeof (/** @type {any} */ (result))?.then === 'function';
+  if (!later) {
+    if (result !== false) saved();
+    return;
+  }
+  try {
+    if (await result === true) saved();
+  } catch (e) {
+    failed(e instanceof Error ? e.message : String(e));
+  }
 }
 
 /**
