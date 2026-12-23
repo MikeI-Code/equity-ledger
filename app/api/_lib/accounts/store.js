@@ -54,6 +54,7 @@ export class MemoryAccountStore {
     for (const [k, t] of Object.entries(this.d.mcpTokens)) if (t.companyId === id) delete this.d.mcpTokens[k];
     for (const [k, p] of Object.entries(this.d.pending)) if (p.companyId === id) delete this.d.pending[k];
     for (const [k, d] of Object.entries(this.d.documents || {})) if (d.companyId === id) delete this.d.documents[k];
+    for (const [k, f] of Object.entries(this.d.wordFiles || {})) if (f.companyId === id) delete this.d.wordFiles[k];
     for (const [k, s] of Object.entries(this.d.packageShares || {})) if (s.companyId === id) delete this.d.packageShares[k];
     for (const [k, s] of Object.entries(this.d.signedImports || {})) if (s.companyId === id) delete this.d.signedImports[k];
     this.d.packageAccess = (this.d.packageAccess || []).filter(a => a.companyId !== id);
@@ -103,6 +104,14 @@ export class MemoryAccountStore {
   async getDocument(companyId, id) { const d = (this.d.documents || {})[id]; return d && d.companyId === companyId ? clone(d) : null; }
   async listDocuments(companyId) { return Object.values(this.d.documents || {}).filter(d => d.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(d => clone({ ...d, file: null, hasFile: !!d.file })); }
   async deleteDocument(companyId, id) { const d = (this.d.documents || {})[id]; if (d && d.companyId === companyId) { delete this.d.documents[id]; this._changed(); return true; } return false; }
+  // Word template files, one row per version, never changed (schema in server/migrations/014_word_templates.sql)
+  async insertWordFile(f) {
+    const all = (this.d.wordFiles || (this.d.wordFiles = {})), key = f.companyId + '/' + f.id;
+    if (all[key]) return false;
+    all[key] = clone(f); this._changed(); return true;
+  }
+  async getWordFile(companyId, id) { return clone((this.d.wordFiles || {})[companyId + '/' + id] || null); }
+  async countWordFiles(companyId) { return Object.values(this.d.wordFiles || {}).filter(f => f.companyId === companyId).length; }
   // signed envelopes imported from another SignuDoc instance (schema in server/migrations/008_signed_imports.sql). The two unique
   // keys (company + source key, company + signed file hash) are what make a re-import a skip; they are checked here, in the same
   // synchronous step as the write, so two imports at once cannot both win.
@@ -279,6 +288,20 @@ export class PgAccountStore {
     return r.rows.map(x => ({ ...this._doc(x), hasFile: x.has_file }));
   }
   async deleteDocument(companyId, id) { const r = await this.q('DELETE FROM company_documents WHERE company_id=$1 AND id=$2', [companyId, id]); return r.rowCount === 1; }
+  // Word template files (schema in server/migrations/014_word_templates.sql); the company's deletion cascades to them
+  async insertWordFile(f) {
+    const r = await this.q(`INSERT INTO company_word_files (company_id, id, size, created_at, file_ciphertext, file_iv, file_tag, file_key_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (company_id, id) DO NOTHING`,
+      [f.companyId, f.id, f.size, ts(f.createdAt), buf(f.file.ciphertext), buf(f.file.iv), buf(f.file.tag), f.file.keyId]);
+    return r.rowCount === 1;
+  }
+  async getWordFile(companyId, id) {
+    const x = (await this.q('SELECT * FROM company_word_files WHERE company_id=$1 AND id=$2', [companyId, id])).rows[0];
+    if (!x) return null;
+    const file = { ciphertext: b64(x.file_ciphertext), iv: b64(x.file_iv), tag: b64(x.file_tag), keyId: x.file_key_id };
+    return { id: x.id, companyId: x.company_id, size: x.size, createdAt: ms(x.created_at), file };
+  }
+  async countWordFiles(companyId) { return (await this.q('SELECT count(*)::int AS n FROM company_word_files WHERE company_id=$1', [companyId])).rows[0].n; }
   // files sent in through the holder portal (schema in server/migrations/009_portal_uploads.sql)
   _upload(x) {
     if (!x) return null;

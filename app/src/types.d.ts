@@ -782,6 +782,42 @@ export interface SavedDocument {
   updated?: Instant;
 }
 
+export interface WordTemplateVersion {
+  /** The stored file; a new version is a new file, and a stored file never changes. */
+  id: string;
+  number: number;
+  fileName: string;
+  size: number;
+  sha256: string;
+  fields: string[];
+  at: Instant;
+  by?: string;
+}
+
+/** A company's own Word template. The file is kept apart from the company record (wordStore.js). */
+export interface WordTemplate {
+  id: string;
+  name: string;
+  purpose: string;
+  retired?: boolean;
+  versions: WordTemplateVersion[];
+}
+
+/** A document made from a Word template and sent for signature, with the values it was made with. */
+export interface WordDocument {
+  id: string;
+  templateId: string;
+  versionId: string;
+  purpose: string;
+  recordId: string;
+  holderId: string;
+  title: string;
+  values: Record<string, string>;
+  schedule: Record<string, string>[];
+  created: Instant;
+  by?: string;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -859,6 +895,8 @@ export interface CompanyData {
   scenarios?: Scenario[];
   customReports?: SavedReport[];
   documents?: SavedDocument[];
+  wordTemplates?: WordTemplate[];
+  wordDocuments?: WordDocument[];
   tasks?: Task[];
   packets?: Packet[];
   board?: { seats: BoardSeat[] };
