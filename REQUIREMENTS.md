@@ -25,7 +25,7 @@ Status: ✅ already in the app · 🟡 partial · ❌ missing. Priority: P1 buil
 | 2.4 | SARs: vested units exercised for the gain over base price (cash or shares) | ❌ | P1 |
 | 2.5 | Warrants: issue, exercise and expiry | 🟡 | P1 |
 | 2.6 | Exercises, and surrenders/forfeitures of awards, as their own screens | 🟡 | P1 |
-| 2.7 | Stock-comp expense (ASC 718) report | 🟡 | P2 |
+| 2.7 | Stock-comp expense (ASC 718) report (see MODELLING-AND-EXPENSE.md; needs accountant review) | ✅ | P2 |
 
 ## 3. Reports
 | # | Requirement | Status | Pri |
