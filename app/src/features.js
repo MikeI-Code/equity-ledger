@@ -9,10 +9,12 @@ import { documentFeature } from './documentPages.js';
 import { equityEventFeature } from './equityEventPages.js';
 import { governanceFeature } from './governancePages.js';
 import { grantFeature } from './grantPages.js';
+import { personFeature } from './personPages.js';
 import { planFeature } from './planPages.js';
 import { reportFeature } from './reportPages.js';
 import { scenarioFeature } from './scenarioPages.js';
 import { statementsFeature } from './statementPages.js';
+import { tagFeature } from './tagPages.js';
 
 /**
  * @param {import('./pageContext.js').PageContext} context
@@ -31,5 +33,7 @@ export function appFeatures(context) {
     planFeature(context),
     grantFeature(context),
     awardFeature(context),
+    personFeature(context),
+    tagFeature(context),
   ];
 }

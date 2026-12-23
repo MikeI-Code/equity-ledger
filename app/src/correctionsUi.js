@@ -73,7 +73,8 @@ export function correctionPanel(data, entry, canEdit) {
   const later = entryHistory(data, entry.id).slice(1);
   const rows = later.map((c) => {
     const values = c.action === 'replace' ? editable(c.entry || {}).filter(([k]) => c.entry?.[k] !== undefined)
-      .map(([k, label]) => `${label.toLowerCase()} ${esc(c.entry[k])}`).join(', ') : '';
+      .map(([k, label]) => `${label.toLowerCase()} ${esc(c.entry[k])}`)
+      .concat(c.entry?.tags ? [`tags ${esc(c.entry.tags.join(', ') || 'none')}`] : []).join(', ') : '';
     const who = c.by ? ' by ' + esc(c.by) : '';
     const what = c.action === 'void' ? 'Voided' : 'Replaced';
     return `<li>${what} on ${esc(c.date)}${who}: ${esc(c.reason)}<small class="muted">${values}</small></li>`;

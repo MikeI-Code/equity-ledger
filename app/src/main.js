@@ -48,6 +48,9 @@ import { multiplyMoney, sumMoney } from './money.js';
 import { createRegistry, liveContext } from './registry.js';
 import { appFeatures } from './features.js';
 import { grantCard } from './grantPages.js';
+import { personCard, RELATIONSHIPS } from './personPages.js';
+import { tagList, tagPanel } from './tagPages.js';
+import { personDetails } from './awardViews.js';
 import { awardForms, exerciseForm } from './awardPages.js';
 import { consentSetup } from './governancePages.js';
 import { comp } from './compliancePages.js';
@@ -1044,19 +1047,11 @@ function employees() {
 
 // Stakeholders: search, sort and page the list; select rows for bulk changes;
 // an access status per person; a review queue for likely duplicates and missing tax details.
-const RELATIONSHIPS = ['founder', 'employee', 'international employee', 'executive', 'officer', 'ex-employee', 'advisor', 'investor', 'consultant', 'board member'];
 function pagerHtml(base, t, sizes = [10, 25, 50, 100]) {
   return `<div class="pager"><span class="muted">${t.total ? `${(t.page - 1) * t.pageSize + 1}–${Math.min(t.total, t.page * t.pageSize)} of ${t.total}` : 'No matches'}</span>
     <a class="btn small ${t.page <= 1 ? 'off' : ''}" href="${withQuery(base, { page: t.page - 1 })}">‹ Prev</a><span>Page ${t.page} of ${t.pages}</span>
     <a class="btn small ${t.page >= t.pages ? 'off' : ''}" href="${withQuery(base, { page: t.page + 1 })}">Next ›</a>
     <label class="asof">Rows <select data-pagesize>${sizes.map(n => `<option ${n === t.pageSize ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>`;
-}
-function stakeholderFields(s = {}) {
-  return `<label>Name<input name="name" required value="${esc(s.name)}"></label><label>Email<input name="email" type="email" value="${esc(s.email)}"></label>
-    <label>Type<select name="type">${['individual', 'entity'].map(x => `<option value="${x}" ${s.type === x ? 'selected' : ''}>${x === 'entity' ? 'Entity' : 'Individual'}</option>`).join('')}</select></label>
-    <label>Relationship<select name="relationship">${RELATIONSHIPS.map(r => `<option ${s.relationship === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
-    <label>Job title<input name="title" value="${esc(s.title)}"></label><label>Employee ID<input name="employeeId" value="${esc(s.employeeId)}"></label>
-    <label>Cost center<input name="costCenter" value="${esc(s.costCenter)}"></label><label>Mailing address<input name="address" value="${esc(s.address)}"></label>`;
 }
 function stakeholders() {
   const st = deriveState(data, ui.asOf); const ct = capTable(data, st);
@@ -1071,7 +1066,7 @@ function stakeholders() {
   ${splitView('stakeholders', `${review.length ? `<details class="card health warn" open><summary>Review: ${review.length} item${review.length === 1 ? '' : 's'} need attention</summary><ul class="issues">${review.map(i => `<li class="warning"><b>${i.kind === 'duplicate' ? 'duplicate' : 'missing'}</b> ${esc(i.reason)}: ${i.ids.map(id => `<a href="#/stakeholder/${id}">${nm(id)}</a>`).join(', ')}
     ${i.kind === 'duplicate' ? i.ids.slice(1).map(id => ` <button class="btn small" data-act="sh-merge" data-keep="${i.ids[0]}" data-drop="${id}">Merge ${nm(id)} into ${nm(i.ids[0])}</button>`).join('') : ''}</li>`).join('')}</ul>
     <p class="muted">Merging moves every certificate, grant, SAFE and draft row to the record you keep and fills in its blank details.</p></details>` : ''}
-  <details class="card" ${data.stakeholders.length ? '' : 'open'}><summary>Add a stakeholder</summary><form class="grid-form" data-form="stakeholder">${stakeholderFields({ type: 'individual', relationship: 'employee' })}<button class="btn primary">Add</button></form></details>
+  ${personCard(context, undefined, !data.stakeholders.length)}
   <form class="row searchbar" data-form="ctsearch"><input name="search" type="search" placeholder="Search stakeholders" value="${esc(t.search)}" aria-label="Search stakeholders"><button class="btn">Search</button><label class="asof">Filter <select data-relfilter aria-label="Filter by relationship"><option value="">All relationships</option>${rels.map(r => `<option value="${esc(r)}" ${r === relNow ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label></form>
   <form class="card" data-form="sh-bulk"><div class="row"><label class="asof">With selected <select name="action" aria-label="Bulk action"><option value="relationship">Set relationship to…</option><option value="costCenter">Set cost center to…</option><option value="invite">Mark as invited</option><option value="delete">Delete (only records with no holdings or history)</option></select></label>
     <label class="asof"><span class="sr">Value</span><input name="value" placeholder="New value" list="rel-list" aria-label="New value"></label><datalist id="rel-list">${RELATIONSHIPS.map(r => `<option value="${r}">`).join('')}</datalist><button class="btn">Apply</button></div>
@@ -1090,7 +1085,7 @@ function stakeholder(id) {
   const value = certs.reduce((a, c) => a + c.shares * refPrice, 0) + grants.filter(g => g.awardType !== 'PHANTOM').reduce((a, g) => a + g.vested * Math.max(0, refPrice - g.strike), 0);
   const refs = stakeholderRefs(data, id); const access = accessStatus(data, st, s);
   const docBtns = (kind, list) => list.map(x => `<button class="btn small" data-act="doc" data-kind="${kind}" data-id="${x.id}">${esc(x.label)}</button>`).join(' ');
-  return `<div class="head"><h1>${esc(s.name)}</h1>${asOfBar()}</div><p class="muted"><a href="#/stakeholders">‹ All stakeholders</a> · ${esc(s.relationship)} · ${esc(s.type)}${s.title ? ' · ' + esc(s.title) : ''}${s.email ? ' · ' + esc(s.email) : ''} · <span class="tag">${esc(access.label)}</span></p>
+  return `<div class="head"><h1>${esc(s.name)}</h1>${asOfBar()}</div><p class="muted"><a href="#/stakeholders">‹ All stakeholders</a>${Object.values(personDetails(s)).map(v => ' · ' + esc(v)).join('')} · ${esc(s.relationship)} · ${esc(s.type)}${s.title ? ' · ' + esc(s.title) : ''}${s.email ? ' · ' + esc(s.email) : ''} · <span class="tag">${esc(access.label)}</span></p>
   <div class="kpis">${kpi('Shares held', num(certs.reduce((a, c) => a + c.shares, 0)))}${kpi('Options vested', num(grants.reduce((a, g) => a + g.vested, 0)))}${kpi('Options unvested', num(grants.reduce((a, g) => a + g.outstanding - Math.max(0, g.vested - g.exercised), 0)))}${kpi('Value at last preferred price', money(value))}</div>
   ${grants.some(g => !g.terminatedOn && g.outstanding > 0) || certs.some(c => c.restricted && !c.restricted.terminatedOn) ? `<p><a href="#/departure?holder=${esc(s.id)}">Record that this person leaves</a></p>` : ''}
   <section class="card"><h2>Share certificates</h2>${certTable(certs)}</section>
@@ -1098,7 +1093,7 @@ function stakeholder(id) {
   ${safes.length ? `<section class="card"><h2>SAFEs &amp; notes</h2>${safeTable(safes)}</section>` : ''}
   ${promisedEquity(data, today()).filter(p => p.holderId === id && isOpenPromise(p)).map(p => `<section class="card"><h2>Equity in waiting</h2><p>${waitWhat(p)} promised on ${esc(p.agreedOn)}, <b>not issued</b>. ${p.status === 'waiting' ? `The waiting period ends on ${esc(p.eligibleOn)}.` : p.status === 'ready' ? 'The waiting period is over.' : 'A draft set is open.'} <a href="#/waiting">Manage</a></p></section>`).join('')}
   ${certs.length + grants.length + safes.length ? `<section class="card"><h2>Documents</h2><div class="row">${docBtns('cert', certs)} ${docBtns('grant', grants)} ${docBtns('safe', safes)}</div><p class="muted">Each opens a printable copy in a new tab.</p></section>` : ''}
-  <details class="card"><summary>Edit details</summary><form class="grid-form" data-form="sh-edit" data-id="${s.id}">${stakeholderFields(s)}<button class="btn primary">Save</button></form></details>
+  ${personCard(context, s)}
   <details class="card"><summary>Access, merge and delete</summary>
     <div class="stack">${access.code === 'ready' || access.code === 'invited' ? `<div class="row"><button class="btn" data-act="sh-invite" data-id="${s.id}">${access.code === 'invited' ? 'Mark invited again today' : 'Mark as invited'}</button><span class="muted">Records the date you sent them their holder invitation.</span></div>` : ''}
     ${data.stakeholders.length > 1 ? `<form class="row" data-form="sh-mergeinto" data-id="${s.id}"><label class="asof">Merge this record into <select name="keepId" required><option value="">Choose…</option>${data.stakeholders.filter(x => x.id !== s.id).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label><button class="btn">Merge</button></form>` : ''}
@@ -1414,7 +1409,7 @@ function txDetail(t) {
   }
 }
 function ledgerTable(list, { select = false } = {}) {
-  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}${correctionTag(data, t)}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}${correctionTag(data, t)}${tagList(data, t)}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function ledger() {
   const list = [...data.ledger].sort((a, b) => b.date.localeCompare(a.date));
@@ -1466,7 +1461,7 @@ function txPane(id) {
       cls && ['Class', esc(cls.name)], t.shares != null && ['Shares', num(t.shares), true], t.price != null && ['Price', price(t.price), true], t.note && ['Note', esc(t.note)],
       t.recorded && ['Recorded', esc(String(t.recorded).slice(0, 10)) + (t.by ? ' by ' + esc(t.by) : '')]]),
     paneList('Signed documents', docs), docs.length ? '' : '<h3>Signed documents</h3><p class="muted">None linked to this entry.</p>',
-    decidedBy(decisionsFor(data, { ledgerId: id })), correctionPanel(data, t, storeCanWrite()),
+    decidedBy(decisionsFor(data, { ledgerId: id })), tagPanel(data, t, storeCanWrite()), correctionPanel(data, t, storeCanWrite()),
     paneLinks([...(t.holderId ? [[`#/stakeholder/${esc(t.holderId)}`, 'Open stakeholder']] : []), ['#/documents', 'Open documents']])) };
 }
 function holderPane(id) {
@@ -2025,7 +2020,7 @@ function keepFocus(fn) {
 }
 
 // What the confirmation toast says after a form is saved; anything not listed says "Saved."
-const SAVED = { issue: 'Shares issued.', transfer: 'Transfer recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
+const SAVED = { issue: 'Shares issued.', transfer: 'Transfer recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
 const QUIET_FORMS = new Set(['sm-add', 'setup-parse']);
 app.addEventListener('submit', async (ev) => {
   const f = ev.target; const kind = f.dataset.form; if (!kind) return;
@@ -2059,8 +2054,6 @@ app.addEventListener('submit', async (ev) => {
       if (used + +d.shares > authorizedNow(k)) return err(`Only ${num(authorizedNow(k) - used)} ${k.name} shares are left to issue. Raise the authorized count on the Share classes step if the certificate allows more.`);
       addTx({ type: 'issue', date: d.date, holderId: id, classId: k.id, shares: +d.shares, price: +d.price || 0, note: 'Recorded at setup' }); break;
     }
-    case 'stakeholder': data.stakeholders.push({ id: uid('sh'), ...shFields(d) }); save(); break;
-    case 'sh-edit': { const s = data.stakeholders.find(x => x.id === f.dataset.id); if (!s) return; Object.assign(s, shFields(d)); save(); break; }
     case 'sh-mergeinto': if (!d.keepId) return; mergeInto(d.keepId, f.dataset.id); return;
     case 'sh-bulk': {
       const ids = new FormData(f).getAll('ids'); if (!ids.length) return alert('Select at least one stakeholder.');
@@ -2302,9 +2295,6 @@ function downloadRows(name, head, rows) {
   download(name, [head, ...rows].map(l => l.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
 }
 function plain(html) { const d = document.createElement('div'); d.innerHTML = html; return d.textContent; }
-function shFields(d) {
-  return { name: d.name.trim(), email: (d.email || '').trim(), type: d.type, relationship: d.relationship, title: d.title || '', employeeId: d.employeeId || '', costCenter: d.costCenter || '', address: d.address || '' };
-}
 async function mergeInto(keepId, dropId) {
   const keep = data.stakeholders.find(s => s.id === keepId), drop = data.stakeholders.find(s => s.id === dropId);
   if (!keep || !drop || !await sure(`Merge ${drop.name} into ${keep.name}? Everything held by ${drop.name} moves to ${keep.name} and the ${drop.name} record is removed.`)) return;
