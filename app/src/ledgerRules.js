@@ -32,6 +32,14 @@ export const ENTRY_RULES = {
     },
   },
   exercise: { fields: { grantId: 'grant', shares: 'count', fmv: 'money?' } },
+  split: {
+    fields: {
+      classId: 'classOrAll', numerator: 'count', denominator: 'count', rounding: 'down', authorizedAfter: 'terms?',
+      parAfter: 'terms?',
+    },
+  },
+  convert_class: { fields: { certId: 'cert', shares: 'count', toClassId: 'class', ratio: 'paid?' } },
+  reprice: { fields: { grantId: 'grant', strike: 'money', reason: 'text', approvalRef: 'text?' } },
   settle: { fields: { grantId: 'grant', shares: 'count?' } },
   forfeit: { fields: { grantId: 'grant', shares: 'count?' } },
   terminate: {
@@ -56,7 +64,9 @@ export const FIELD_NAMES = {
   strike: 'exercise price', amount: 'amount', cap: 'valuation cap', discount: 'discount', rate: 'interest rate',
   vestStart: 'vesting start date', expiresOn: 'expiry date', maturity: 'maturity date', months: 'vesting months',
   cliffMonths: 'cliff months', every: 'vesting interval', fmv: 'value per share', reason: 'reason',
-  exercisableUntil: 'last day to exercise', exerciseWindow: 'exercise window',
+  toClassId: 'new share class', numerator: 'new shares of the ratio', denominator: 'old shares of the ratio',
+  ratio: 'conversion ratio', authorizedAfter: 'authorized shares after the split', parAfter: 'par after the split',
+  approvalRef: 'approval', exercisableUntil: 'last day to exercise', exerciseWindow: 'exercise window',
   targetId: 'entry being corrected', fromId: 'merged record', toId: 'kept record', fromName: 'merged name',
 };
 
@@ -73,6 +83,11 @@ export function isDay(value) {
 
 const isNumber = (/** @type {unknown} */ v) => typeof v === 'number' && Number.isFinite(v);
 
+const isTerms = (/** @type {unknown} */ v) => (
+  typeof v === 'object' && v !== null ? Object.values(v).every((n) => isNumber(n) && n >= 0)
+    : isNumber(v) && /** @type {number} */ (v) >= 0
+);
+
 /**
  * Checks for the rules that are about the value alone (the rest are references, checked against the company).
  * @type {Record<string, {ok: (value: any) => boolean, say: string}>}
@@ -85,6 +100,9 @@ export const VALUE_CHECKS = {
   paid: { ok: (v) => isNumber(v) && v > 0, say: 'must be a number above zero' },
   day: { ok: isDay, say: 'must be a real date (YYYY-MM-DD)' },
   text: { ok: (v) => typeof v === 'string' && v.trim() !== '', say: 'is missing' },
+  classOrAll: { ok: (v) => typeof v === 'string' && v !== '', say: 'is missing' },
+  down: { ok: (v) => v === 'down', say: 'must be down: fractions of a share are dropped' },
+  terms: { ok: isTerms, say: 'must be a number, zero or more, or one for each share class' },
   window: { ok: isWindow, say: 'must be whole numbers of days by leaving reason, or empty to run until expiry' },
 };
 

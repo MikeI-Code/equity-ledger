@@ -52,7 +52,7 @@ function accelProblem(o) {
 }
 const VESTING_ACCEL = { acceleration: 'enum:none|single|double', accelPct: 'pct', doubleTriggerWindowMonths: 'int0', preWindowMonths: 'int0', accelIfNotAssumed: 'bool' };
 export const ENTRY_TYPES = Object.keys(KINDS);
-const CERT_SOURCES = new Set(['issue', 'exercise', 'settle', 'transfer']);
+const CERT_SOURCES = new Set(['issue', 'exercise', 'settle', 'transfer', 'convert_class']);
 const STAKEHOLDER = { req: { id: 'id', name: 'str' }, opt: { type: 'enum:individual|entity', relationship: 'str', email: 'str', title: 'str' } };
 const CLASS = { req: { id: 'id', name: 'str', kind: 'enum:common|preferred', authorized: 'int0' },
   opt: { prefix: 'str', issuePrice: 'num', liqPref: 'num', participating: 'bool', participationCap: 'num', seniority: 'int0', conversionRatio: 'num+', voting: 'bool' } };

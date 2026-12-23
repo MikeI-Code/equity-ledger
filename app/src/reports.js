@@ -110,9 +110,10 @@ export const REPORTS = [
     columns: () => [['date', 'Exercise date'], ['holder', 'Holder'], ['grant', 'Grant'], ['type', 'Type'], ['shares', 'Shares'], ['strike', 'Exercise price'], ['paid', 'Cash paid'], ['fmv', '409A value per share'], ['spread', 'Spread (FMV − price) × shares'], ['certificate', 'Certificate']],
     rows(data, o) {
       const h = helpers(data);
+      const made = new Map(deriveState(data, '9999-12-31').exercises.map(x => [x.id, x])); // price and count on the day
       return effectiveLedger(data).filter(t => t.type === 'exercise' && inPeriod(t.date, o)).sort(byDate).map(t => {
-        const g = h.grant(t.grantId); const c = h.cert(t.id); const n = c ? c.shares : t.shares; const f = fmvAt(data, t.date);
-        return { date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike: g?.strike || 0, paid: multiplyMoney(n, g?.strike || 0), fmv: f ? f.value : '', spread: f ? multiplyMoney(n, roundTo(Math.max(0, f.value - (g?.strike || 0)), 10)) : '', certificate: c?.label || '' };
+        const g = h.grant(t.grantId); const c = h.cert(t.id); const x = made.get(t.id); const n = x ? x.units : c ? c.shares : t.shares; const strike = x ? x.strike : g?.strike || 0; const f = fmvAt(data, t.date);
+        return { date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike, paid: multiplyMoney(n, strike), fmv: f ? f.value : '', spread: f ? multiplyMoney(n, roundTo(Math.max(0, f.value - strike), 10)) : '', certificate: c?.label || '' };
       });
     },
   },

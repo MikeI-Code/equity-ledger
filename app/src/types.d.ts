@@ -374,7 +374,7 @@ export interface ReplayOptions {
   /** Certificate numbers to keep, so that correcting an earlier issue does not renumber the later ones. */
   labels?: { byId: Map<string, string>; counters: Record<string, number> };
   /** Called after the last entry of each day, with the certificates and plans as they then stand. */
-  onDay?: (date: Day, certs: Certificate[], pools: PoolState[]) => void;
+  onDay?: (date: Day, certs: Certificate[], pools: PoolState[], classes: ShareClass[]) => void;
 }
 
 /** contract: a stock split of one class or of all of them. */
@@ -394,7 +394,8 @@ export interface ConvertClassEntry extends EntryBase {
   certId: string;
   shares: number;
   toClassId: string;
-  ratio: number;
+  /** The class's conversion ratio when left out. */
+  ratio?: number;
 }
 
 /** contract: a new price for a grant from this date. */
@@ -403,7 +404,7 @@ export interface RepriceEntry extends EntryBase {
   grantId: string;
   strike: number;
   reason: string;
-  approvalRef: string;
+  approvalRef?: string;
 }
 
 /** contract: vested units cancelled for a recorded payout. */
@@ -449,6 +450,14 @@ export type LedgerEntry =
 
 export type LedgerEntryType = LedgerEntry['type'];
 
+export interface DroppedFraction {
+  certId: string;
+  label: string;
+  holderId: string;
+  classId: string;
+  fraction: number;
+}
+
 export interface Certificate {
   id: string;
   label: string;
@@ -457,7 +466,9 @@ export interface Certificate {
   shares: number;
   price: number;
   date: Day;
-  status: 'outstanding' | 'transferred' | 'cancelled' | 'repurchased';
+  status: 'outstanding' | 'transferred' | 'cancelled' | 'repurchased' | 'converted';
+  /** The number and price as issued, kept when a split changes them; holds only if id is this certificate's. */
+  issued?: { id: string; shares: number; price: number };
   source: string;
   poolId?: string;
   awardType?: 'RSA';
@@ -496,6 +507,9 @@ export interface Grant extends Omit<GrantEntry, 'awardType' | 'optionType'> {
   expired?: boolean;
   /** Units that lapsed: at expiry, or when the exercise window closed. */
   lapsed?: number;
+  /** The price first granted at, once repriced; and each change. */
+  originalStrike?: number;
+  strikeHistory?: { date: Day; from: number; to: number }[];
   /** The departure's own last day to exercise. */
   exercisableUntil?: Day;
   /** The last day the holder can exercise after leaving; '' or absent when there is none. */
@@ -514,6 +528,8 @@ export interface Safe extends Omit<SafeEntry, 'type'> {
 }
 
 export interface Repurchase {
+  /** The number in today's shares, after a later split. */
+  sharesNow?: number;
   id: string;
   certId: string;
   certLabel: string;
@@ -563,6 +579,12 @@ export interface DerivedState {
   repurchases: Repurchase[];
   forfeits: Forfeit[];
   payouts: Payout[];
+  /** Option and warrant exercises, at the price and share count of their day. */
+  exercises: { id: string; grantId: string; date: Day; units: number; strike: number; classId: string }[];
+  /** Each split applied, with the fractions of a share it dropped (for cash in lieu). */
+  splits: { id: string; date: Day; dropped: DroppedFraction[] }[];
+  /** Share classes with their terms as of the date, after any split. */
+  classes: ShareClass[];
   asOf: Day;
 }
 

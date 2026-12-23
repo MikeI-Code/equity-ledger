@@ -312,7 +312,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
   const claim = (ids, parent, role) => { for (const id of arr(ids)) if (issBySec.has(id) && !child.has(id)) child.set(id, { parent, role }); };
   for (const t of tx) {
     if (t.object_type === 'TX_STOCK_TRANSFER' || EXERCISE.has(t.object_type)) { claim(t.resulting_security_ids, t, 'result'); if (t.balance_security_id) claim([t.balance_security_id], t, 'balance'); }
-    else if (t.object_type === 'TX_STOCK_CONVERSION') { claim(t.resulting_security_ids, t, 'result'); }
+    else if (t.object_type === 'TX_STOCK_CONVERSION') { claim(t.resulting_security_ids, t, 'result'); if (t.balance_security_id) claim([t.balance_security_id], t, 'balance'); }
   }
   const convResult = new Set(); for (const t of tx) if (t.object_type === 'TX_CONVERTIBLE_CONVERSION') for (const id of arr(t.resulting_security_ids)) convResult.add(id);
   const ordered = [...tx].map((t, i) => ({ t, i, d: normDate(t.date) })).sort((a, b) => ((a.d || '9') < (b.d || '9') ? -1 : (a.d || '9') > (b.d || '9') ? 1 : rank(a.t.object_type) - rank(b.t.object_type) || a.i - b.i)).map(x => x.t);
@@ -520,7 +520,20 @@ export function ocfToLedger(input, { existing = null } = {}) {
       if (!cid || !r) { skip(t, !cid ? `stock class ${t.stock_class_id} was not imported` : 'the new ratio is missing or invalid'); continue; }
       classUpdates.push({ cid, date, field: 'conversionRatio', value: r.n / r.d, t }); ok(t); continue;
     }
-    if (T === 'TX_STOCK_CLASS_SPLIT') { skip(t, 'the ledger has no stock split entry (it would change every holding of the class); record the split by hand and re-check the reconciliation'); continue; }
+    if (T === 'TX_STOCK_CLASS_SPLIT') {
+      const cid = clsMap.get(t.stock_class_id), r = ratioOf(t.split_ratio);
+      if (!cid || !Number.isInteger(r?.n) || !Number.isInteger(r?.d) || !(r.n > 0 && r.d > 0)) { skip(t, !cid ? `stock class ${t.stock_class_id} was not imported` : 'the split ratio is missing or not in whole numbers'); continue; }
+      entries.push({ id: mint(t.id), type: 'split', date, classId: cid, numerator: r.n, denominator: r.d, rounding: 'down', origin: origin(t) });
+      for (const s of secs.values()) if (s.classId === cid && s.shares) s.shares = Math.floor(s.shares * r.n / r.d);
+      ok(t); continue;
+    }
+    if (T === 'TX_EQUITY_COMPENSATION_REPRICING') {
+      const strike = monetary(t.new_exercise_price);
+      if (!sec || sec.kind !== 'grant') { gone(); continue; }
+      if (!(strike >= 0)) { skip(t, 'the new exercise price is missing or invalid'); continue; }
+      entries.push({ id: mint(t.id), type: 'reprice', date, grantId: sec.entryId, strike, reason: txt(t) || 'Repriced', origin: origin(t) });
+      ok(t); continue;
+    }
     if (T === 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT') { skip(t, 'the company-wide authorized total is not tracked; authorized shares are kept per class'); continue; }
     if (T === 'TX_VESTING_START') {
       if (!sec || (sec.kind !== 'grant' && sec.kind !== 'cert')) { gone(); continue; }
@@ -529,7 +542,24 @@ export function ocfToLedger(input, { existing = null } = {}) {
     if (T === 'TX_VESTING_EVENT') { skip(t, 'event-based vesting conditions are not modelled'); continue; }
     if (T === 'TX_VESTING_ACCELERATION') { skip(t, 'a dated acceleration of a security is not modelled (the ledger accelerates on a change of control)'); continue; }
     if (T === 'TX_STOCK_PLAN_RETURN_TO_POOL') { skip(t, 'returns to the pool are derived from forfeits and cancellations; a standalone return is not modelled'); continue; }
-    if (T === 'TX_STOCK_CONVERSION') { skip(t, 'stock-to-stock conversion is not modelled'); for (const id of arr(t.resulting_security_ids)) settle(id, false, `result of ${t.id}, which was skipped`); continue; }
+    if (T === 'TX_STOCK_CONVERSION') {
+      const resIds = arr(t.resulting_security_ids), ri = issBySec.get(resIds[0]), q = posInt(t.quantity_converted);
+      const to = ri && classes.find(c => c.id === clsMap.get(ri.stock_class_id));
+      const made = ri && posInt(ri.quantity);
+      if (!sec || sec.kind !== 'cert' || resIds.length !== 1 || to?.kind !== 'common' || !(q > 0) || q > sec.shares || !(made > 0)) {
+        skip(t, 'only preferred shares converting into one common security is modelled');
+        for (const id of [...resIds, t.balance_security_id]) if (id) settle(id, false, `result of ${t.id}, which was skipped`);
+        continue;
+      }
+      const e = { id: mint(t.id), type: 'convert_class', date, certId: sec.entryId, shares: q, toClassId: to.id, ratio: made / q, origin: origin(t) };
+      entries.push(e); ok(t); settle(resIds[0], true);
+      secs.set(resIds[0], { kind: 'cert', entryId: e.id, holderId: sec.holderId, classId: to.id, shares: made });
+      if (t.balance_security_id && sec.shares > q) {
+        settle(t.balance_security_id, true);
+        secs.set(t.balance_security_id, { kind: 'cert', entryId: e.id + '_r', holderId: sec.holderId, classId: sec.classId, shares: sec.shares - q });
+      }
+      continue;
+    }
     if (/_TRANSFER$/.test(T)) { skip(t, 'only share certificates can be transferred in the ledger'); for (const id of [...arr(t.resulting_security_ids), t.balance_security_id]) if (id) settle(id, false, `result of ${t.id}, which was skipped`); continue; }
     if (NO_EFFECT.test(T)) { skip(t, 'a record with no effect on holdings and no ledger equivalent'); continue; }
     skip(t, 'transaction type is not supported');
@@ -557,6 +587,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
 // The expected side is worked out from the OCF alone (its own quantities), never from the converted draft:
 // stock held per stakeholder and class, units outstanding per stakeholder, unused plan reserve, SAFE money.
 function expectedFromOCF(O, asOf, plansById) {
+  const planClasses = new Map(O.stockPlans.map(p => [p.id, arr(p.stock_class_ids)[0] ?? p.stock_class_id]));
   const txs = O.transactions.filter(t => t && t.id), d = (t) => normDate(t.date) || '9999-12-31';
   const ord = txs.map((t, i) => ({ t, i })).sort((a, b) => d(a.t) < d(b.t) ? -1 : d(a.t) > d(b.t) ? 1 : rank(a.t.object_type) - rank(b.t.object_type) || a.i - b.i).map(x => x.t);
   const issBySec = new Map(); for (const t of txs) if (ISSUANCE.has(t.object_type) && t.security_id && !issBySec.has(t.security_id)) issBySec.set(t.security_id, t);
@@ -583,8 +614,9 @@ function expectedFromOCF(O, asOf, plansById) {
       let q = numOf(t.quantity); if (T === 'TX_WARRANT_EXERCISE') q = numOf(issBySec.get(arr(t.resulting_security_ids)[0])?.quantity);
       s.qty = Math.max(0, s.qty - (q || 0));
     } else if (T === 'TX_CONVERTIBLE_CONVERSION' || T === 'TX_CONVERTIBLE_CANCELLATION') { const s = sec.get(t.security_id); if (s) s.amount = 0; }
-    else if (T === 'TX_STOCK_CONVERSION') { const s = sec.get(t.security_id); if (s) s.qty = Math.max(0, s.qty - (numOf(t.quantity_converted) || 0)); }
-    else if (T === 'TX_STOCK_CLASS_SPLIT') { const r = ratioOf(t.split_ratio); if (r) for (const s of sec.values()) if (s.kind === 'stock' && s.cls === t.stock_class_id) s.qty = Math.floor(s.qty * r.n / r.d); }
+    else if (T === 'TX_STOCK_CONVERSION') { const s = sec.get(t.security_id); if (s) s.qty = t.balance_security_id && issBySec.has(t.balance_security_id) ? 0 : Math.max(0, s.qty - (numOf(t.quantity_converted) || 0)); }
+    else if (T === 'TX_STOCK_CLASS_SPLIT') { const r = ratioOf(t.split_ratio); if (r) for (const s of sec.values()) if (s.cls === t.stock_class_id || (s.kind === 'unit' && planClasses.get(s.plan) === t.stock_class_id)) s.qty = Math.floor(s.qty * r.n / r.d);
+      if (r) for (const [id, p] of pool) if (planClasses.get(id) === t.stock_class_id) { const free = Math.floor((p.reserved - p.granted + p.returned) * r.n / r.d); p.granted = Math.floor(p.granted * r.n / r.d); p.returned = Math.floor(p.returned * r.n / r.d); p.reserved = free + p.granted - p.returned; } }
     else if (T === 'TX_STOCK_PLAN_POOL_ADJUSTMENT') { const p = pool.get(t.stock_plan_id); if (p) p.reserved = numOf(t.shares_reserved) || 0; }
     else if (T === 'TX_STOCK_PLAN_RETURN_TO_POOL') { const p = pool.get(t.stock_plan_id); if (p) p.returned += numOf(t.quantity) || 0; }
   }

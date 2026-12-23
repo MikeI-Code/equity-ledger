@@ -10,6 +10,7 @@
 //   * Rounding happens once, when results are finalised: dollars to cents, per-share values to 4 decimals, rates and
 //     fractions to 6 decimals, years to 4 decimals; halves round away from zero (with a 1e-9 guard against binary
 //     representation error). Intermediate maths is never rounded.
+import { splitFactor, classesAt } from './equityEvents.js';
 import { blackScholesCall, normCdf, waterfall, fmvAt, fmvExpiry, valuationRefreshMonths, REFRESH_INTERVALS, addMonths } from './model.js';
 import { effectiveLedger } from './corrections.js';
 export { REFRESH_INTERVALS, valuationRefreshMonths };
@@ -94,10 +95,10 @@ export function buildStructure(data, state, { safes = 'include' } = {}) {
   const warnings = [];
   const byClass = {};
   for (const c of state.certs) byClass[c.classId] = (byClass[c.classId] || 0) + c.shares;
-  const commonShares = data.classes.filter(c => c.kind === 'common').reduce((a, c) => a + (byClass[c.id] || 0), 0);
+  const commonShares = classesAt(data, state).filter(c => c.kind === 'common').reduce((a, c) => a + (byClass[c.id] || 0), 0);
   const grants = state.grants.filter(g => g.outstanding > 0);
   const classes = [];
-  for (const p of data.classes.filter(c => c.kind === 'preferred')) {
+  for (const p of classesAt(data, state).filter(c => c.kind === 'preferred')) {
     const n = byClass[p.id] || 0; if (!(n > 0)) continue;
     const ratio = p.conversionRatio || 1;
     const owed = n * (p.issuePrice || 0) * (p.liqPref || 1); // same rule as the exit payout: a missing multiple means 1x
@@ -108,7 +109,7 @@ export function buildStructure(data, state, { safes = 'include' } = {}) {
   }
   const live = state.safes.filter(s => s.status === 'outstanding');
   if (live.length && safes === 'include') {
-    const asConvAll = data.classes.reduce((a, c) => a + (byClass[c.id] || 0) * (c.kind === 'preferred' ? (c.conversionRatio || 1) : 1), 0);
+    const asConvAll = classesAt(data, state).reduce((a, c) => a + (byClass[c.id] || 0) * (c.kind === 'preferred' ? (c.conversionRatio || 1) : 1), 0);
     const base = asConvAll + grants.reduce((a, g) => a + g.outstanding, 0);
     const amounts = live.map(s => noteAmount(s, state.asOf));
     const fraction = live.reduce((a, s, i) => a + (s.cap ? amounts[i] / s.cap : 0), 0);
@@ -145,7 +146,7 @@ export function latestPricedRound(data, asOf) {
   }
   if (!best) return null;
   const cls = pref.get(best.classId);
-  const price = +best.price > 0 ? +best.price : +cls.issuePrice || 0;
+  const price = (+best.price > 0 ? +best.price : +cls.issuePrice || 0) / splitFactor(data, best.date, asOf);
   return { date: best.date, classId: cls.id, className: cls.name, price };
 }
 export const hasPricedRound = (data, asOf) => !!latestPricedRound(data, asOf);
@@ -361,7 +362,7 @@ export const EARLY_STAGE_NEEDS = [
 ];
 export function earlyStage(data, state, { asOf, netAssets, capitalInvested, approach = 'net-assets' } = {}) {
   const outstanding = state.certs.reduce((a, c) => a + c.shares, 0);
-  const common = state.certs.filter(c => data.classes.find(k => k.id === c.classId)?.kind === 'common').reduce((a, c) => a + c.shares, 0);
+  const common = state.certs.filter(c => classesAt(data, state).find(k => k.id === c.classId)?.kind === 'common').reduce((a, c) => a + c.shares, 0);
   const paidIn = state.certs.reduce((a, c) => a + c.shares * (c.price || 0), 0);
   const convertibles = state.safes.filter(s => s.status === 'outstanding').reduce((a, s) => a + s.amount, 0);
   const cost = isNum(capitalInvested) ? capitalInvested : paidIn + convertibles;
@@ -448,7 +449,7 @@ export function assetApproach(S, { totalAssets, totalLiabilities, schedule } = {
 }
 export function defaultInputs(data, state, asOf) {
   const round = latestPricedRound(data, asOf);
-  const common = state.certs.filter(c => data.classes.find(k => k.id === c.classId)?.kind === 'common').reduce((a, c) => a + c.shares, 0);
+  const common = state.certs.filter(c => classesAt(data, state).find(k => k.id === c.classId)?.kind === 'common').reduce((a, c) => a + c.shares, 0);
   return {
     asOf, method: round ? 'opm-backsolve' : 'early-stage', term: 3, volatility: 0.6, riskFree: 0.04, dividendYield: 0, safes: 'include',
     backsolve: { classId: round ? round.classId : '', price: round ? round.price : 0 },
@@ -724,7 +725,7 @@ export function valuationAlerts(data, state, { asOf = state.asOf } = {}) {
       if (asOf > due) add('warning', 'fmv-refresh-recommended', `The company is approaching an IPO or sale and has chosen to refresh its value every ${months} month${months === 1 ? '' : 's'}. The independent appraisal (${base}) is still current until ${exp}, but a refresh was recommended by ${due}.`, due);
     }
     for (const e of eventsSince(data, f.date, asOf)) add('warning', 'material-event', `${eventLabel(e)} on ${e.date}: "${e.note}". It happened after the last recorded value (${f.date}) and is a material event: the value should be refreshed.`, e.date);
-    const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
+    const pref = new Set(classesAt(data, state).filter(c => c.kind === 'preferred').map(c => c.id));
     const round = effectiveLedger(data).filter(t => t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion' && t.date > f.date && t.date <= asOf).sort((a, b) => b.date.localeCompare(a.date))[0];
     if (round) add('warning', 'material-round', `A priced round closed on ${round.date}, after the last recorded value (${f.date}). It is a material event: the value should be refreshed.`, round.date);
     const threshold = data.valuationSettings?.safeThreshold ?? DEFAULT_SAFE_THRESHOLD;
@@ -735,7 +736,7 @@ export function valuationAlerts(data, state, { asOf = state.asOf } = {}) {
       if (prior && prior.amount > 0 && cur.date > prior.date && Math.abs(cur.amount / prior.amount - 1) >= 0.5) add('info', 'material-revenue', `Revenue moved from $${Math.round(prior.amount).toLocaleString('en-US')} (${prior.date}) to $${Math.round(cur.amount).toLocaleString('en-US')} (${cur.date}) since the last recorded value; a change this large can be material.`, cur.date);
     }
     // grants priced below the value that is in effect today
-    const px = state.grants.filter(g => g.outstanding > 0 && PRICED_AWARDS.includes(g.awardType) && g.strike < f.value - 1e-9);
+    const px = state.grants.filter(g => g.outstanding > 0 && PRICED_AWARDS.includes(g.awardType) && (g.originalStrike ?? g.strike) < f.value - 1e-9);
     const during = px.filter(g => g.date >= f.date), earlier = px.length - during.length;
     for (const g of during) add('warning', 'grant-below-fmv', `Grant ${g.label} (${g.date}) has a strike of $${g.strike}, below the $${f.value} value that was in effect when it was made${g.fmvOverride ? ` (override recorded: "${g.fmvOverride.reason}")` : ''}.`, g.date);
     if (earlier) add('info', 'grant-below-fmv', `${earlier} outstanding grant${earlier === 1 ? ' has' : 's have'} a strike below today's value of $${f.value}. That is expected for grants made at an earlier, lower value; new grants should be priced at or above the value in effect.`);
@@ -784,18 +785,18 @@ export function packageQuestions(data, asOf, info = {}) {
 export function appraiserPackage(data, state, run, { includeEin = false, asOf = state.asOf, generatedOn = '', info = data.valuationSettings?.package } = {}) {
   const q = packageQuestions(data, asOf, info || {});
   const name = (id) => data.stakeholders.find(s => s.id === id)?.name || '';
-  const cls = (id) => data.classes.find(c => c.id === id)?.name || '';
+  const cls = (id) => classesAt(data, state).find(c => c.id === id)?.name || '';
   const co = { ...(data.company || {}) }; if (!includeEin) delete co.ein;
   const byClass = {}; for (const c of state.certs) byClass[c.classId] = (byClass[c.classId] || 0) + c.shares;
   const files = {};
   // cap table
   const ct = capTableRows(data, state);
-  files['cap_table.csv'] = toCsv(['Stakeholder', ...data.classes.map(c => c.name), 'Options and warrants outstanding', 'Fully diluted', '% fully diluted'], ct.rows.map(r => [name(r.holderId), ...data.classes.map(c => r.byClass[c.id] || 0), r.options, r.fd, roundTo(r.pctFD * 100, 4)]));
+  files['cap_table.csv'] = toCsv(['Stakeholder', ...classesAt(data, state).map(c => c.name), 'Options and warrants outstanding', 'Fully diluted', '% fully diluted'], ct.rows.map(r => [name(r.holderId), ...classesAt(data, state).map(c => r.byClass[c.id] || 0), r.options, r.fd, roundTo(r.pctFD * 100, 4)]));
   // classes
-  const classRows = data.classes.map(c => ({ name: c.name, kind: c.kind, authorized: c.authorized, outstanding: byClass[c.id] || 0, issuePrice: c.issuePrice, liqPref: c.kind === 'preferred' ? (c.liqPref || 1) : '', participating: c.kind === 'preferred' ? (c.participating ? 'yes' : 'no') : '', cap: c.kind === 'preferred' && c.participating ? (c.participationCap || 'none') : '', seniority: c.kind === 'preferred' ? (c.seniority || 0) : '', conversion: c.kind === 'preferred' ? (c.conversionRatio || 1) : '' }));
+  const classRows = classesAt(data, state).map(c => ({ name: c.name, kind: c.kind, authorized: c.authorized, outstanding: byClass[c.id] || 0, issuePrice: c.issuePrice, liqPref: c.kind === 'preferred' ? (c.liqPref || 1) : '', participating: c.kind === 'preferred' ? (c.participating ? 'yes' : 'no') : '', cap: c.kind === 'preferred' && c.participating ? (c.participationCap || 'none') : '', seniority: c.kind === 'preferred' ? (c.seniority || 0) : '', conversion: c.kind === 'preferred' ? (c.conversionRatio || 1) : '' }));
   files['share_classes.csv'] = toCsv(['Class', 'Kind', 'Authorized', 'Outstanding', 'Original issue price', 'Liquidation preference (multiple)', 'Participating', 'Participation cap (multiple of issue price)', 'Seniority (higher is paid first)', 'Conversion ratio'], classRows.map(r => [r.name, r.kind, r.authorized, r.outstanding, r.issuePrice, r.liqPref, r.participating, r.cap, r.seniority, r.conversion]));
   // financing history
-  const fin = effectiveLedger(data).filter(t => t.type === 'issue' && data.classes.find(c => c.id === t.classId)?.kind === 'preferred' && t.date <= asOf).sort((a, b) => a.date.localeCompare(b.date));
+  const fin = effectiveLedger(data).filter(t => t.type === 'issue' && classesAt(data, state).find(c => c.id === t.classId)?.kind === 'preferred' && t.date <= asOf).sort((a, b) => a.date.localeCompare(b.date));
   files['financing_history.csv'] = toCsv(['Date', 'Class', 'Investor', 'Shares', 'Price per share', 'Amount', 'Source'], fin.map(t => [t.date, cls(t.classId), name(t.holderId), t.shares, t.price, roundUsd(t.shares * (t.price || 0)), t.source || t.note || '']));
   // options and warrants
   const live = state.grants.filter(g => g.outstanding > 0);

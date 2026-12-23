@@ -1404,10 +1404,14 @@ function safes() {
 }
 
 const TX = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended', vesting_amend: 'Vesting terms recorded', change_of_control: 'Change of control',
-  correction: 'Entry corrected', holder_merge: 'Stakeholders merged' };
+  correction: 'Entry corrected', holder_merge: 'Stakeholders merged', split: 'Stock split',
+  convert_class: 'Shares converted', reprice: 'Options repriced' };
 function txDetail(t) {
   switch (t.type) {
     case 'correction': return correctionDetail(data, t, txDetail);
+    case 'split': return `${t.numerator} for ${t.denominator}, ${t.classId === 'all' ? 'all classes' : clsName(t.classId)}`;
+    case 'convert_class': return `${num(t.shares)} preferred shares into ${clsName(t.toClassId)}`;
+    case 'reprice': return `${esc(data.ledger.find(x => x.id === t.grantId)?.label)} to ${price(t.strike)}`;
     case 'issue': return `${num(t.shares)} ${clsName(t.classId)} to ${holderName(t.holderId)} at ${price(t.price)}`;
     case 'transfer': return `${num(t.shares)} shares to ${holderName(t.toHolderId)}`;
     case 'pool': return `+${num(t.shares)} to ${esc(data.pools.find(p => p.id === t.poolId)?.name)}`;

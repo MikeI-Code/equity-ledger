@@ -138,17 +138,15 @@ const optsOf = (r, holder, asOf) => st(r, asOf).s.grants.filter(g => g.holderId 
 }
 
 // ---------- 6. split ----------
-// A holds 1,000 common; a 2-for-1 split makes it 2,000. The ledger has no split entry, so it is skipped, never
-// guessed, and the reconciliation shows A at 2,000 expected against 1,000 in the draft.
+// A holds 1,000 common; a 2-for-1 split makes it 2,000, and the plan reserve of that class doubles with it.
 {
   const split = { object_type: 'TX_STOCK_CLASS_SPLIT', id: 'sp1', date: '2024-12-01', stock_class_id: 'com', split_ratio: { numerator: '2', denominator: '1' } };
   const r = run([stockIss('t1', 's1', 'A', 'com', 1000, '0.01', '2024-01-05'), split]);
-  assert(r.report.skipped.length === 1 && r.report.skipped[0].id === 'sp1' && r.report.skipped[0].object_type === 'TX_STOCK_CLASS_SPLIT' && /split/.test(r.report.skipped[0].reason), 'split is skipped with a reason');
+  assert(r.report.skipped.length === 0 && r.draft.entries.some(e => e.type === 'split' && e.numerator === 2), 'a split is imported');
   const row = r.report.reconciliation.rows.find(x => x.kind === 'shares' && x.holder === 'A');
-  assert(row.expected === 2000 && row.derived === 1000 && !row.ok && !r.report.reconciliation.ok, 'split: mismatch for A (2,000 expected, 1,000 derived)');
-  assert(r.report.reconciliation.mismatchedHolders.length === 1 && r.report.reconciliation.mismatchedHolders[0].name === 'Alice Adams', 'the mismatched holder is named');
+  assert(row.expected === 2000 && row.derived === 2000 && r.report.reconciliation.ok, 'split: A holds 2,000 on both sides');
   const fd = r.report.reconciliation.rows.find(x => x.kind === 'total');
-  assert(fd.expected === 1002000 && fd.derived === 1001000, 'fully diluted: 1,002,000 expected (1,000,000 reserve + 2,000 shares) against 1,001,000 derived');
+  assert(fd.expected === 2002000 && fd.derived === 2002000, 'fully diluted: 2,000,000 reserve + 2,000 shares');
   // authorized-share adjustments are mapped onto the class
   const adj = { object_type: 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT', id: 'ad1', date: '2024-11-01', stock_class_id: 'com', new_shares_authorized: '20000000' };
   const r2 = run([adj]);

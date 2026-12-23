@@ -2,7 +2,7 @@
 // Reference: github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF. Written from memory of the
 // public schema; items marked UNCERTAIN should be validated against the schema before filing.
 import { deriveState, vestedShares } from './model.js';
-import { lapseTransactions, exerciseWindows } from './ocfEvents.js';
+import { lapseTransactions, exerciseWindows, eventTransactions, asIssued } from './ocfEvents.js';
 import { effectiveLedger } from './corrections.js';
 
 const CUR = 'USD';
@@ -69,8 +69,8 @@ export function toOCF(data, { asOf } = {}) {
         tx.push({ object_type: 'TX_STOCK_TRANSFER', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.certId), quantity: num(e.shares), resulting_security_ids: [SEC_ID(e.id)], ...(bal ? { balance_security_id: SEC_ID(bal.id) } : {}) });
         // The securities a transfer produces are issued in their own transactions: that is how OCF says who the
         // transferee is (and that the balance stays with the transferor).
-        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_iss', date: e.date, security_id: SEC_ID(e.id), custom_id: res.label, stakeholder_id: res.holderId, stock_class_id: res.classId, share_price: money(res.price || 0), quantity: num(res.shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Issued on transfer'] });
-        if (bal) tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_bal', date: e.date, security_id: SEC_ID(bal.id), custom_id: bal.label, stakeholder_id: bal.holderId, stock_class_id: bal.classId, share_price: money(bal.price || 0), quantity: num(bal.shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Balance after transfer'] });
+        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_iss', date: e.date, security_id: SEC_ID(e.id), custom_id: res.label, stakeholder_id: res.holderId, stock_class_id: res.classId, share_price: money(asIssued(res).price || 0), quantity: num(asIssued(res).shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Issued on transfer'] });
+        if (bal) tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_bal', date: e.date, security_id: SEC_ID(bal.id), custom_id: bal.label, stakeholder_id: bal.holderId, stock_class_id: bal.classId, share_price: money(asIssued(bal).price || 0), quantity: num(asIssued(bal).shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Balance after transfer'] });
         break;
       }
       case 'cancel_cert': {
@@ -93,15 +93,18 @@ export function toOCF(data, { asOf } = {}) {
       case 'exercise': {
         const c = certById[e.id];
         if (!c) break; // the exercise did not take effect (nothing vested), so there is nothing to export
-        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_EXERCISE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(c.shares), resulting_security_ids: [SEC_ID(e.id)] });
+        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_EXERCISE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(asIssued(c).shares), resulting_security_ids: [SEC_ID(e.id)] });
         // The shares received are a stock issuance in OCF; emit it so the resulting security id resolves.
-        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_iss', date: e.date, security_id: SEC_ID(e.id), custom_id: c.label, stakeholder_id: c.holderId, stock_class_id: c.classId, share_price: money(c.price || 0), quantity: num(c.shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Issued on option exercise'] });
+        tx.push({ object_type: 'TX_STOCK_ISSUANCE', id: 'tx_' + e.id + '_iss', date: e.date, security_id: SEC_ID(e.id), custom_id: c.label, stakeholder_id: c.holderId, stock_class_id: c.classId, share_price: money(asIssued(c).price || 0), quantity: num(asIssued(c).shares), security_law_exemptions: [], stock_legend_ids: [], comments: ['Issued on option exercise'] });
         break;
       }
       case 'terminate': {
         const g = events.find(x => x.type === 'grant' && x.id === e.grantId);
         if (!g) break;
-        const unvested = g.shares - vestedShares(g, e.date);
+        // after a split the units are no longer those of the grant entry
+        const unvested = st.splits.some(x => x.date <= e.date)
+          ? deriveState(data, e.date).grants.find(x => x.id === g.id)?.cancelled || 0
+          : g.shares - vestedShares(g, e.date);
         if (unvested > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(unvested), reason_text: 'Service ended: unvested options cancelled' });
         break;
       }
@@ -116,6 +119,9 @@ export function toOCF(data, { asOf } = {}) {
         tx.push({ object_type: 'TX_CONVERTIBLE_CONVERSION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.safeId), resulting_security_ids: res ? [SEC_ID(res.id)] : [] });
         break;
       }
+      case 'split': case 'reprice': case 'convert_class':
+        tx.push(...eventTransactions(e, { certs: certById, classes: data.classes }));
+        break;
       // safe_amend: no OCF transaction type in 1.0 for amending terms; recorded only in the Manifest comments (UNCERTAIN).
     }
   }

@@ -1,0 +1,122 @@
+// @ts-check
+// node src/equityEvents.test.js : splits, preferred shares converting and repriced options.
+import {
+  deriveState, capTable, securityRows, waterfall, rule701, isoSplit, sbcExpense, form3921, fmvAt, equityStatement,
+  healthChecks,
+} from './model.js';
+import { checkSave, previewEntries } from './ledgerCheck.js';
+import { REPORTS } from './reports.js';
+import { toOCF } from './ocf.js';
+import { ocfToLedger } from './ocfImport.js';
+import { asserter, company, tx, withEntries } from './testCompany.js';
+
+const assert = asserter();
+const base = company({
+  classes: [
+    { id: 'common', name: 'Common', kind: 'common', authorized: 1e6 },
+    { id: 'seed', name: 'Seed Preferred', kind: 'preferred', authorized: 1e6, issuePrice: 4 },
+  ],
+  fmvs: [{ id: 'f', date: '2024-01-01', value: 1, source: 'board' }],
+  ledger: [
+    tx('p', 'pool', '2024-01-01', { poolId: 'plan', shares: 1000 }),
+    tx('c', 'issue', '2024-01-01', { holderId: 'ada', classId: 'common', shares: 1005, price: 0.5 }),
+    tx('s', 'issue', '2024-02-01', { holderId: 'ada', classId: 'seed', shares: 300, price: 4 }),
+    tx('g', 'grant', '2024-03-01', {
+      label: 'ES-1', holderId: 'ada', poolId: 'plan', awardType: 'ISO', optionType: 'ISO', shares: 400, strike: 2,
+      vestStart: '2024-03-01', months: 4, cliffMonths: 0, every: 1,
+    }),
+    tx('x', 'exercise', '2024-09-01', { grantId: 'g', shares: 100 }),
+  ],
+});
+const at = (/** @type {any} */ data, date = '2025-12-31') => deriveState(data, date);
+const split = (/** @type {object} */ rest = {}) => tx('sp', 'split', '2025-01-01', {
+  classId: 'all', numerator: 10, denominator: 1, rounding: 'down', ...rest,
+});
+
+// ---------- split of every class ----------
+const ten = withEntries(base, [split()]);
+assert(checkSave(base, ten).length === 0, `a split saves: ${checkSave(base, ten).map((p) => p.message)}`);
+const [before, after] = [at(base), at(ten)];
+assert(after.grants[0].shares === 4000 && after.grants[0].strike === 0.2, 'awards');
+assert(after.grants[0].outstanding === 3000 && after.pools[0].available === 6000, 'what is left, and the plan');
+assert(after.certs.reduce((a, c) => a + c.shares, 0) === 10 * before.certs.reduce((a, c) => a + c.shares, 0),
+  'certificates');
+assert(at(ten, '2024-12-31').grants[0].shares === 400, 'earlier dates show the old numbers');
+assert(fmvAt(ten, '2025-06-01')?.value === 0.1 && fmvAt(ten, '2024-06-01')?.value === 1, 'value per share');
+const figures = (/** @type {any} */ data) => {
+  const st = at(data);
+  const table = capTable(data, st);
+  return {
+    pct: table.rows.map((r) => r.pctFD.toFixed(9)),
+    exit: waterfall(data, st, 1e6).holders.map((r) => Math.round(r.total)),
+    r701: rule701(data, st).sold,
+    iso: isoSplit(data, st).map((r) => Math.round(r.isoShares * r.valuePerShare)),
+    sbc: sbcExpense(data, st).grants.map((g) => Math.round(g.fairValue)),
+    statement: equityStatement(data, st, 'ada').grants.map((g) => [g.costToExercise, g.spreadAtFmv, g.spreadAtRound]),
+    health: healthChecks(data, st).map((i) => i.level).join(),
+    value: securityRows(data, st).map((r) => Math.round(r.value)),
+    form: form3921(data, 2024).map((r) => [r.shares, r.exercisePrice, r.fmvOnExercise]),
+    exercises: REPORTS.find((r) => r.id === 'exercises')?.rows(data, { from: '', to: '', asOf: st.asOf }),
+  };
+};
+const [was, now] = [figures(base), figures(ten)];
+for (const key of /** @type {(keyof typeof was)[]} */ (Object.keys(was))) {
+  assert(JSON.stringify(was[key]) === JSON.stringify(now[key]), `unchanged by a split: ${key}`);
+}
+
+// ---------- fractions, one class only, corrections ----------
+const third = at(withEntries(base, [split({ numerator: 1, denominator: 10, classId: 'common' })]));
+assert(third.certs.find((c) => c.id === 'c')?.shares === 100, 'rounded down');
+assert(third.splits[0].dropped.some((d) => d.certId === 'c' && d.fraction === 0.5), 'the fraction is listed');
+assert(third.certs.find((c) => c.id === 's')?.shares === 300, 'preferred counts stay');
+assert(third.classes.find((c) => c.id === 'seed')?.conversionRatio === 0.1, 'their ratio changes instead');
+assert(base.classes.find((/** @type {any} */ c) => c.id === 'seed')?.conversionRatio !== 0.1,
+  'the records are not edited');
+const terms = split({ authorizedAfter: { common: 50 }, parAfter: { common: 0.001 } });
+assert(previewEntries(base, [terms]).map((p) => p.code).join().includes('over_authorized'),
+  'too few authorized shares after the split is refused');
+assert(previewEntries(base, [split({ authorizedAfter: 5 })]).map((p) => p.code).join() === 'bad_value',
+  'terms are given for each class');
+const undone = withEntries(ten, [tx('v', 'correction', '2025-02-01', { targetId: 'sp', action: 'void', reason: 'r' })]);
+assert(JSON.stringify(at(undone).certs) === JSON.stringify(before.certs), 'voiding restores the numbers');
+assert(at(ten).certs.map((c) => c.label).join() === before.certs.map((c) => c.label).join(), 'numbers are kept');
+
+// ---------- preferred into common ----------
+const convert = (/** @type {object} */ rest = {}) => tx('cv', 'convert_class', '2025-02-01', {
+  certId: 's', shares: 100, toClassId: 'common', ratio: 2, ...rest,
+});
+const conv = at(withEntries(base, [convert()]));
+const made = conv.certs.find((c) => c.id === 'cv');
+assert(made?.shares === 200 && made.price === 2 && made.classId === 'common', 'common at the same money paid');
+assert(conv.certs.find((c) => c.id === 'cv_r')?.shares === 200, 'the rest stays preferred');
+assert(previewEntries(base, [convert({ shares: 301 })])[0].code === 'convert_unavailable', 'not more than held');
+assert(previewEntries(base, [convert({ certId: 'c' })])[0].code === 'convert_unavailable', 'preferred only');
+
+// ---------- repricing ----------
+const reprice = (/** @type {object} */ rest = {}) => tx('rp', 'reprice', '2025-03-01', {
+  grantId: 'g', strike: 1.5, reason: 'under water', approvalRef: 'Board 3', ...rest,
+});
+const cheaper = withEntries(base, [reprice()]);
+assert(at(cheaper).grants[0].strike === 1.5 && at(cheaper, '2025-01-01').grants[0].strike === 2, 'from its date');
+assert(at(cheaper).grants[0].strikeHistory?.[0].from === 2, 'the old price is kept');
+assert(form3921(cheaper, 2024)[0].exercisePrice === 2, 'an earlier exercise keeps its price');
+assert(sbcExpense(cheaper, at(cheaper)).grants[0].fairValue === sbcExpense(base, at(base)).grants[0].fairValue,
+  'expense is measured at grant');
+assert(previewEntries(base, [reprice({ reason: '' })])[0].code === 'missing_field', 'a reason is needed');
+assert(previewEntries(base, [reprice({ grantId: 'nope' })]).length > 0, 'the grant must exist');
+
+// ---------- OCF round trip ----------
+const all = withEntries(base, [split(), convert({ date: '2025-02-01' }), reprice()]);
+assert(checkSave(base, all).length === 0, `all three together: ${checkSave(base, all).map((p) => p.message)}`);
+const bundle = /** @type {any} */ (toOCF(all));
+const items = bundle['Transactions.ocf.json'].items;
+const types = items.map((/** @type {any} */ t) => t.object_type);
+for (const type of ['TX_STOCK_CLASS_SPLIT', 'TX_STOCK_CONVERSION', 'TX_EQUITY_COMPENSATION_REPRICING']) {
+  assert(types.includes(type), `exported: ${type}`);
+}
+const read = ocfToLedger(bundle);
+assert(read.report.reconciliation.ok && read.report.skipped.length === 0,
+  `and read back: ${JSON.stringify(read.report.reconciliation)} ${JSON.stringify(read.report.skipped)}`);
+for (const type of ['split', 'convert_class', 'reprice']) {
+  assert(read.draft.entries.some((/** @type {any} */ e) => e.type === type), `imported: ${type}`);
+}

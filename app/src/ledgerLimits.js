@@ -13,7 +13,8 @@ import { unusedReserve } from './reserve.js';
 /** @typedef {{ code: string, message: string, entryId: string }} Problem */
 /**
  * What one replay saw at the end of each day that has entries.
- * @typedef {{ date: string, issued: Map<string, number>, short: Map<string, number> }} DayTotals
+ * @typedef {{ date: string, issued: Map<string, number>, short: Map<string, number>,
+ *   authorized: Map<string, number> }} DayTotals
  */
 /** @typedef {{ data: Data, state: State, days: DayTotals[] }} Side */
 
@@ -30,13 +31,14 @@ const problem = (code, message) => ({ code, message, entryId: '' });
  * @param {DayTotals[]} days filled in date order
  * @returns {NonNullable<import('./types.js').ReplayOptions['onDay']>}
  */
-export const recordDays = (days) => (date, certs, pools) => {
+export const recordDays = (days) => (date, certs, pools, classes) => {
   const issued = new Map();
   for (const c of certs) {
     if (c.status === 'outstanding') issued.set(c.classId, (issued.get(c.classId) || 0) + c.shares);
   }
   const short = new Map(pools.map((p) => [p.id, Math.max(0, p.granted - p.returned - p.reservedTotal)]));
-  days.push({ date, issued, short });
+  // a split can change the number authorized from its date
+  days.push({ date, issued, short, authorized: new Map((classes || []).map((c) => [c.id, Number(c.authorized)])) });
 };
 
 /** The earliest date on which the two ledgers read differently, or the end when they read the same. */
@@ -61,6 +63,26 @@ const onOrBefore = (/** @type {DayTotals[]} */ days, /** @type {string} */ date)
   days.findLast((d) => d.date <= date)
 );
 
+/**
+ * The date on which a class is furthest over its limit because of this change. A split can change the limit.
+ * @returns {{ over: number, issued: number, date: string, inForce: number } | null}
+ */
+function worstOverIssue(
+  /** @type {{ before: Side, after: Side, dates: string[], id: string, limit: number, oldLimit: number }} */ of,
+) {
+  let worst = null;
+  for (const date of of.dates) {
+    const now = onOrBefore(of.after.days, date);
+    const then = onOrBefore(of.before.days, date);
+    const issued = now?.issued.get(of.id) || 0;
+    const inForce = now?.authorized.get(of.id) ?? of.limit;
+    const already = Math.max(0, (then?.issued.get(of.id) || 0) - (then?.authorized.get(of.id) ?? of.oldLimit));
+    const over = issued - inForce;
+    if (over > already && !(worst && worst.over >= over)) worst = { over, issued, date, inForce };
+  }
+  return worst;
+}
+
 /** @type {(before: Side, after: Side, from: string) => Problem[]} */
 function authorizedProblems(before, after, from) {
   const dates = [...new Set([...before.days, ...after.days].map((d) => d.date).filter((d) => d >= from)), END].sort();
@@ -70,19 +92,14 @@ function authorizedProblems(before, after, from) {
     if (!Number.isFinite(limit)) continue;
     const old = Number((before.data.classes || []).find((/** @type {Entry} */ c) => c.id === cls.id)?.authorized);
     const oldLimit = Number.isFinite(old) ? old : limit;
-    let worst = null;
-    for (const date of dates) {
-      const issued = onOrBefore(after.days, date)?.issued.get(cls.id) || 0;
-      const was = onOrBefore(before.days, date)?.issued.get(cls.id) || 0;
-      const over = issued - limit;
-      if (over > Math.max(0, was - oldLimit) && !(worst && worst.over >= over)) worst = { over, issued, date };
-    }
+    const worst = worstOverIssue({ before, after, dates, id: cls.id, limit, oldLimit });
     if (!worst) continue;
     // the date is only worth naming when the shortfall is not there today
-    const today = (after.days.at(-1)?.issued.get(cls.id) || 0) - limit;
+    const last = after.days.at(-1);
+    const today = (last?.issued.get(cls.id) || 0) - (last?.authorized.get(cls.id) ?? limit);
     const when = today < worst.over ? ` on ${worst.date}` : '';
     out.push(problem('over_authorized', `${cls.name}: ${num(worst.issued)} shares would be issued${when} but only `
-      + `${num(limit)} are authorized.`));
+      + `${num(worst.inForce)} are authorized.`));
   }
   return out;
 }
@@ -144,7 +161,8 @@ function reserveProblems(before, after) {
     if (!changed.has(cls.id) || !Number.isFinite(Number(cls.authorized))) continue;
     const excess = (/** @type {State} */ state) => {
       const issued = state.certs.filter((c) => c.classId === cls.id).reduce((a, c) => a + c.shares, 0);
-      return Math.max(0, issued + unusedReserve(state, cls.id) - Number(cls.authorized));
+      const limit = (state.classes || []).find((c) => c.id === cls.id)?.authorized ?? cls.authorized;
+      return Math.max(0, issued + unusedReserve(state, cls.id) - Number(limit));
     };
     const more = excess(after.state) - excess(before.state);
     if (more > 0) {

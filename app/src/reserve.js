@@ -19,7 +19,7 @@ export function unusedReserve(state, classId) {
     const direct = pool.granted - awards.reduce((sum, g) => sum + g.shares, 0);
     const fromAwards = awards.reduce((sum, g) => sum + (g.awardType === 'SAR' ? g.sharesIssued : g.exercised), 0);
     const boughtBack = state.repurchases.filter((r) => poolOfCert.get(r.certId) === pool.id)
-      .reduce((sum, r) => sum + r.shares, 0);
+      .reduce((sum, r) => sum + (r.sharesNow ?? r.shares), 0);
     return total + Math.max(0, pool.reservedTotal - direct - fromAwards + boughtBack);
   }, 0);
 }

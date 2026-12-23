@@ -1,0 +1,179 @@
+// @ts-check
+// Events that change what is already held: a stock split, preferred shares converting to another class and a new
+// exercise price. model.js applies them while it replays the ledger, in date order, so a date before one of them
+// shows the old numbers and voiding it restores them. This module must not import model.js.
+import { effectiveLedger } from './corrections.js';
+
+/** @typedef {import('./types.js').CompanyData} CompanyData */
+/** @typedef {import('./types.js').SplitEntry} SplitEntry */
+/** @typedef {Record<string, any>} Row */
+
+/** Whether a split covers a class. */
+export const covers = (/** @type {Row} */ split, /** @type {string} */ classId) => (
+  split.classId === 'all' || split.classId === classId
+);
+
+const times = (/** @type {number} */ n, /** @type {Row} */ split) => (
+  Math.floor((n * split.numerator) / split.denominator)
+);
+const per = (/** @type {number} */ price, /** @type {Row} */ split) => (
+  Number(((price * split.denominator) / split.numerator).toPrecision(12))
+);
+const usable = (/** @type {Row} */ s) => (
+  Number.isSafeInteger(s.numerator) && s.numerator > 0 && Number.isSafeInteger(s.denominator) && s.denominator > 0
+);
+
+/**
+ * How many of today's common shares one common share of an earlier date has become.
+ * @param {CompanyData} data
+ * @param {string} after a value or price dated this day
+ * @param {string} upTo expressed in the shares of this day
+ * @returns {number}
+ */
+export function splitFactor(data, after, upTo) {
+  const entries = /** @type {Row[]} */ (data.ledger || []);
+  const mayHaveOne = entries.some((e) => e.type === 'split' || e.entry?.type === 'split');
+  if (!mayHaveOne) return 1;
+  const common = data.classes.find((c) => c.kind === 'common');
+  return /** @type {Row[]} */ (effectiveLedger(data))
+    .filter((e) => e.type === 'split' && e.date > after && e.date <= upTo && common && covers(e, common.id)
+      && usable(e))
+    .reduce((factor, e) => (factor * e.numerator) / e.denominator, 1);
+}
+
+/** The terms of each class after a split. The company's own records keep the terms as first entered. */
+function splitClasses(/** @type {Row[]} */ classes, /** @type {Row} */ split) {
+  const ratio = split.numerator / split.denominator;
+  const all = split.classId === 'all';
+  const common = classes.find((c) => c.kind === 'common');
+  const chosen = classes.find((c) => c.id === split.classId);
+  for (const cls of classes) {
+    const covered = covers(split, cls.id);
+    if (covered) {
+      if (cls.issuePrice) cls.issuePrice = per(cls.issuePrice, split);
+      for (const [field, after] of [['authorized', split.authorizedAfter], ['par', split.parAfter]]) {
+        const value = typeof after === 'object' && after ? after[cls.id] : all ? undefined : after;
+        if (value !== undefined) cls[/** @type {string} */ (field)] = value;
+      }
+    }
+    // preferred counts stay when only common is split, so each preferred share converts into more common
+    if (cls.kind !== 'preferred' || all) continue;
+    if (covered) cls.conversionRatio = (cls.conversionRatio || 1) / ratio;
+    else if (chosen && chosen === common) cls.conversionRatio = (cls.conversionRatio || 1) * ratio;
+  }
+}
+
+const GRANT_COUNTS = ['cancelled', 'exercised', 'forfeited', 'forfeitedUnvested', 'forfeitedVested', 'sharesIssued',
+  'settled', 'lateExercised'];
+
+function splitGrant(/** @type {Row} */ g, /** @type {Row} */ split) {
+  const outstanding = times(g.shares - g.exercised - g.cancelled, split);
+  for (const field of GRANT_COUNTS) if (g[field]) g[field] = times(g[field], split);
+  g.shares = g.exercised + g.cancelled + outstanding;
+  for (const field of ['strike', 'originalStrike']) if (g[field]) g[field] = per(g[field], split);
+}
+
+function splitPool(/** @type {Row} */ pool, /** @type {Row} */ split) {
+  const available = times(pool.reservedTotal - pool.granted + pool.returned, split);
+  pool.granted = times(pool.granted, split);
+  pool.returned = times(pool.returned, split);
+  pool.reservedTotal = available + pool.granted - pool.returned;
+}
+
+/** Returns the fraction of a share the certificate loses, for cash in lieu. */
+function splitCert(/** @type {Row} */ c, /** @type {Row} */ split) {
+  const shares = times(c.shares, split);
+  const fraction = ((c.shares * split.numerator) % split.denominator) / split.denominator;
+  // tied to this certificate: copies made from it later (a balance, a transfer) start from their own figures
+  if (c.issued?.id !== c.id) c.issued = { id: c.id, shares: c.shares, price: c.price };
+  c.shares = shares;
+  if (c.price) c.price = per(c.price, split);
+  if (c.restricted) c.restricted = { ...c.restricted, original: times(c.restricted.original, split) };
+  if (!shares) c.status = 'cancelled';
+  return fraction;
+}
+
+/**
+ * The company's classes with the terms a split gave them as of the replayed date; otherwise unchanged.
+ * @param {CompanyData} data
+ * @param {{ splits?: unknown[], classes?: Row[] }} state
+ * @returns {CompanyData['classes']}
+ */
+export function classesAt(data, state) {
+  if (!state.splits?.length) return data.classes;
+  const then = new Map((state.classes || []).map((c) => [c.id, c]));
+  return data.classes.map((c) => {
+    const s = then.get(c.id);
+    if (!s) return c;
+    const { authorized, par, issuePrice, conversionRatio } = s;
+    return { ...c, authorized, issuePrice, conversionRatio, ...(par === undefined ? {} : { par }) };
+  });
+}
+
+/**
+ * Applies a split to the replay as it stands on the split date.
+ * @param {Row} split
+ * @param {{ certs: Row[], grants: Row[], pools: Row[], classes: Row[], repurchases: Row[],
+ *   classOf: (grant: Row) => (Row | undefined) }} held
+ * @returns {{ id: string, date: string, dropped: Row[] } | null} null when the ratio is unusable
+ */
+export function applySplit(split, { certs, grants, pools, classes, repurchases, classOf }) {
+  if (!usable(split)) return null;
+  const dropped = [];
+  for (const g of grants) if (covers(split, classOf(g)?.id || '')) splitGrant(g, split);
+  for (const c of certs) {
+    if (c.status !== 'outstanding' || !covers(split, c.classId)) continue;
+    const fraction = splitCert(c, split);
+    if (fraction) {
+      dropped.push({ certId: c.id, label: c.label, holderId: c.holderId, classId: c.classId, fraction });
+    }
+  }
+  for (const p of pools) if (covers(split, p.classId)) splitPool(p, split);
+  // shares already bought back keep their record; the plan reserve counts them in today's shares
+  for (const r of repurchases) if (covers(split, r.classId)) r.sharesNow = times(r.sharesNow ?? r.shares, split);
+  splitClasses(classes, split);
+  return { id: split.id, date: split.date, dropped };
+}
+
+/**
+ * Gives a grant its new price. Returns false when there is nothing left to reprice or it has no price.
+ * @param {Row} entry
+ * @param {Row | undefined} g
+ * @returns {boolean}
+ */
+export function applyReprice(entry, g) {
+  if (!g || g.awardType === 'RSU' || !(g.shares - g.exercised - g.cancelled > 0)) return false;
+  if (g.expiresOn && entry.date > g.expiresOn) return false;
+  g.originalStrike ??= g.strike;
+  g.strikeHistory = [...(g.strikeHistory || []), { date: entry.date, from: g.strike, to: +entry.strike }];
+  g.strike = +entry.strike;
+  return true;
+}
+
+/**
+ * Turns preferred shares of a certificate into shares of a common class. The amount paid moves with them.
+ * @param {Row} entry
+ * @param {{ cert: Row | undefined, from: Row | undefined, to: Row | undefined,
+ *   number: (cls: Row, certId: string) => string }} held
+ * @returns {Row[] | null} the certificates it makes, or null when it cannot be done
+ */
+export function convertCertificate(entry, { cert, from, to, number }) {
+  if (!cert || from?.kind !== 'preferred' || to?.kind !== 'common' || cert.restricted) return null;
+  const ratio = +entry.ratio || from.conversionRatio || 1;
+  const n = entry.shares;
+  const made = Math.floor(n * ratio + 1e-9);
+  if (!(n > 0) || n > cert.shares || !(made > 0)) return null;
+  cert.status = 'converted';
+  const price = Number(((cert.price * n) / made).toPrecision(12)) || 0;
+  const certs = /** @type {Row[]} */ ([{
+    id: entry.id, label: number(to, entry.id), holderId: cert.holderId, classId: to.id, shares: made, price,
+    date: entry.date, status: 'outstanding', source: 'conversion of ' + cert.label, poolId: cert.poolId,
+  }]);
+  if (cert.shares > n) {
+    certs.push({
+      ...cert, id: entry.id + '_r', label: number(from, entry.id + '_r'), shares: cert.shares - n,
+      date: entry.date, status: 'outstanding', source: 'balance of ' + cert.label,
+    });
+  }
+  return certs;
+}

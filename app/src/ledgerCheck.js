@@ -133,6 +133,10 @@ function fieldProblems(entry, label) {
       out.push(problem('bad_value', `${label}: the ${name} ${check.say}.`, entry.id));
     }
   }
+  if (entry.type === 'split' && entry.classId === 'all'
+    && [entry.authorizedAfter, entry.parAfter].some((v) => v !== undefined && typeof v !== 'object')) {
+    out.push(problem('bad_value', `${label}: give authorized shares and par for each share class.`, entry.id));
+  }
   if (entry.type === 'terminate' && isDay(entry.exercisableUntil) && entry.exercisableUntil < entry.date) {
     out.push(problem('bad_value', `${label}: the last day to exercise is before the departure.`, entry.id));
   }
@@ -246,8 +250,10 @@ function referenceProblems(data, state) {
     const fields = ENTRY_RULES[String(e?.type)]?.fields;
     if (!fields) continue;
     for (const [field, rule] of Object.entries(fields)) {
-      const kind = rule.replace('?', '');
+      const named = rule.replace('?', '');
       const id = e[field];
+      if (named === 'classOrAll' && id === 'all') continue;
+      const kind = named === 'classOrAll' ? 'class' : named;
       // Certificates, grants and SAFEs can only be checked when the ledger could be replayed.
       if (!id || !known[kind] || (Object.hasOwn(SECURITIES, kind) && !state) || known[kind].has(id)) continue;
       const what = /** @type {Record<string, string[]>} */ (RECORDS)[kind]?.[1]
@@ -268,6 +274,9 @@ const CLIPPED = {
   forfeit_lapsed: (n, e) => `The award given up on ${e.date} includes ${num(n)} units that had already lapsed.`,
   terminate_again: (n, e) => `The departure dated ${e.date} would reopen an exercise window: service already ended. `
     + 'Correct the earlier departure instead.',
+  reprice_unavailable: (n, e) => `The grant repriced on ${e.date} has no price or nothing left on that date.`,
+  convert_unavailable: (n, e) => `The conversion dated ${e.date} needs preferred shares that are outstanding, not `
+    + 'subject to vesting and enough for it, and a common class to convert into.',
   exercise_no_value: (n, e) => `The exercise dated ${e.date} needs a value per share: none is on record for that date.`,
   transfer_over: (n, e) => `The transfer dated ${e.date} moves more shares than the certificate holds on that date.`,
   cancel_unavailable: (n, e) => `The certificate cancelled on ${e.date} is not outstanding on that date.`,

@@ -55,7 +55,7 @@ export function numberedFrom(data) {
 }
 
 /** Entries that act on securities whatever their date: a sale of the company, new vesting terms, a merge. */
-const ANY_DATE = ['change_of_control', 'vesting_amend', 'holder_merge'];
+const ANY_DATE = ['change_of_control', 'vesting_amend', 'holder_merge', 'split'];
 
 /** Whether counting certificates as the replay creates them would give a number that is not the lasting one. */
 function needsHistory(/** @type {Entry[]} */ ledger, /** @type {number} */ from) {
@@ -137,7 +137,7 @@ function scopes(ledger) {
   /** @type {Map<string, number[]>} */
   const members = new Map();
   ledger.forEach((e, i) => {
-    if (['change_of_control', 'holder_merge'].includes(subject(e).type)) shared.push(i);
+    if (['change_of_control', 'holder_merge', 'split'].includes(subject(e).type)) shared.push(i);
     else {
       const key = root(e.id);
       if (!members.has(key)) members.set(key, []);
@@ -146,7 +146,7 @@ function scopes(ledger) {
   });
   const groupOf = (/** @type {number} */ at) => root(ledger[at].id);
   const scope = (/** @type {number} */ at) => {
-    if (subject(ledger[at]).type === 'change_of_control') return ledger.map((e, i) => i);
+    if (['change_of_control', 'split'].includes(subject(ledger[at]).type)) return ledger.map((e, i) => i);
     return [...(members.get(groupOf(at)) || []), ...shared].sort((a, b) => a - b);
   };
   return { scope, groupOf };

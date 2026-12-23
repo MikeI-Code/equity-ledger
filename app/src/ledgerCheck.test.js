@@ -137,8 +137,8 @@ assert(!edit((l) => { l[1] = Object.fromEntries(Object.entries(l[1]).reverse());
 const exercise = (/** @type {object} */ rest) => (
   codes([tx('n', 'exercise', day, { grantId: 'g', shares: 1, ...rest })]).join()
 );
-assert(codes([tx('n', 'split', day, {})]).join() === 'unknown_type', 'a type from a newer version is named');
-assert(previewEntries(base, [tx('n', 'split', day, {})])[0].message.includes('newer version'), 'and explained');
+assert(codes([tx('n', 'cash_out', day, {})]).join() === 'unknown_type', 'a type from a newer version is named');
+assert(previewEntries(base, [tx('n', 'cash_out', day, {})])[0].message.includes('newer version'), 'and explained');
 assert(codes([tx('i', 'exercise', day, { grantId: 'g', shares: 1 })]).join() === 'duplicate_id',
   'ids are unique');
 assert(codes([tx('', 'exercise', day, {})]).join() === 'missing_id', 'an id is required');

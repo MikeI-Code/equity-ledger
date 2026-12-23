@@ -7,6 +7,7 @@ import { keptNumbers, certPrefix, withPrefix, numberedFrom, UNNUMBERED } from '.
 import { allocate, multiplyMoney, roundCents, roundTo, sumMoney } from './money.js';
 import { unusedReserve } from './reserve.js';
 import { mergeNotes } from './mergeUndo.js';
+import { applySplit, applyReprice, convertCertificate, splitFactor, classesAt } from './equityEvents.js';
 import { closingDate, lapsedUnits } from './exerciseWindow.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
@@ -309,8 +310,11 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     counters[prefix] = (counters[prefix] || 0) + 1;
     return prefix + '-' + counters[prefix];
   };
-  const clsById = Object.fromEntries(data.classes.map(c => [c.id, c]));
-  const commonCls = data.classes.find(c => c.kind === 'common');
+  const classes = data.classes.map(c => ({ ...c })); // a split changes their terms from its date
+  const clsById = Object.fromEntries(classes.map(c => [c.id, c]));
+  const commonCls = classes.find(c => c.kind === 'common');
+  const exercises = []; // as recorded on the day, whatever later changes the price or the share count
+  const splits = [];
   const grantClass = (g) => { const pool = pools.find(x => x.id === g.poolId); return clsById[g.classId] || clsById[pool ? pool.classId : commonCls.id] || commonCls; };
   // Restricted stock keeps its schedule when it is split by a transfer.
   const scaled = (c, n) => c.restricted ? { ...c.restricted, original: c.restricted.original * n / c.shares } : undefined;
@@ -329,7 +333,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const limbo = [];      // grants whose holder left (qualifying, double trigger) before any change of control
   for (const e of entries) {
     if (e.date > asOf) continue;
-    if (day && e.date !== day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs));
+    if (day && e.date !== day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs), classes);
     day = e.date;
     switch (e.type) {
       case 'issue': {
@@ -382,6 +386,22 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         }
         break;
       }
+      case 'split': {
+        const done = applySplit(e, { certs, grants, pools, classes, repurchases, classOf: grantClass });
+        if (done) splits.push(done);
+        break;
+      }
+      case 'reprice': {
+        const g = grants.find(x => x.id === e.grantId);
+        if (!applyReprice(e, g) || lapsedAt(g, e.date, cocs, pools) >= g.shares - g.exercised - g.cancelled) note(e, 'reprice_unavailable', 1);
+        break;
+      }
+      case 'convert_class': {
+        const c = certs.find(x => x.id === e.certId && x.status === 'outstanding');
+        const made = convertCertificate(e, { cert: c, from: c && clsById[c.classId], to: clsById[e.toClassId], number: nextCert });
+        if (!made) note(e, 'convert_unavailable', 1); else certs.push(...made);
+        break;
+      }
       case 'pool': {
         const p = pools.find(x => x.id === e.poolId); if (p) p.reservedTotal += e.shares;
         break;
@@ -430,6 +450,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
           break;
         }
         g.exercised += n;
+        exercises.push({ id: e.id, grantId: g.id, date: e.date, units: n, strike: g.strike, classId: cls.id });
         certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: g.holderId, classId: cls.id, shares: n, price: g.strike, date: e.date, status: 'outstanding', source: 'exercise of ' + g.label });
         break;
       }
@@ -500,7 +521,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
       }
     }
   }
-  if (day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs));
+  if (day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs), classes);
   // limbo grants: a change of control in the pre-window vests their unvested units; once the window has
   // closed without one, what is still unvested is cancelled. Inside the window the units stay outstanding.
   for (const g of limbo) {
@@ -543,7 +564,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     c.pendingUntil = accelLimboUntil(rg, asOf, cocs) || null;
   }
   for (const p of pools) p.available = p.reservedTotal - p.granted + p.returned;
-  return { changesOfControl: cocs, certs: certs.filter(c => c.status === 'outstanding'), allCerts: certs, grants, safes, pools, repurchases, forfeits, payouts, asOf };
+  return { changesOfControl: cocs, certs: certs.filter(c => c.status === 'outstanding'), allCerts: certs, grants, safes, pools, repurchases, forfeits, payouts, exercises, splits, classes, asOf };
 }
 
 // ---------- Cap table ----------
@@ -652,7 +673,7 @@ export function proRataRights(data, state, r) {
   const base = r.post - r.newShares;
   // Preferred classes can carry the right too (an investors' rights agreement), often only for
   // "major investors" holding at least a set number of shares of that class.
-  const prefRights = data.classes.filter(c => c.kind === 'preferred' && c.proRata);
+  const prefRights = classesAt(data, state).filter(c => c.kind === 'preferred' && c.proRata);
   const classLabels = (id) => {
     const row = ct.rows.find(x => x.holderId === id);
     return prefRights.filter(c => (row?.byClass?.[c.id] || 0) > 0 && (row.byClass[c.id] >= (+c.majorInvestorMin || 0))).map(c => c.name);
@@ -678,7 +699,7 @@ export function proRataRights(data, state, r) {
 // rights agreement).
 export function majorInvestors(data, state) {
   const ct = capTable(data, state);
-  const prefs = data.classes.filter(c => c.kind === 'preferred');
+  const prefs = classesAt(data, state).filter(c => c.kind === 'preferred');
   return ct.rows.filter(r => prefs.some(c => (r.byClass[c.id] || 0) > 0)).map(r => {
     const held = prefs.filter(c => (r.byClass[c.id] || 0) > 0);
     const qualifies = held.filter(c => (c.proRata || c.infoRights) && r.byClass[c.id] >= (+c.majorInvestorMin || 0));
@@ -748,7 +769,7 @@ export function safeScenario(data, state, terms, holderId) {
 // Post-round shares by class: existing classes, the new preferred class, options and pool.
 export function proFormaByClass(data, state, r, newClassName) {
   const ct = capTable(data, state);
-  const rows = data.classes.map(c => ({ name: c.name, shares: ct.classTotals[c.id] || 0 }));
+  const rows = classesAt(data, state).map(c => ({ name: c.name, shares: ct.classTotals[c.id] || 0 }));
   rows.push({ name: newClassName + ' (new money)', shares: r.newShares });
   rows.push({ name: newClassName + ' (from SAFEs)', shares: r.safes.reduce((a, s) => a + s.shares, 0) });
   rows.push({ name: 'Options outstanding', shares: ct.optionsOut });
@@ -785,8 +806,8 @@ function roundPayouts(holders) {
  * @returns {import('./types.js').Waterfall}
  */
 export function waterfall(data, state, exitValue) {
-  const prefs = data.classes.filter(c => c.kind === 'preferred');
-  const commonIds = data.classes.filter(c => c.kind === 'common').map(c => c.id);
+  const prefs = classesAt(data, state).filter(c => c.kind === 'preferred');
+  const commonIds = classesAt(data, state).filter(c => c.kind === 'common').map(c => c.id);
   const sharesByClass = {};
   for (const c of state.certs) sharesByClass[c.classId] = (sharesByClass[c.classId] || 0) + c.shares;
   const commonShares = commonIds.reduce((a, id) => a + (sharesByClass[id] || 0), 0);
@@ -800,7 +821,7 @@ export function waterfall(data, state, exitValue) {
   });
   const convs = state.safes.filter(s => s.status === 'outstanding');
   if (convs.length) {
-    const asConvAll = data.classes.reduce((a, c) => a + (sharesByClass[c.id] || 0) * (c.kind === 'preferred' ? (c.conversionRatio || 1) : 1), 0);
+    const asConvAll = classesAt(data, state).reduce((a, c) => a + (sharesByClass[c.id] || 0) * (c.kind === 'preferred' ? (c.conversionRatio || 1) : 1), 0);
     const base = asConvAll + options.reduce((a, g) => a + g.outstanding, 0);
     const amounts = convs.map(s => convertibleAmount(s, state.asOf));
     const fraction = convs.reduce((a, s, i) => a + (s.cap ? amounts[i] / s.cap : 0), 0);
@@ -884,7 +905,7 @@ export function waterfall(data, state, exitValue) {
   };
   const paidFor = (source) => sumMoney((parts.get(source) || []).map(p => p.amount));
   for (const c of state.certs) {
-    const cls = data.classes.find(x => x.id === c.classId);
+    const cls = classesAt(data, state).find(x => x.id === c.classId);
     if (cls.kind === 'common') add(c.holderId, c.shares * res.commonPer, cls.name, '__common');
     else {
       const clsShares = sharesByClass[cls.id] || 1;
@@ -939,7 +960,7 @@ export function healthChecks(data, state) {
   const issues = [];
   const issued = {};
   for (const c of state.certs) issued[c.classId] = (issued[c.classId] || 0) + c.shares;
-  for (const cls of data.classes) {
+  for (const cls of classesAt(data, state)) {
     const reserved = state.pools.filter(p => p.classId === cls.id).reduce((a, p) => a + Math.max(0, p.available) , 0);
     if ((issued[cls.id] || 0) + reserved > cls.authorized) issues.push({ level: 'error', text: `${cls.name}: issued shares plus unused plan reserve (${Math.round((issued[cls.id] || 0) + reserved).toLocaleString()}) exceed the ${cls.authorized.toLocaleString()} authorized.` });
   }
@@ -948,16 +969,20 @@ export function healthChecks(data, state) {
   const inc = data.company.incorporated;
   for (const t of effectiveLedger(data)) if (inc && t.date < inc) issues.push({ level: 'warning', text: `A ledger entry (${t.type}) is dated ${t.date}, before incorporation on ${inc}.` });
   for (const g of state.grants) {
-    const prefBefore = state.certs.filter(c => c.date <= g.date && data.classes.find(x => x.id === c.classId)?.kind === 'preferred');
+    const prefBefore = state.certs.filter(c => c.date <= g.date && classesAt(data, state).find(x => x.id === c.classId)?.kind === 'preferred');
     const priced = ['ISO', 'NSO', 'SAR'].includes(awardTypeOf(g)); // RSUs and warrants may have no price tied to a 409A
     if (g.strike <= 0 && awardTypeOf(g) !== 'RSU' && awardTypeOf(g) !== 'WARRANT') issues.push({ level: 'error', text: `Grant ${g.label} has no exercise price.` });
     if (priced && data.fmvs && data.fmvs.length) {
-      const f = fmvAt(data, g.date);
+      const f = fmvAt(data, g.date, state.asOf);
       if (!f) issues.push({ level: 'warning', text: `Grant ${g.label} was made before any recorded 409A value.` });
       else if (!f.valid) issues.push({ level: 'warning', text: `Grant ${g.label} was made when the 409A value ${f.roundAfter ? 'was out of date after a priced round' : 'had expired'}.` });
-      else if (g.strike < f.value) issues.push({ level: 'error', text: `Grant ${g.label} has an exercise price below the 409A value at grant (${f.value}); this risks tax penalties for the holder.` });
+      else if ((g.originalStrike ?? g.strike) < f.value) issues.push({ level: 'error', text: `Grant ${g.label} has an exercise price below the 409A value at grant (${f.value}); this risks tax penalties for the holder.` });
     }
-    if (prefBefore.length && g.strike > Math.max(...prefBefore.map(c => c.price))) issues.push({ level: 'warning', text: `Grant ${g.label} has an exercise price above the latest preferred price; check it.` });
+    for (const change of g.strikeHistory || []) {
+      const then = fmvAt(data, change.date);
+      if (priced && then && change.to < then.value) issues.push({ level: 'error', text: `Grant ${g.label} was repriced below the 409A value on ${change.date} (${then.value}); this risks tax penalties for the holder.` });
+    }
+    if (prefBefore.length && (g.originalStrike ?? g.strike) > Math.max(...prefBefore.map(c => c.price))) issues.push({ level: 'warning', text: `Grant ${g.label} has an exercise price above the latest preferred price; check it.` });
   }
   for (const g of state.grants) if (g.lateExercised) issues.push({ level: 'warning', text: `Grant ${g.label}: ${g.lateExercised.toLocaleString()} units were exercised after the exercise window closed on ${g.windowClosesOn}; check the departure date or record an extension.` });
   const twoYearsAgo = addMonths(state.asOf, -24);
@@ -986,13 +1011,14 @@ export const fmvExpiry = (f, data) => (f.type === 'independent' && f.reportDate 
  * @param {import('./types.js').Day} date
  * @returns {(import('./types.js').Fmv & { expires: import('./types.js').Day, expired: boolean, roundAfter: import('./types.js').Day | null, valid: boolean }) | null}
  */
-export function fmvAt(data, date) {
+export function fmvAt(data, date, unitsAsOf = date) {
   const list = (data.fmvs || []).filter(f => f.date <= date).sort((a, b) => b.date.localeCompare(a.date));
   const f = list[0]; if (!f) return null;
   const expires = fmvExpiry(f, data);
   const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
   const roundAfter = effectiveLedger(data).find(t => t.type === 'issue' && pref.has(t.classId) && t.date > f.date && t.date <= date);
-  return { ...f, expires, expired: date > expires, roundAfter: roundAfter ? roundAfter.date : null, valid: date <= expires && !roundAfter };
+  const value = f.value / splitFactor(data, f.date, unitsAsOf); // in the shares of unitsAsOf
+  return { ...f, value, expires, expired: date > expires, roundAfter: roundAfter ? roundAfter.date : null, valid: date <= expires && !roundAfter };
 }
 
 // 409A history: each value with its change from the one before, the latest preferred price on that
@@ -1052,10 +1078,11 @@ export function blackScholesCall(S, K, T, r, sigma) {
 export function sbcExpense(data, state, { volatility = 0.6, riskFree = 0.04 } = {}) {
   const byYear = {};
   const grants = state.grants.map(g => {
-    const f = fmvAt(data, g.date);
-    const S = f ? f.value : g.strike;
+    const f = fmvAt(data, g.date, state.asOf);
+    const K = g.originalStrike ?? g.strike; // expense is measured at grant
+    const S = f ? f.value : K;
     const T = ((g.months || 48) / 12 + 10) / 2;
-    const perOption = blackScholesCall(S, g.strike, T, riskFree, volatility);
+    const perOption = blackScholesCall(S, K, T, riskFree, volatility);
     const fair = perOption * g.shares;
     const stop = g.terminatedOn && g.terminatedOn <= state.asOf ? g.terminatedOn : state.asOf;
     let recognised = 0, shown = 0;
@@ -1093,7 +1120,7 @@ export function isoSplit(data, state) {
   const out = [];
   const isos = state.grants.filter(g => awardTypeOf(g) === 'ISO').sort((a, b) => a.date.localeCompare(b.date));
   for (const g of isos) {
-    const f = fmvAt(data, g.date); const value = f ? f.value : g.strike;
+    const f = fmvAt(data, g.date, state.asOf); const value = f ? f.value : g.strike;
     let iso = 0, nso = 0; const years = {};
     for (const r of vestingSchedule(g)) years[r.date.slice(0, 4)] = (years[r.date.slice(0, 4)] || 0) + r.shares;
     for (const [y, shares] of Object.entries(years)) {
@@ -1114,8 +1141,9 @@ export function isoSplit(data, state) {
  */
 export function form3921(data, year) {
   const grants = Object.fromEntries(effectiveLedger(data).filter(t => t.type === 'grant').map(t => [t.id, t]));
+  const made = new Map(deriveState(data, '9999-12-31').exercises.map(x => [x.id, x]));
   return effectiveLedger(data).filter(t => t.type === 'exercise' && t.date.startsWith(String(year)) && grants[t.grantId] && awardTypeOf(grants[t.grantId]) === 'ISO')
-    .map(t => { const g = grants[t.grantId]; const f = fmvAt(data, t.date); return { holderId: g.holderId, grantLabel: g.label, grantDate: g.date, exerciseDate: t.date, exercisePrice: g.strike, fmvOnExercise: f ? f.value : null, shares: t.shares }; });
+    .map(t => { const g = grants[t.grantId]; const f = fmvAt(data, t.date); return { holderId: g.holderId, grantLabel: g.label, grantDate: g.date, exerciseDate: t.date, exercisePrice: made.get(t.id)?.strike ?? g.strike, fmvOnExercise: f ? f.value : null, shares: t.shares }; });
 }
 
 // QSBS (Section 1202) holding-period estimate for shares bought directly from the company.
@@ -1215,8 +1243,8 @@ export function mergeStakeholders(data, keepId, dropId, { by = '', date = todayL
 export function rule701(data, state, { totalAssets = 0 } = {}) {
   const since = addMonths(state.asOf, -12);
   const grants = state.grants.filter(g => g.date > since && g.date <= state.asOf);
-  const sold = sumMoney(grants.map(g => multiplyMoney(g.shares, g.strike)));
-  const commonIds = data.classes.filter(c => c.kind === 'common').map(c => c.id);
+  const sold = sumMoney(grants.map(g => multiplyMoney(g.shares, g.originalStrike ?? g.strike)));
+  const commonIds = classesAt(data, state).filter(c => c.kind === 'common').map(c => c.id);
   const commonOut = state.certs.filter(c => commonIds.includes(c.classId)).reduce((a, c) => a + c.shares, 0);
   const shares = grants.reduce((a, g) => a + g.shares, 0);
   const dollarLimit = Math.max(1000000, 0.15 * totalAssets);
@@ -1233,13 +1261,13 @@ export function rule701(data, state, { totalAssets = 0 } = {}) {
  * @returns {import('./types.js').FranchiseTax}
  */
 export function delawareFranchiseTax(data, state, { grossAssets = 0 } = {}) {
-  const authorized = data.classes.reduce((a, c) => a + (+c.authorized || 0), 0);
+  const authorized = classesAt(data, state).reduce((a, c) => a + (+c.authorized || 0), 0);
   const issued = state.certs.reduce((a, c) => a + c.shares, 0);
   const byShares = Math.min(200000, authorized <= 5000 ? 175 : authorized <= 10000 ? 250 : 250 + Math.ceil((authorized - 10000) / 10000) * 85);
   let byPar = null, assumedPar = null, capital = null;
   if (issued > 0 && grossAssets > 0) {
     assumedPar = grossAssets / issued;
-    capital = data.classes.reduce((a, c) => a + (+c.authorized || 0) * Math.max(assumedPar, +c.par || 0), 0);
+    capital = classesAt(data, state).reduce((a, c) => a + (+c.authorized || 0) * Math.max(assumedPar, +c.par || 0), 0);
     byPar = Math.min(200000, Math.max(400, Math.ceil(capital / 1000000) * 400));
   }
   return { authorized, issued, byShares, byPar, assumedPar, capital, due: byPar == null ? byShares : Math.min(byShares, byPar), reportFee: 50 };
@@ -1277,7 +1305,7 @@ export function deadlines(data, state, { from = state.asOf, months = 12, lookBac
   }
   for (const r of infoReports(data, from, { aheadMonths: months })) if (!r.sentOn) add(r.due, `Send ${r.title} to major investors`, 'Required by the information rights in your investors’ rights agreement.', 'rights', 'investor', r.due >= addMonths(from, -12));
   for (const s of state.safes.filter(x => x.status === 'outstanding' && x.kind === 'note' && x.maturity)) add(s.maturity, `${s.label} matures`, 'Convert, extend or repay the note.', 'safes', 'finance', true);
-  const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
+  const pref = new Set(classesAt(data, state).filter(c => c.kind === 'preferred').map(c => c.id));
   const firstSale = {};
   for (const t of effectiveLedger(data)) if ((t.type === 'safe') || (t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion')) { const k = t.type === 'safe' ? 'safe-' + t.id : 'round-' + t.classId; if (!firstSale[k] || t.date < firstSale[k].date) firstSale[k] = t; }
   for (const t of Object.values(firstSale)) add(plusDays(t.date, 15), 'File Form D with the SEC', `Due 15 days after the first sale on ${t.date}; state notice filings may also apply.`, 'ledger', 'filing');
@@ -1362,7 +1390,7 @@ export function mfnUpgrades(data, state) {
 // One vote per common share; preferred votes as if converted (shares x conversion ratio).
 // Classes marked voting === false carry no votes. Outstanding options and SAFEs carry none.
 export function votingPower(data, state) {
-  const cls = Object.fromEntries(data.classes.map(c => [c.id, c]));
+  const cls = Object.fromEntries(classesAt(data, state).map(c => [c.id, c]));
   const byHolder = {}, byClass = {};
   let nonVoting = 0;
   for (const c of state.certs) {
@@ -1376,7 +1404,7 @@ export function votingPower(data, state) {
   const rows = Object.entries(byHolder).map(([holderId, votes]) => ({ holderId, votes, pct: total ? votes / total : 0 })).sort((a, b) => b.votes - a.votes);
   // The fewest holders who together control more than half of the votes.
   let run = 0, control = 0; for (const r of rows) { if (run * 2 > total) break; run += r.votes; control++; }
-  const prefVotes = data.classes.filter(c => c.kind === 'preferred').reduce((a, c) => a + (byClass[c.id] || 0), 0);
+  const prefVotes = classesAt(data, state).filter(c => c.kind === 'preferred').reduce((a, c) => a + (byClass[c.id] || 0), 0);
   return { total, rows, byClass: Object.entries(byClass).map(([classId, votes]) => ({ classId, votes, pct: total ? votes / total : 0 })), nonVotingShares: nonVoting, controlGroupSize: total ? control : 0, preferredPct: total ? prefVotes / total : 0 };
 }
 
@@ -1503,7 +1531,7 @@ export function nextSteps(data, state, { twoStepOn = true } = {}) {
   if (!twoStepOn) tasks.push({ id: '2fa', title: 'Turn on two-step sign-in', text: 'Protect the ownership records with a code from an authenticator app.', link: 'security', action: 'Turn on' });
 
   const openConv = state.safes.filter(s => s.status === 'outstanding');
-  const hasPreferred = state.certs.some(c => data.classes.find(k => k.id === c.classId)?.kind === 'preferred');
+  const hasPreferred = state.certs.some(c => classesAt(data, state).find(k => k.id === c.classId)?.kind === 'preferred');
   if (openConv.length) recs.push({ id: 'safemodel', title: 'See how your SAFEs and notes will convert', text: `${openConv.length} outstanding. Model the next priced round to see the dilution before you negotiate.`, link: 'safemodel', action: 'Model SAFEs' });
   else if (!hasPreferred) recs.push({ id: 'raise', title: 'Raising your first money?', text: 'Model a SAFE or a priced round to see what investors would own.', link: 'safemodel', action: 'Model a raise' });
   const optionsInUse = state.grants.length || reserved;
@@ -1543,7 +1571,7 @@ export function checkDraftSet(data, set) {
     }
   });
   if (set.kind === 'shares') {
-    for (const cls of data.classes) {
+    for (const cls of st.classes) {
       const want = set.rows.filter(r => r.classId === cls.id).reduce((a, r) => a + (r.shares || 0), 0);
       if (!want) continue;
       const issued = st.certs.filter(c => c.classId === cls.id).reduce((a, c) => a + c.shares, 0);
@@ -1652,7 +1680,7 @@ export function employeeEquity(data, state) {
         const end = g.terminatedOn ? null : addMonths(g.vestStart, g.months || 0);
         if (end && end > finalDate) finalDate = end;
       }
-      const types = [...new Set(certs.map(c => data.classes.find(k => k.id === c.classId)?.name || 'Shares'))];
+      const types = [...new Set(certs.map(c => classesAt(data, state).find(k => k.id === c.classId)?.name || 'Shares'))];
       if (grants.length) types.push('Options');
       return {
         holderId: s.id, name: s.name, email: s.email || '', relationship: s.relationship, title: s.title || '', employeeId: s.employeeId || '',
@@ -1698,7 +1726,7 @@ export function setupProgress(data) {
     company: !!(c.name && c.incorporated && (c.state || c.country)),
     admin: !!(c.admin && c.admin.name && c.admin.email),
     signatories: (c.signatories || []).length > 0,
-    classes: data.classes.length > 0 && data.classes.every(k => k.authorized > 0),
+    classes: data.classes.length > 0 && st.classes.every(k => k.authorized > 0),
     shareholders: st.certs.length > 0,
     safes: true,
     review: !!data.setupDone,
@@ -1707,10 +1735,10 @@ export function setupProgress(data) {
   if (!done.company) problems.push({ step: 'company', text: 'Company name, jurisdiction and incorporation date are needed.' });
   if (!done.admin) problems.push({ step: 'admin', text: 'Name an account administrator with an email.' });
   if (!done.signatories) problems.push({ step: 'signatories', text: 'Add at least one officer who signs certificates and consents.' });
-  for (const k of data.classes) if (issued(k.id) > k.authorized) problems.push({ step: 'classes', text: `${k.name}: ${issued(k.id).toLocaleString('en-US')} issued but only ${k.authorized.toLocaleString('en-US')} authorized.` });
+  for (const k of st.classes) if (issued(k.id) > k.authorized) problems.push({ step: 'classes', text: `${k.name}: ${issued(k.id).toLocaleString('en-US')} issued but only ${k.authorized.toLocaleString('en-US')} authorized.` });
   if (!done.shareholders) problems.push({ step: 'shareholders', text: 'No shareholders yet: add the founders\' shares at least.' });
   const charterTotal = c.charterAuthorized;
-  if (charterTotal && charterTotal !== data.classes.reduce((a, k) => a + (+k.authorized || 0), 0)) problems.push({ step: 'classes', text: `The certificate of incorporation authorizes ${charterTotal.toLocaleString('en-US')} shares in total, but the share classes add up to ${data.classes.reduce((a, k) => a + (+k.authorized || 0), 0).toLocaleString('en-US')}.` });
+  if (charterTotal && charterTotal !== st.classes.reduce((a, k) => a + (+k.authorized || 0), 0)) problems.push({ step: 'classes', text: `The certificate of incorporation authorizes ${charterTotal.toLocaleString('en-US')} shares in total, but the share classes add up to ${st.classes.reduce((a, k) => a + (+k.authorized || 0), 0).toLocaleString('en-US')}.` });
   const required = SETUP_STEPS.filter(([k]) => !['safes', 'review'].includes(k));
   return { done, problems, complete: required.filter(([k]) => done[k]).length, of: required.length, ready: problems.length === 0 };
 }
@@ -1820,7 +1848,7 @@ export function capOverview(data, state) {
 // each as a share of outstanding and of fully diluted.
 export function classOwnership(data, state) {
   const ct = capTable(data, state);
-  const rows = data.classes.map(c => ({ id: c.id, name: c.name, shares: ct.classTotals[c.id] || 0 })).filter(r => r.shares > 0);
+  const rows = classesAt(data, state).map(c => ({ id: c.id, name: c.name, shares: ct.classTotals[c.id] || 0 })).filter(r => r.shares > 0);
   const withPct = rows.map(r => ({ ...r, pctOutstanding: ct.outstanding ? r.shares / ct.outstanding : 0, pctFD: ct.fullyDiluted ? r.shares / ct.fullyDiluted : 0 }));
   if (ct.optionsOut) withPct.push({ id: 'options', name: 'Options outstanding', shares: ct.optionsOut, pctOutstanding: 0, pctFD: ct.optionsOut / ct.fullyDiluted });
   if (ct.poolAvailable) withPct.push({ id: 'pool', name: 'Pool available', shares: ct.poolAvailable, pctOutstanding: 0, pctFD: ct.poolAvailable / ct.fullyDiluted });
@@ -1905,8 +1933,8 @@ export function equityStatement(data, state, holderId, { exitValues = [] } = {})
   for (const c of certs) byClass[c.classId] = (byClass[c.classId] || 0) + c.shares;
   const shares = certs.reduce((a, c) => a + c.shares, 0);
   const f = fmvAt(data, state.asOf); const fmv = f ? f.value : 0;
-  const lastPref = effectiveLedger(data).filter(t => t.type === 'issue' && data.classes.find(k => k.id === t.classId)?.kind === 'preferred' && t.date <= state.asOf && t.source !== 'SAFE conversion').sort((a, b) => b.date.localeCompare(a.date))[0];
-  const roundPrice = lastPref ? lastPref.price : 0;
+  const lastPref = effectiveLedger(data).filter(t => t.type === 'issue' && classesAt(data, state).find(k => k.id === t.classId)?.kind === 'preferred' && t.date <= state.asOf && t.source !== 'SAFE conversion').sort((a, b) => b.date.localeCompare(a.date))[0];
+  const roundPrice = lastPref ? lastPref.price / splitFactor(data, lastPref.date, state.asOf) : 0;
   const grants = state.grants.filter(g => g.holderId === holderId).map(g => {
     const vestedLeft = g.exercisable;
     const next = g.terminatedOn ? null : vestingSchedule(g, state.changesOfControl).find(r => r.date > state.asOf) || null;
@@ -1933,7 +1961,7 @@ export function equityStatement(data, state, holderId, { exitValues = [] } = {})
 // least the percentage set. A consent fails once the votes still out can't carry it.
 export function consentVoters(data, state, c) {
   if (c.body === 'board') return (c.participants || []).map(id => ({ holderId: id, weight: 1 }));
-  const cls = Object.fromEntries(data.classes.map(k => [k.id, k]));
+  const cls = Object.fromEntries(classesAt(data, state).map(k => [k.id, k]));
   const by = {};
   for (const x of state.certs) {
     const k = cls[x.classId]; if (c.classIds?.length && !c.classIds.includes(x.classId)) continue;
@@ -1969,7 +1997,7 @@ export function consentTally(data, state, c) {
 // with more than half the votes controls that seat on their own.
 export const BOARD_GROUPS = { common: 'Common holders', preferred: 'Preferred holders (as converted)', all: 'All stockholders together' };
 export function electorate(data, state, electedBy) {
-  const cls = Object.fromEntries(data.classes.map(k => [k.id, k]));
+  const cls = Object.fromEntries(classesAt(data, state).map(k => [k.id, k]));
   const by = {};
   for (const x of state.certs) {
     const k = cls[x.classId]; if (!k || k.voting === false) continue;
@@ -2011,7 +2039,7 @@ export function protectiveProvisions(data, state) {
 export function boardComposition(data, state) {
   const seats = (data.board?.seats || []).map(s => {
     const e = electorate(data, state, s.electedBy);
-    const k = data.classes.find(c => c.id === s.electedBy);
+    const k = classesAt(data, state).find(c => c.id === s.electedBy);
     const group = BOARD_GROUPS[s.electedBy] || (k ? `${k.name} holders` : 'Unknown group');
     return { ...s, group, investor: s.electedBy === 'preferred' || k?.kind === 'preferred', electors: e.rows.length, controller: e.controller, top: e.rows[0] || null, vacant: !s.directorId };
   });
@@ -2164,7 +2192,7 @@ const SEC_TYPE_LABEL = { ISO: 'ISO', NSO: 'NSO', RSU: 'RSU', RSA: 'RSA', SAR: 'S
 // One row per security (certificate, award or convertible), each with the actions that apply to it.
 export function securityRows(data, state) {
   const name = (id) => data.stakeholders.find(s => s.id === id)?.name || 'Unknown';
-  const clsOf = (id) => data.classes.find(c => c.id === id);
+  const clsOf = (id) => classesAt(data, state).find(c => c.id === id);
   const rows = [];
   for (const c of state.certs) {
     const cls = clsOf(c.classId);
