@@ -69,7 +69,8 @@ function answersCard(/** @type {PageContext} */ ctx) {
     <td>${a.response === 'accept' ? 'Accepted' : 'Declined'}</td><td>${ctx.esc(a.answeredOn)}</td></tr>`).join('');
   return `<section class="card scroll"><h2>Answers to record</h2><p class="muted">Holders answered in the portal.
     Recording writes each answer to the ledger, dated the day it was given.</p><p class="note">Record these before
-    you grant new awards: until then an accepted offer can show as expired and its units as free.</p><table><thead><tr><th>Holder</th>
+    you grant new awards: until then an accepted offer can show as expired and its units as free.</p>
+    <table><thead><tr><th>Holder</th>
     <th>Award</th><th>Answer</th><th>Answered</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="row"><button type="button" class="btn primary" data-act="offers-record">Record
     ${server.answers.length} answer${server.answers.length === 1 ? '' : 's'}</button></div>
