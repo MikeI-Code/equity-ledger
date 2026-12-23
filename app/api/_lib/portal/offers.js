@@ -103,6 +103,18 @@ async function notice(/** @type {OfferContext} */ ctx, /** @type {Row} */ sessio
   };
 }
 
+/**
+ * Brings the signing record of an award's grant notice up to date, when the holder has not signed it yet.
+ * @param {OfferContext} ctx
+ * @param {Row} session
+ * @param {string} grantId
+ */
+export async function refreshNotice(ctx, session, grantId) {
+  const state = stateOf(ctx);
+  const g = mine(ctx, state, session).find((x) => x.id === grantId);
+  if (g && needsSignature(ctx, state, g)) await notice(ctx, session, g);
+}
+
 const publicAnswer = (/** @type {Row | null | undefined} */ row) => (row && row.status !== 'cancelled'
   ? { response: row.response, name: row.name, answeredAt: row.answeredAt, status: row.status } : null);
 

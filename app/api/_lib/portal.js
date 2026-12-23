@@ -30,6 +30,7 @@ import { delivers, emitEvent } from './events.js';
 import { withCapTableLevel } from './portal/capTableView.js';
 import { beneficiaryRoute, forgetLevel, holderAdminRoute } from './portal/holderRoutes.js';
 import { holderNotices, saveHolderChoices, companySettings } from './notices/holder.js';
+import { withCompanyLock } from './companyLock.js';
 import { holderIdentity } from './portal/identity.js';
 import { onePersonRows, removeAccess } from './portal/mergedAccess.js';
 
@@ -193,7 +194,8 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       }
       if (path === '/revoke' && m === 'POST') {
         const company = await uploadContext(env, accounts, { companyId: scope.companyId });
-        return json(200, await removeAccess({ store, company, env, scope, now }, String(data.holderId || '')));
+        return json(200, await withCompanyLock(store, company?.companyId || scope.companyId,
+          () => removeAccess({ store, company, env, scope, now }, String(data.holderId || ''))));
       }
       if (path === '/admin/status' && m === 'GET') {
         const company = await uploadContext(env, accounts, { companyId: scope.companyId });
@@ -261,7 +263,8 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         // the checked flow sends its own events; the simple one is announced here
         let request = await decideTracked(await requestServer(), id, data, adminName(scope));
         if (!request) {
-          request = await svc.decideRequest(store, id, data, now, scope);
+          request = await withCompanyLock(store, scope.companyId,
+            () => svc.decideRequest(store, id, data, now, scope));
           await exerciseEvent(env, now, `exercise.${request.status}`, scope.companyId, request, request.holderId);
           const company = await uploadContext(env, accounts, { companyId: scope.companyId });
           const { userId, via } = actor(adminName(scope));
@@ -397,7 +400,9 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       return json(200, await tenders.elect(ctx, store, session, { offerId: te[1], shares: data.shares }, now));
     }
     if (path === '/requests' && m === 'POST') {
-      const request = await svc.createExerciseRequest(store, await person(), data, now);
+      const who = await person();
+      const request = await withCompanyLock(store, session.companyId,
+        () => svc.createExerciseRequest(store, who, data, now));
       await exerciseEvent(env, now, 'exercise.requested', session.companyId, request, session.holderId);
       await tell(notify, async (n) => {
         const ctx = await uploadContext(env, accounts, session);
@@ -407,7 +412,9 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     }
     const cm = path.match(/^\/requests\/([^/]+)\/cancel$/);
     if (cm && m === 'POST') {
-      const request = await svc.cancelExerciseRequest(store, await person(), decodeURIComponent(cm[1]), now);
+      const who = await person();
+      const request = await withCompanyLock(store, session.companyId,
+        () => svc.cancelExerciseRequest(store, who, decodeURIComponent(cm[1]), now));
       await exerciseEvent(env, now, 'exercise.cancelled', session.companyId, request, session.holderId);
       return json(200, { request });
     }

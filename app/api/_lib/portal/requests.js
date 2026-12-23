@@ -5,7 +5,7 @@
 // payments only: nothing here moves money.
 import { deriveState, fmvAt, todayLocal } from '../../../src/model.js';
 import { termsChangedSince } from '../../../src/offerTerms.js';
-import { keptHolder, sameHolder } from '../../../src/corrections.js';
+import { sameHolder } from '../../../src/corrections.js';
 import {
   EXERCISE_TYPES, cashOutBar, earlyRule, election83bDue, exerciseSettings, payoutPerUnit, paymentDeadline,
   taxEstimate, unitsHeld,
@@ -16,7 +16,7 @@ import { emitEvent } from '../events.js';
 import { companyDocument } from './companyDocuments.js';
 import { newId, randomToken, sha256 } from './crypto.js';
 import { canMove, requestKind } from './requestStates.js';
-import { PortalError, inScope, withAccount } from './service.js';
+import { PortalError, inScope } from './service.js';
 
 /** @typedef {Record<string, any>} Row */
 
@@ -36,7 +36,7 @@ const conflict = (/** @type {string} */ message, /** @type {string} */ code) => 
 const notFound = () => new PortalError(404, 'not_found', 'Request not found.');
 const clip = (/** @type {unknown} */ value, /** @type {number} */ size) => String(value ?? '').trim().slice(0, size);
 export const todayOf = (/** @type {{ now: number }} */ ctx) => todayLocal(new Date(ctx.now));
-const stateOn = (/** @type {RequestContext} */ ctx, /** @type {string} */ date) => /** @type {Row} */ (
+const stateOn = (/** @type {Pick<RequestContext, 'data'>} */ ctx, /** @type {string} */ date) => /** @type {Row} */ (
   deriveState(/** @type {any} */ (ctx.data), date)
 );
 const planOf = (/** @type {RequestContext} */ ctx, /** @type {Row} */ g) => (
@@ -100,8 +100,8 @@ async function audit(/** @type {RequestContext} */ ctx, /** @type {string} */ by
 
 // ---------- what a holder may ask for ----------
 /** The holder's own award, merged records included. */
-function ownAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ state, /** @type {string} */ holderId,
-  /** @type {string} */ grantId) {
+function ownAward(/** @type {Pick<RequestContext, 'data'>} */ ctx, /** @type {Row} */ state,
+  /** @type {string} */ holderId, /** @type {string} */ grantId) {
   const ids = sameHolder(ctx.data, holderId);
   return /** @type {Row[]} */ ([...state.grants, ...state.phantoms]).find((g) => g.id === grantId
     && ids.has(g.holderId));
@@ -220,32 +220,30 @@ export async function quoteRequest(ctx, session, ask) {
  * @param {Row} ask the quote's choices, the typed name and the hash of the terms read
  * @returns {Promise<Row>} the row
  */
-export function createRequest(ctx, session, ask) {
-  return withAccount('request:' + keptHolder(ctx.data, session.holderId), async () => {
-    const { g, terms, termsHash, estimate } = await priced(ctx, session, ask);
-    if (ask.termsHash !== termsHash) {
-      throw conflict('The terms have changed. Read them again before you sign.', 'terms_changed');
-    }
-    const unready = /** @type {Row} */ (terms).agreement?.problem;
-    if (unready) throw conflict(unready, 'document_not_ready');
-    const name = clip(ask.name, 200);
-    if (!name) throw bad('Type your full name to sign.');
-    const cash = terms.kind === 'cashout';
-    const prefix = cash ? 'cr' : 'xr';
-    const row = {
-      id: newId(prefix), kind: terms.kind, tracked: true, rev: 0, status: 'pending', companyId: ctx.companyId,
-      holderId: session.holderId, holderName: terms.holder, grantId: g.id, grantLabel: terms.grantNumber,
-      awardType: terms.awardType, shares: terms.units, strike: g.strike || 0,
-      cost: 'amount' in terms ? terms.amount : terms.amountDue, method: 'method' in terms ? terms.method : 'cash',
-      early: 'early' in terms && !!terms.early, estimate,
-      reference: (cash ? 'CO-' : 'EX-') + randomToken(8).replace(/[^A-Za-z0-9]/g, 'X').slice(0, 8).toUpperCase(),
-      signed: { name, email: session.email, at: new Date(ctx.now).toISOString(), terms, termsHash },
-      note: clip(ask.note, 500), createdAt: ctx.now, decidedAt: null, decisionNote: '', ledgerEntryId: null,
-    };
-    await ctx.store.put('requests', row.id, row, { holderId: row.holderId });
-    await tell(ctx, cash ? 'cashout.requested' : 'exercise.requested', row);
-    return row;
-  });
+export async function createRequest(ctx, session, ask) {
+  const { g, terms, termsHash, estimate } = await priced(ctx, session, ask);
+  if (ask.termsHash !== termsHash) {
+    throw conflict('The terms have changed. Read them again before you sign.', 'terms_changed');
+  }
+  const unready = /** @type {Row} */ (terms).agreement?.problem;
+  if (unready) throw conflict(unready, 'document_not_ready');
+  const name = clip(ask.name, 200);
+  if (!name) throw bad('Type your full name to sign.');
+  const cash = terms.kind === 'cashout';
+  const prefix = cash ? 'cr' : 'xr';
+  const row = {
+    id: newId(prefix), kind: terms.kind, tracked: true, rev: 0, status: 'pending', companyId: ctx.companyId,
+    holderId: session.holderId, holderName: terms.holder, grantId: g.id, grantLabel: terms.grantNumber,
+    awardType: terms.awardType, shares: terms.units, strike: g.strike || 0,
+    cost: 'amount' in terms ? terms.amount : terms.amountDue, method: 'method' in terms ? terms.method : 'cash',
+    early: 'early' in terms && !!terms.early, estimate,
+    reference: (cash ? 'CO-' : 'EX-') + randomToken(8).replace(/[^A-Za-z0-9]/g, 'X').slice(0, 8).toUpperCase(),
+    signed: { name, email: session.email, at: new Date(ctx.now).toISOString(), terms, termsHash },
+    note: clip(ask.note, 500), createdAt: ctx.now, decidedAt: null, decisionNote: '', ledgerEntryId: null,
+  };
+  await ctx.store.put('requests', row.id, row, { holderId: row.holderId });
+  await tell(ctx, cash ? 'cashout.requested' : 'exercise.requested', row);
+  return row;
 }
 
 // ---------- the ledger ----------
@@ -357,12 +355,12 @@ async function tracked(/** @type {RequestContext} */ ctx, /** @type {string} */ 
 
 // ---------- the admin's decisions ----------
 /** Refuses when what the holder signed is no longer what the records give on that day. */
-function checkStillTrue(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {Row} */ g,
+function checkStillTrue(/** @type {Pick<RequestContext, 'data'>} */ ctx, /** @type {Row} */ row, /** @type {Row} */ g,
   /** @type {string} */ date, /** @type {string | undefined} */ through) {
   const signed = row.signed.terms;
   // a split, repricing or correction changes what a unit is, even where the price happens to read the same
   const changed = termsChangedSince(ctx.data, row.grantId, row.createdAt, through)
-    || (g.strike || 0) !== row.strike || g.label !== row.grantLabel
+    || (g.strike || 0) !== row.strike || (g.label || '') !== (row.grantLabel || '')
     || (row.method === 'net' && fmvAt(/** @type {any} */ (ctx.data), date)?.value !== signed.valuePerShare);
   if (changed) {
     throw conflict('The terms changed after the holder signed. Decline or cancel, and ask them to send it again.',
@@ -374,8 +372,8 @@ function checkStillTrue(/** @type {RequestContext} */ ctx, /** @type {Row} */ ro
  * The award of a request as it stood on a day: still there, open and unchanged. The day is today for an approval, and
  * the day the money arrived for a confirmation, so a payment made in time still counts when it is confirmed late.
  */
-function checkedAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {string} */ date,
-  /** @type {string | undefined} */ through = undefined) {
+export function checkedAward(/** @type {Pick<RequestContext, 'data'>} */ ctx, /** @type {Row} */ row,
+  /** @type {string} */ date, /** @type {string | undefined} */ through = undefined) {
   const g = ownAward(ctx, stateOn(ctx, date), row.holderId, row.grantId);
   if (!g) throw conflict('That award is no longer on the ledger.', 'no_award');
   if (requestKind(row) === 'exercise' && g.windowClosesOn && date > g.windowClosesOn) {

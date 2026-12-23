@@ -4,7 +4,8 @@ import { normalizeData } from '../../../src/model.js';
 import { decryptJson } from '../accounts/datakey.js';
 import { portalRefreshEnvelope } from '../bridge.js';
 import { createSigningStore, signingServerMode } from '../signing/store.js';
-import { adminOffers, answerOffer, holderOffers, notifyOffers, rejectAnswer } from './offers.js';
+import { adminOffers, answerOffer, holderOffers, notifyOffers, refreshNotice, rejectAnswer } from './offers.js';
+import { withCompanyLock } from '../companyLock.js';
 import { PortalError } from './service.js';
 
 /** @typedef {Record<string, any>} Row */
@@ -64,7 +65,11 @@ export async function offersForHolder(server, session) {
  * @param {Row} body
  */
 export async function answerForHolder(server, session, grantId, body) {
-  return { answer: await answerOffer(await required(server), session, grantId, body) };
+  // the signing service is asked first: nothing may wait for it while the company is locked
+  await refreshNotice(await required(server), session, grantId);
+  return withCompanyLock(server.store, server.company?.companyId, async () => (
+    { answer: await answerOffer({ ...await required(server), refresh: undefined }, session, grantId, body) }
+  ));
 }
 
 /**
@@ -76,9 +81,12 @@ export async function answerForHolder(server, session, grantId, body) {
  * @returns {Promise<Row | null>} null when the path is not an offer route
  */
 export async function adminOfferRoute(server, path, method, body, by) {
-  if (path === '/admin/offers' && method === 'GET') return adminOffers(await required(server));
+  const locked = (/** @type {() => Promise<Row>} */ change) => (
+    withCompanyLock(server.store, server.company?.companyId, change)
+  );
+  if (path === '/admin/offers' && method === 'GET') return locked(async () => adminOffers(await required(server)));
   if (path === '/admin/offers/notify' && method === 'POST') return notifyOffers(await required(server), body);
   const match = path.match(/^\/admin\/offers\/([A-Za-z0-9_.:-]{1,80})\/reject$/);
-  if (match && method === 'POST') return rejectAnswer(await required(server), match[1], by);
+  if (match && method === 'POST') return locked(async () => rejectAnswer(await required(server), match[1], by));
   return null;
 }

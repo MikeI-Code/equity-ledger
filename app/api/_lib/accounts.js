@@ -156,7 +156,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       }
       if (sub === '/versions' && m === 'GET') return json(200, await svc.listVersions(store, auth, id));
       const vm = sub.match(/^\/versions\/(\d+)\/restore$/);
-      if (vm && m === 'POST') return json(200, await svc.restoreVersion(store, keys, auth, id, +vm[1], body.ifMatch, now));
+      if (vm && m === 'POST') return json(200, await svc.restoreVersion(store, keys, auth, id, +vm[1], body.ifMatch, now, portal));
       if (sub === '/clear' && m === 'POST') return json(200, await svc.clearCompanyData(store, keys, auth, id, body.ifMatch, now));
       if (sub === '/audit' && m === 'GET') return json(200, await svc.listAudit(store, auth, id));
       if (sub === '/members' && m === 'GET') return json(200, await svc.listMembers(store, auth, id, now));

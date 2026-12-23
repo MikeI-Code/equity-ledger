@@ -307,9 +307,9 @@ export async function cancelExerciseRequest(store, session, id, now = Date.now()
   const own = session.holderIds || [session.holderId];
   if (!r || !own.includes(r.holderId) || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
   if (r.status !== 'pending' || !canMove(r.status, 'cancelled')) throw new PortalError(409, 'not_pending', 'Only a pending request can be cancelled.');
-  r.status = 'cancelled'; r.decidedAt = now;
-  await store.put('requests', r.id, r, { holderId: r.holderId });
-  return publicRequest(r);
+  const next = { ...r, status: 'cancelled', decidedAt: now };
+  if (!(await store.replaceIf('requests', r.id, r, next, { holderId: r.holderId }))) throw new PortalError(409, 'not_pending', 'This request changed meanwhile.');
+  return publicRequest(next);
 }
 
 // admin side

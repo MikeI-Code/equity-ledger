@@ -1,23 +1,41 @@
 // @ts-check
 // What the portal knows that the company's records do not, checked when the records are saved:
+//  - an entry or correction that carries a holder's request or offer answer matches that row and what was signed
 //  - an exercise, cash-out or offer answer that was called off must not be written after all
 //  - an offer accepted in time holds its units until the answer is recorded or rejected, so they are not given away
-// ledgerWrites.js asks this after the ledger's own rules have passed. No HTTP here.
+// ledgerWrites.js asks this after the ledger's own rules have passed, holding the company's lock. It looks at the
+// records as they will read after the save, so it makes no difference by which path an entry comes to read that way:
+// added, put in place of an older one by a correction, brought back with an earlier version or imported. No HTTP here.
 import { checkSave } from '../../../src/ledgerCheck.js';
 import { numberedFrom } from '../../../src/certNumbers.js';
+import { effectiveLedger } from '../../../src/corrections.js';
+import { normalizeData } from '../../../src/model.js';
 import { answerEntry } from '../../../src/offerRows.js';
+import { termsChangedSince } from '../../../src/offerTerms.js';
 import { answerEntryId } from './offers.js';
-import { requestEntryId } from './requests.js';
+import { checkedAward, ledgerEntry, requestEntryId } from './requests.js';
 import { requestKind } from './requestStates.js';
+import { PortalError } from './service.js';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {{ code: string, message: string, entryId: string }} Problem */
 /** @typedef {() => Promise<any>} PortalStore gives the portal store of this server */
+/**
+ * @typedef {object} Save
+ * @property {Row | null} previous the saved records
+ * @property {Row} next the records to save
+ * @property {Row[]} changed entries that read differently after the save, or were not there before
+ * @property {Set<string>} known ids of the entries that were in force before
+ */
 
-/** Entries that can record a request or take units out of a plan. */
+/** Entries that can record a request or an answer, or take units out of a plan. */
 const CONCERNS = new Set(['exercise', 'cash_out', 'grant', 'issue', 'pool', 'correction', 'offer']);
 const HELD_CODES = ['over_pool', 'over_reserved'];
 const CALLED_OFF = ['cancelled', 'declined', 'expired'];
+const REQUEST_ENTRIES = new Map([['exercise', 'exercise'], ['cash_out', 'cashout']]);
+/** What a holder signed to, as it appears on the entry of the request. */
+const SIGNED = ['grantId', 'requestId', 'shares', 'units', 'method', 'early', 'fmv', 'withheldShares',
+  'pricePerUnit', 'amount'];
 
 /** The company's portal rows; none when this server has no portal. */
 async function companyRows(/** @type {PortalStore} */ portal, /** @type {string} */ companyId) {
@@ -32,6 +50,21 @@ async function companyRows(/** @type {PortalStore} */ portal, /** @type {string}
     .filter((r) => r.companyId === companyId);
 }
 
+/** An entry as text, without who it now belongs to and how it came to read so. */
+const content = (/** @type {Row} */ entry) => JSON.stringify(
+  Object.keys(entry).filter((k) => !['holderId', 'toHolderId', 'correctedBy'].includes(k)).sort()
+    .map((k) => [k, entry[k]]),
+);
+
+/** @returns {Save} */
+function compare(/** @type {Row | null} */ previous, /** @type {Row} */ next) {
+  const before = new Map(effectiveLedger(/** @type {any} */ (previous || {}))
+    .map((/** @type {Row} */ e) => [e.id, content(e)]));
+  const changed = /** @type {Row[]} */ (effectiveLedger(/** @type {any} */ (next)))
+    .filter((e) => before.get(e.id) !== content(e));
+  return { previous, next, changed, known: new Set([...before.keys()].map(String)) };
+}
+
 /** Why an entry may not record its request, or ''. */
 function closedReason(/** @type {Row} */ row) {
   if (CALLED_OFF.includes(row.status)) {
@@ -41,30 +74,95 @@ function closedReason(/** @type {Row} */ row) {
     ? `The confirmation of request ${row.reference} was undone. Confirm the payment again before recording it.` : '';
 }
 
-/** @type {(rows: Row[], added: Row[]) => Problem[]} */
-function closedRequestProblems(rows, added) {
+/** Whether the entry says something else than what was confirmed for this signed request. */
+function differs(/** @type {Row} */ row, /** @type {Row} */ entry, /** @type {boolean} */ isNew) {
+  if (entry.id !== requestEntryId(row) || REQUEST_ENTRIES.get(entry.type) !== requestKind(row)) return true;
+  if (!row.confirmed) return entry.grantId !== row.grantId || (entry.shares ?? entry.units) !== row.shares;
+  const signed = /** @type {Row} */ (ledgerEntry(row));
+  if (SIGNED.some((k) => entry[k] !== signed[k]) || entry.payment?.amount !== signed.payment.amount) return true;
+  // a correction of a completed request's entry may move its date; the first record of it may not
+  return isNew && entry.date !== signed.date;
+}
+
+/** Why the terms the holder signed no longer hold on the day the money arrived, or ''. */
+function termsReason(/** @type {Row} */ data, /** @type {Row} */ row) {
+  try {
+    checkedAward({ data }, row, row.confirmed.receivedOn, row.confirmed.receivedOn);
+    return '';
+  } catch (e) {
+    if (!(e instanceof PortalError)) throw e;
+    return `Request ${row.reference}: ${e.message}`;
+  }
+}
+
+/** @returns {Problem | null} why this exercise or cash-out may not stand for this row */
+function requestProblem(/** @type {Save} */ save, /** @type {() => Row} */ after, /** @type {Row} */ row,
+  /** @type {Row} */ entry) {
+  const entryId = String(entry.id);
+  const closed = closedReason(row);
+  if (closed) return { code: 'request_closed', message: closed, entryId };
+  const isNew = !save.known.has(entryId);
+  const signed = row.tracked ? row.signed?.terms : null;
+  if (signed ? differs(row, entry, isNew) : entry.grantId !== row.grantId || entry.shares !== row.shares) {
+    const message = `This is not what was asked for in request ${row.reference || row.id}. Record it as the request `
+      + 'gives it, or cancel the request.';
+    return { code: 'request_mismatch', message, entryId };
+  }
+  // once recorded, the entry is history: what changes the award afterwards does not reopen it
+  const changed = signed && row.confirmed && row.status !== 'completed' ? termsReason(after(), row) : '';
+  return changed ? { code: 'terms_changed', message: changed, entryId } : null;
+}
+
+/** @type {(rows: Row[], save: Save, after: () => Row) => Problem[]} */
+function requestProblems(rows, save, after) {
   const requests = rows.filter((r) => ['exercise', 'cashout'].includes(requestKind(r)));
-  return added.filter((e) => e.type === 'exercise' || e.type === 'cash_out').flatMap((entry) => {
-    const row = requests.find((r) => r.id === entry.requestId || requestEntryId(r) === entry.id);
-    const message = row ? closedReason(row) : '';
-    return message ? [{ code: 'request_closed', message, entryId: String(entry.id) }] : [];
-  });
+  return save.changed.filter((e) => REQUEST_ENTRIES.has(e.type)).flatMap((entry) => requests
+    .filter((r) => r.id === entry.requestId || requestEntryId(r) === entry.id)
+    .flatMap((row) => requestProblem(save, after, row, entry) || []));
+}
+
+/** The answer an 'offer' entry carries: by its id, or by the holder's words on it. */
+function answerRow(/** @type {Row[]} */ answers, /** @type {Row} */ entry) {
+  const id = String(entry.id);
+  return answers.find((r) => id.startsWith(`tx_${r.id}_`) && /^\d+$/.test(id.slice(`tx_${r.id}_`.length)))
+    || (entry.acceptance ? answers.find((r) => r.grantId === entry.grantId) : undefined);
+}
+
+/** Whether the entry says what the holder answered, about the terms they were shown. */
+function sameAnswer(/** @type {Row} */ row, /** @type {Row} */ entry) {
+  const signed = /** @type {Row} */ (answerEntry('', { ...row, entryId: answerEntryId(row) }));
+  return entry.id === signed.id && entry.grantId === signed.grantId && entry.status === signed.status
+    && entry.date === signed.date && JSON.stringify(entry.acceptance) === JSON.stringify(signed.acceptance);
 }
 
 /**
- * An answer's entry after the answer was rejected, or replaced by a later one. Its id is the row's and the time of
- * the answer.
- * @type {(rows: Row[], added: Row[]) => Problem[]}
+ * An answer's entry after the answer was rejected or replaced by a later one, one that says something else, or an
+ * acceptance of terms that have changed since.
+ * @returns {Problem | null}
  */
-function closedAnswerProblems(rows, added) {
+function answerProblem(/** @type {Save} */ save, /** @type {Row} */ row, /** @type {Row} */ entry) {
+  const entryId = String(entry.id);
+  const who = `The answer of ${row.holderName} for ${row.grantLabel}`;
+  if (row.status === 'cancelled' || entry.id !== answerEntryId(row)) {
+    const message = `${who} was rejected or replaced, so it cannot be recorded. Reload the offers page.`;
+    return { code: 'answer_closed', message, entryId };
+  }
+  if (!sameAnswer(row, entry)) {
+    return { code: 'answer_mismatch', message: `${who} is not what this entry says. Record it from the offers page.`,
+      entryId };
+  }
+  const stale = !save.known.has(entryId) && row.response === 'accept'
+    && termsChangedSince(save.next, row.grantId, row.createdAt, row.answeredOn);
+  return stale ? { code: 'terms_changed', entryId, message: `${who}: the terms changed after it was given. Reject it `
+    + 'and offer the award again.' } : null;
+}
+
+/** @type {(rows: Row[], save: Save) => Problem[]} */
+function answerProblems(rows, save) {
   const answers = rows.filter((r) => requestKind(r) === 'offer');
-  return added.filter((e) => e.type === 'offer').flatMap((entry) => {
-    const id = String(entry.id);
-    const row = answers.find((r) => id.startsWith(`tx_${r.id}_`) && /^\d+$/.test(id.slice(`tx_${r.id}_`.length)));
-    if (!row || (id === answerEntryId(row) && row.status !== 'cancelled')) return [];
-    const message = `The answer of ${row.holderName} for ${row.grantLabel} was rejected or replaced, so it cannot be `
-      + 'recorded. Reload the offers page.';
-    return [{ code: 'answer_closed', message, entryId: id }];
+  return save.changed.filter((e) => e.type === 'offer').flatMap((entry) => {
+    const row = answerRow(answers, entry);
+    return row ? answerProblem(save, row, entry) || [] : [];
   });
 }
 
@@ -101,14 +199,25 @@ function heldUnitProblems(rows, previous, next, added) {
  * @param {PortalStore | undefined} portal
  * @param {string} companyId
  * @param {Row | null} previous the saved records
- * @param {Row | null} next the records to save; its ledger starts with the saved one
+ * @param {Row | null} next the records to save
  * @returns {Promise<Problem[]>}
  */
 export async function portalSaveProblems(portal, companyId, previous, next) {
-  const added = /** @type {Row[]} */ (next?.ledger || []).slice(previous?.ledger?.length || 0);
-  if (!portal || !added.some((e) => CONCERNS.has(e.type))) return [];
+  if (!portal || !next?.ledger) return [];
+  const save = compare(previous, next);
+  if (!save.changed.some((e) => CONCERNS.has(e.type))) return [];
   const rows = await companyRows(portal, companyId);
-  const closed = [...closedRequestProblems(rows, added), ...closedAnswerProblems(rows, added)];
-  if (closed.length || !previous?.ledger || !next) return closed;
-  return heldUnitProblems(rows, previous, next, added);
+  /** @type {Row | undefined} */
+  let normalised;
+  const after = () => {
+    normalised ||= /** @type {Row} */ (normalizeData(structuredClone(/** @type {any} */ (next))));
+    return normalised;
+  };
+  const closed = [...requestProblems(rows, save, after), ...answerProblems(rows, save)];
+  if (closed.length || !previous?.ledger) return closed;
+  const added = /** @type {Row[]} */ (next.ledger).slice(previous.ledger.length);
+  // only a save that adds to the ledger can give away held units; a restored version is a step back
+  const kept = (/** @type {Row} */ e, /** @type {number} */ i) => next.ledger[i]?.id === e.id;
+  const extended = previous.ledger.every(kept);
+  return extended ? heldUnitProblems(rows, previous, next, added) : [];
 }
