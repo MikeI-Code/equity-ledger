@@ -1,8 +1,11 @@
 // @ts-check
 // Single sign-on (OpenID Connect, see ACCOUNTS.md). Off unless OIDC_ISSUER, OIDC_CLIENT_ID and APP_ORIGIN are set.
 // It only signs in an account that already exists and already belongs to a company: it never creates a user, a
-// membership or an invitation. The first sign-in links the account by an email the provider has verified; after that
-// the provider's own id (issuer and subject) is what counts. Lockout and two-step sign-in apply as with a password.
+// membership or an invitation. After the link the provider's own id (issuer and subject) is what counts. Lockout and
+// two-step sign-in apply as with a password.
+// Making the link: nothing shows that whoever made an account can read its address (sign-up asks for none, and an
+// invitation link is in the inviter's hands), so an address the provider has verified is not enough. The first time,
+// the person also signs in to the account with its password, in the same browser; that sign-in makes the link.
 // The state, nonce and PKCE verifier live in an encrypted, short-lived cookie, which ties the answer to the browser
 // that asked.
 import { sha256, randomToken, safeEqual } from '../portal/crypto.js';
@@ -15,6 +18,9 @@ import { discover, newFlow, authorizationUrl, exchangeCode, verifyIdToken, OidcE
 export const FLOW_COOKIE = 'sso_flow';
 const FLOW_MS = 10 * 60 * 1000;
 const SCOPE = 'sso-flow';
+/** The identity waiting for the password sign-in that links it. */
+export const LINK_COOKIE = 'sso_link';
+const LINK_SCOPE = 'sso-link';
 
 /**
  * @param {Record<string, string | undefined>} env
@@ -33,10 +39,16 @@ export function ssoConfig(env) {
   };
 }
 
-const cookie = (/** @type {string} */ value, /** @type {Record<string, any>} */ env, /** @type {number} */ seconds) => {
+const cookie = (/** @type {string} */ value, /** @type {Record<string, any>} */ env, /** @type {number} */ seconds,
+  name = FLOW_COOKIE, path = '/api/account/sso') => {
   const secure = env.ACCOUNT_DEV_COOKIES === '1' || env.PORTAL_DEV_COOKIES === '1' ? '' : '; Secure';
-  return `${FLOW_COOKIE}=${value}; HttpOnly${secure}; SameSite=Lax; Path=/api/account/sso; Max-Age=${seconds}`;
+  return `${name}=${value}; HttpOnly${secure}; SameSite=Lax; Path=${path}; Max-Age=${seconds}`;
 };
+
+/** A value only this server can make or read, for a cookie. */
+const seal = (/** @type {object} */ keys, /** @type {string} */ scope, /** @type {object} */ value) => (
+  Buffer.from(JSON.stringify(encryptJson(keys, scope, value))).toString('base64url')
+);
 
 const redirect = (/** @type {string} */ location, /** @type {string} */ setCookie = '') => new Response(null, {
   status: 302,
@@ -53,8 +65,7 @@ export async function begin({ env, keys, now }) {
   try {
     const provider = await discover(config);
     const flow = newFlow();
-    const sealed = encryptJson(keys, SCOPE, { ...flow, until: now + FLOW_MS });
-    const value = Buffer.from(JSON.stringify(sealed)).toString('base64url');
+    const value = seal(keys, SCOPE, { ...flow, until: now + FLOW_MS });
     return redirect(authorizationUrl(config, provider, flow), cookie(value, env, FLOW_MS / 1000));
   } catch (e) {
     console.error('[sso]', /** @type {Error} */ (e).message);
@@ -62,15 +73,30 @@ export async function begin({ env, keys, now }) {
   }
 }
 
-/** The flow this browser started, or null. */
-function openFlow(/** @type {object} */ keys, /** @type {string | null} */ value, /** @type {number} */ now) {
+/** What a sealed cookie holds, or null when it is missing, forged or out of date. */
+function unseal(/** @type {object} */ keys, /** @type {string} */ scope, /** @type {string | null} */ value,
+  /** @type {number} */ now) {
   if (!value) return null;
   try {
-    const flow = decryptJson(keys, SCOPE, JSON.parse(Buffer.from(value, 'base64url').toString('utf8')));
-    return flow.until > now ? flow : null;
+    const held = decryptJson(keys, scope, JSON.parse(Buffer.from(value, 'base64url').toString('utf8')));
+    return held.until > now ? held : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Makes the waiting link once its account has signed in with its password (and second step).
+ * @param {{ store: any, keys: object, now: number, linkCookie: string | null, userId: string }} c
+ */
+export async function linkAfterPassword({ store, keys, now, linkCookie, userId }) {
+  const waiting = unseal(keys, LINK_SCOPE, linkCookie, now);
+  if (!waiting || waiting.userId !== userId) return;
+  const user = await store.getUser(userId);
+  // one account keeps one identity, and one identity one account
+  if (!user || user.sso?.issuer === waiting.issuer || await store.getUserBySso(waiting.issuer, waiting.sub)) return;
+  await store.updateUser({ ...user, sso: { issuer: waiting.issuer, sub: waiting.sub, linkedAt: now } });
+  await audit(store, { userId, action: 'account.sso_linked' }, now);
 }
 
 /** The account this identity signs in to, or why there is none. */
@@ -113,7 +139,7 @@ export async function complete(c) {
   const config = ssoConfig(c.env);
   if (!config) return null;
   const back = (/** @type {string} */ why) => redirect(`${config.origin}/#/login/${why}`, cookie('', c.env, 0));
-  const flow = openFlow(c.keys, c.flowCookie, c.now);
+  const flow = unseal(c.keys, SCOPE, c.flowCookie, c.now);
   const code = c.query.get('code') || '';
   if (!flow || !code || !safeEqual(c.query.get('state') || '', flow.state)) return back('sso-expired');
   try {
@@ -126,12 +152,11 @@ export async function complete(c) {
       await audit(c.store, who, c.now);
       return back(found.why || 'sso-no-access');
     }
-    const user = found.linked ? found.user : { ...found.user, sso: { ...found.identity, linkedAt: c.now } };
-    if (!found.linked) {
-      await c.store.updateUser(user);
-      await audit(c.store, { userId: user.id, action: 'account.sso_linked' }, c.now);
-    }
-    return await signIn(c, config.origin, user);
+    if (found.linked) return await signIn(c, config.origin, found.user);
+    const waiting = { ...found.identity, userId: found.user.id, until: c.now + FLOW_MS };
+    await audit(c.store, { userId: found.user.id, action: 'account.sso_link_pending' }, c.now);
+    return redirect(`${config.origin}/#/login/sso-link`,
+      cookie(seal(c.keys, LINK_SCOPE, waiting), c.env, FLOW_MS / 1000, LINK_COOKIE, '/api/account'));
   } catch (e) {
     if (!(e instanceof OidcError)) throw e;
     console.error('[sso]', e.message);

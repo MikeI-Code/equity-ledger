@@ -103,6 +103,8 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       if (path === '/signup') { const r = await svc.signUp(store, env, body, now, meta); return json(200, { user: r.user }, setSession(r.session, env, now)); }
       const r = path === '/login' ? await svc.login(store, body, now, meta) : await svc.verifySecondStep(store, body, now, meta);
       if (r.needsCode) return json(200, { needsCode: true, ticket: r.ticket });
+      // a single sign-on waiting for this account's password is connected to it now (sso.js)
+      await sso.linkAfterPassword({ store, keys, now, userId: r.user.id, linkCookie: readCookie(req, sso.LINK_COOKIE) });
       return json(200, { user: r.user }, setSession(r.session, env, now));
     }
     if (path === '/logout' && m === 'POST') { await svc.endSession(store, readCookie(req)); return json(200, { ok: true }, clearSession(env)); }
