@@ -10,6 +10,7 @@ import {
 import { sameHolder } from '../../../src/corrections.js';
 import { emitEvent } from '../events.js';
 import { companyDocuments } from './companyDocuments.js';
+import { offerDocuments } from './offerTemplates.js';
 import { sha256 } from './crypto.js';
 import { tellNotices, withNotices, withoutNotices } from './outbox.js';
 import { canMove, requestKind } from './requestStates.js';
@@ -47,8 +48,10 @@ const tell = (/** @type {OfferContext} */ ctx, /** @type {any} */ kind, /** @typ
 /** What the holder is asked to accept: the terms from the records and the company's own documents for the award. */
 async function askedTerms(/** @type {OfferContext} */ ctx, /** @type {Row} */ state, /** @type {Row} */ g) {
   const options = NOTICE_TYPES.includes(awardKind(state, g));
+  // the wording and the date the offer was sent with, however long it waits for its answer
+  const sent = await offerDocuments(ctx, g);
   const documents = await companyDocuments(ctx.company, ctx.data,
-    ['grant_notice', ...(options ? ['option_agreement'] : [])], { recordId: g.id, today: todayOf(ctx) });
+    ['grant_notice', ...(options ? ['option_agreement'] : [])], { recordId: g.id, today: sent.today }, sent.pick);
   const terms = offerTerms(ctx.data, state, g);
   return documents.length ? { ...terms, documents } : terms;
 }

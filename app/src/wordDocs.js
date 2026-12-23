@@ -91,8 +91,31 @@ export async function makeDocument(data, bytes, request) {
  *   template in use for the purpose
  */
 export function templateForPurpose(data, purpose) {
+  return templateAt(data, purpose, '9999');
+}
+
+/**
+ * What templateForPurpose gave at a time, going by when the versions were uploaded.
+ * @param {CompanyData} data
+ * @param {string} purpose
+ * @param {string} when an ISO time
+ * @returns {{ template: WordTemplate, version: WordTemplateVersion } | null}
+ */
+export function templateAt(data, purpose, when) {
   const found = (data.wordTemplates || []).filter((t) => t.purpose === purpose && !t.retired);
-  const newest = found.map((template) => ({ template, version: template.versions[template.versions.length - 1] }))
-    .sort((a, b) => b.version.at.localeCompare(a.version.at));
+  const newest = found.flatMap((template) => {
+    const version = template.versions.filter((v) => v.at <= when).pop();
+    return version ? [{ template, version }] : [];
+  }).sort((a, b) => b.version.at.localeCompare(a.version.at));
   return newest[0] || null;
 }
+
+/**
+ * The versions an award offered now is sent with, to be kept on the offer.
+ * @param {CompanyData} data
+ * @returns {Record<string, string>} version id by purpose
+ */
+export const templatesInUse = (data) => Object.fromEntries(['grant_notice', 'option_agreement'].flatMap((purpose) => {
+  const found = templateForPurpose(data, purpose);
+  return found ? [[purpose, found.version.id]] : [];
+}));

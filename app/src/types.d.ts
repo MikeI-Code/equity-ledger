@@ -481,6 +481,8 @@ export interface OfferEntry extends EntryBase {
   status: 'offered' | 'accepted' | 'declined';
   expiresOn?: Day;
   envelopeId?: string;
+  /** The template versions the award was sent with, by purpose. Empty when it went without company documents. */
+  templates?: Record<string, string>;
   /** When an answer given in the portal was given: it is recorded later. */
   answeredAt?: Instant;
   /** What a holder who answered in the portal was shown, and how they answered. */
