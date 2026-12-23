@@ -64,11 +64,15 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
     plan (90 days if none says), vested options lapse when the window closes, and a plan can be set not to take lapsed
     options back. A second departure cannot reopen a window; correct the recorded one.
   - **Splits, conversions and repricing:** stock splits and reverse splits, preferred converting into common, and
-    repricing an option with its reason and approval. A split never takes away units that had vested.
+    repricing an option with its reason and approval. A split never takes away units that had vested: restricted
+    stock that is split and then partly transferred is vested as a whole and then divided, and an award with
+    performance conditions is rounded once, on its time and condition units together.
   - **Exercise and awards:** net and early exercise, cash-out of units, performance conditions (results up to 100%),
     offers that are accepted or declined, board approvals and phantom units.
   - Preferred stock counts towards ownership and fully diluted figures as the common it converts into. Share counts
     are shown as held. Converted stock keeps its earlier QSBS holding period.
+  - "Value at last round price", a round's post-money and the equity statement use the preferred price per common
+    share it converts into (price divided by the conversion ratio), applied to shares counted as common.
 - **Modelling:**
   - Priced rounds with an option-pool top-up and SAFE/note conversion. Post-money SAFEs convert as
     the YC post-money SAFE defines it.

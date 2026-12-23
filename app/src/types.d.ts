@@ -994,6 +994,8 @@ export interface EquityStatement {
   fmv: number;
   fmvDate: Day | null;
   roundPrice: number;
+  /** Set when the last preferred class converts at other than one for one: roundPrice is per common share. */
+  roundPerCommon?: boolean;
   grants: StatementGrant[];
   options: { outstanding: number; vested: number; unvested: number; costToExercise: number };
   value: { sharesAtFmv: number; optionsAtFmv: number; sharesAtRound: number; optionsAtRound: number };

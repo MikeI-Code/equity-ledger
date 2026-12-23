@@ -2054,21 +2054,36 @@ export function fundingRounds(data) {
     const fd = capTable(data, deriveState(data, first)).fullyDiluted;
     const cash = sumMoney(day.map(t => multiplyMoney(t.shares, t.price || 0)));
     const pps = day[0].price || 0;
-    out.push({ kind: 'common', name: data.classes.find(c => c.id === day[0].classId)?.name || 'Common', date: first, close: first, price: pps, cash, shares: day.reduce((a, t) => a + t.shares, 0), investors: new Set(day.map(t => t.holderId)).size, fd, post: pps * fd });
+    out.push({ kind: 'common', classId: day[0].classId,
+      name: data.classes.find(c => c.id === day[0].classId)?.name || 'Common', date: first, close: first, price: pps, cash, shares: day.reduce((a, t) => a + t.shares, 0), investors: new Set(day.map(t => t.holderId)).size, fd, post: pps * fd });
   }
   for (const c of data.classes.filter(k => k.kind === 'preferred')) {
     const iss = effectiveLedger(data).filter(t => t.type === 'issue' && t.classId === c.id).sort(byDate);
     if (!iss.length) continue;
     const close = iss[iss.length - 1].date;
-    const fd = capTable(data, deriveState(data, close)).fullyDiluted;
+    const closing = deriveState(data, close);
+    const fd = capTable(data, closing).fullyDiluted;
     const pps = c.issuePrice || iss[0].price || 0;
-    out.push({ kind: 'priced', name: c.name, date: iss[0].date, close, price: pps, cash: sumMoney(iss.filter(t => t.source !== 'SAFE conversion').map(t => multiplyMoney(t.shares, t.price || 0))), shares: iss.reduce((a, t) => a + t.shares, 0), investors: new Set(iss.map(t => t.holderId)).size, fd, post: pps * fd });
+    out.push({ kind: 'priced', name: c.name, date: iss[0].date, close, price: pps, cash: sumMoney(iss.filter(t => t.source !== 'SAFE conversion').map(t => multiplyMoney(t.shares, t.price || 0))), shares: iss.reduce((a, t) => a + t.shares, 0), investors: new Set(iss.map(t => t.holderId)).size, fd, classId: c.id,
+      post: commonEquivalentPrice(data, closing, { classId: c.id, price: pps, date: iss[0].date }) * fd });
   }
   for (const s of effectiveLedger(data).filter(t => t.type === 'safe').sort(byDate)) {
     const fd = capTable(data, deriveState(data, s.date)).fullyDiluted;
     out.push({ kind: s.kind === 'note' ? 'note' : 'safe', name: s.label || 'SAFE', date: s.date, close: s.date, price: s.cap && fd ? s.cap / fd : 0, cash: s.amount, shares: 0, investors: 1, fd, post: s.cap || 0 });
   }
   return out.sort(byDate);
+}
+
+// What a class's shares convert into on the state's date: preferred by its ratio, everything else one for one.
+function ratioOf(data, state, classId) {
+  const cls = classesAt(data, state).find((c) => c.id === classId);
+  return cls?.kind === 'preferred' ? +cls.conversionRatio || 1 : 1;
+}
+
+// A price paid for one share of a class on an earlier day, as the price of each common share it converts into on the
+// state's date. Only the class's own splits adjust the price; what a split of common does is already in the ratio.
+function commonEquivalentPrice(data, state, { classId, price, date }) {
+  return price / splitFactor(data, date, state.asOf, classId) / ratioOf(data, state, classId);
 }
 
 // The "journey": fully diluted shares, money raised to date and post-money after each financing.
@@ -2088,7 +2103,9 @@ export function capOverview(data, state) {
   const investors = ct.rows.filter(r => paid.has(r.holderId)).length;
   const cash = sumMoney(rounds.map(r => r.cash));
   const lastPostAny = [...rounds].reverse().find(r => r.post > 0);
-  return { investors, fullyDiluted: ct.fullyDiluted, cash, lastPrice: last ? last.price : 0, byPrice: last ? last.price / splitFactor(data, last.date || state.asOf, state.asOf) * ct.fullyDiluted : 0, byValuation: lastPostAny ? lastPostAny.post : 0, lastRound: last || null };
+  return { investors, fullyDiluted: ct.fullyDiluted, cash, lastPrice: last ? last.price : 0, 
+    byPrice: last ? commonEquivalentPrice(data, state, last) * ct.fullyDiluted : 0,
+    byValuation: lastPostAny ? lastPostAny.post : 0, lastRound: last || null };
 }
 
 // Ownership by share class: issued shares of each class, then options and the free pool,
@@ -2183,7 +2200,10 @@ export function equityStatement(data, state, holderId, { exitValues = [] } = {})
   const shares = certs.reduce((a, c) => a + c.shares, 0);
   const f = fmvAt(data, state.asOf); const fmv = f ? f.value : 0;
   const lastPref = effectiveLedger(data).filter(t => t.type === 'issue' && classesAt(data, state).find(k => k.id === t.classId)?.kind === 'preferred' && t.date <= state.asOf && t.source !== 'SAFE conversion').sort((a, b) => b.date.localeCompare(a.date))[0];
-  const roundPrice = lastPref ? lastPref.price / splitFactor(data, lastPref.date, state.asOf) : 0;
+  const roundPrice = lastPref ? commonEquivalentPrice(data, state, lastPref) : 0;
+  const perCommon = lastPref && ratioOf(data, state, lastPref.classId) !== 1;
+  const convert = conversionOf(data, state);
+  const asCommon = certs.reduce((a, c) => a + convert(c.classId, c.shares), 0);
   const grants = state.grants.filter(g => g.holderId === holderId).map(g => {
     const vestedLeft = g.exercisable;
     const next = g.terminatedOn ? null : vestingSchedule(g, state.changesOfControl).find(r => r.date > state.asOf) || null;
@@ -2196,10 +2216,11 @@ export function equityStatement(data, state, holderId, { exitValues = [] } = {})
   const cashSettled = cashSettledFor(state, holderId);
   const scenarios = exitValues.map(v => { const w = waterfall(data, state, v); const h = w.holders.find(x => x.holderId === holderId); return { exit: v, payout: h ? h.total : 0, commonPer: w.commonPer }; });
   return { ...cashSettled, holderId, asOf: state.asOf, byClass, shares, fmv, fmvDate: f ? f.date : null, roundPrice, grants,
+    ...(perCommon ? { roundPerCommon: true } : {}),
     options: { outstanding: sum('outstanding'), vested: sum('vested'), unvested: sum('unvested'), costToExercise: sumMoney(grants.map(g => g.costToExercise)) },
     value: {
       sharesAtFmv: multiplyMoney(shares, fmv), optionsAtFmv: sumMoney(grants.map(g => g.spreadAtFmv)),
-      sharesAtRound: multiplyMoney(shares, roundPrice), optionsAtRound: sumMoney(grants.map(g => g.spreadAtRound)),
+      sharesAtRound: multiplyMoney(asCommon, roundPrice), optionsAtRound: sumMoney(grants.map(g => g.spreadAtRound)),
     },
     scenarios };
 }

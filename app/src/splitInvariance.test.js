@@ -40,16 +40,14 @@ for (const [name, make] of Object.entries({ sampleCompany, richCompany, awkwardC
     const read = classId === 'all' ? (/** @type {Record<string, number>} */ all) => all : byValue;
     const [then, later] = [read(before), read(await moneyOutputs(split))];
     const changed = Object.keys({ ...then, ...later }).filter((key) => {
-      // these two count a preferred share as one common share, like the cap table (see below)
-      if (skip(key) || (classId !== 'all' && /byPrice|sharesValueAtFmv/.test(key))) return false;
+      // this one counts a preferred share as one common share whatever it converts into
+      if (skip(key) || (classId !== 'all' && /sharesValueAtFmv/.test(key))) return false;
       const [was, now] = [then[key], later[key]];
       return was === undefined || now === undefined || !(close(was, now) || close(was / 10, now));
     });
     assert(!changed.length, `${name}, ${classId === 'all' ? 'all classes' : 'common only'}: money is unchanged`);
     for (const key of changed.slice(0, Number(process.env.SHOW || 0))) console.log(key, then[key], later[key]);
     const [a, b] = [data, split].map((d) => capTable(d, deriveState(d, AS_OF)).rows.map((r) => r.pctFD.toFixed(6)));
-    // the cap table counts a preferred share as one share whatever it converts into, so a common-only split
-    // moves its percentages
-    if (classId === 'all') assert(a.join() === b.join(), `${name}: percentages are unchanged`);
+    assert(a.join() === b.join(), `${name}, ${classId === 'all' ? 'all classes' : 'common only'}: same percentages`);
   }
 }
