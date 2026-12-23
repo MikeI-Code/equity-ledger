@@ -9,8 +9,54 @@ import { effectiveLedger } from './corrections.js';
 /** @typedef {{ code: string, message: string, entryId: string }} Problem */
 
 /**
+ * The first run of neighbouring issues whose shares add up to the number wanted.
+ * @param {Entry[]} issues in the order recorded
+ * @param {number} shares
+ * @returns {Entry[]} empty when there is none
+ */
+function runAddingUp(issues, shares) {
+  let from = 0;
+  let sum = 0;
+  for (let to = 0; to < issues.length; to += 1) {
+    sum += issues[to].shares;
+    while (sum > shares && from < to) {
+      sum -= issues[from].shares;
+      from += 1;
+    }
+    if (sum === shares) return issues.slice(from, to + 1);
+  }
+  return [];
+}
+
+/** @typedef {Conversion & { at: number }} Placed */
+
+/**
+ * Gives conversions recorded before the link existed their certificates: same holder, date and number of shares.
+ * A single certificate is matched first; one conversion may also have issued several.
+ * @param {Placed[]} groups conversions, the ones with linked issues already filled
+ * @param {Entry[]} issues unlinked 'SAFE conversion' issues
+ * @param {(group: Placed, issue: Entry) => boolean} fits same holder and date
+ */
+function matchUnlinked(groups, issues, fits) {
+  const free = new Set(issues);
+  const waiting = groups.filter((g) => !g.issues.length);
+  const take = (/** @type {Placed} */ group, /** @type {Entry[]} */ found) => {
+    for (const issue of found) {
+      group.issues.push(issue);
+      free.delete(issue);
+    }
+  };
+  for (const g of waiting) {
+    const single = [...free].find((e) => fits(g, e) && e.shares === g.convert.shares);
+    if (single) take(g, [single]);
+  }
+  for (const g of waiting.filter((w) => !w.issues.length)) {
+    take(g, runAddingUp([...free].filter((e) => fits(g, e)), g.convert.shares));
+  }
+}
+
+/**
  * The conversion an issue belongs to: the first one of its SAFE recorded after it, else the last one before.
- * Issues recorded before the link existed are matched by holder, date and number of shares, one to one.
  * @param {Entry[]} ledger as stored
  * @returns {Conversion[]}
  */
@@ -18,20 +64,17 @@ function conversions(ledger) {
   const holders = new Map(ledger.filter((e) => e.type === 'safe').map((e) => [e.id, e.holderId]));
   const groups = ledger.map((convert, at) => ({ convert, at, issues: /** @type {Entry[]} */ ([]) }))
     .filter((g) => g.convert.type === 'safe_convert');
-  const unlinked = new Set(groups);
+  /** @type {Entry[]} */
+  const unlinked = [];
   ledger.forEach((e, at) => {
     if (e.type !== 'issue') return;
     if (e.safeId) {
       const same = groups.filter((g) => g.convert.safeId === e.safeId);
       (same.find((g) => g.at > at) || same.at(-1))?.issues.push(e);
-    } else if (e.source === 'SAFE conversion') {
-      const match = [...unlinked].find((g) => g.convert.date === e.date && g.convert.shares === e.shares
-        && holders.get(g.convert.safeId) === e.holderId && !g.issues.length);
-      if (!match) return;
-      match.issues.push(e);
-      unlinked.delete(match);
-    }
+    } else if (e.source === 'SAFE conversion') unlinked.push(e);
   });
+  matchUnlinked(groups, unlinked,
+    (g, e) => g.convert.date === e.date && holders.get(g.convert.safeId) === e.holderId);
   return groups.filter((g) => g.issues.length);
 }
 
