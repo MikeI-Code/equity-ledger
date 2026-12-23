@@ -86,7 +86,8 @@ function closeLayer(layer) {
 function mount(layer, root, focusSel) {
   layer._opener = document.activeElement;
   (root || document.body).appendChild(layer);
-  layer.addEventListener('mousedown', (ev) => { if (ev.target === layer) closeLayer(layer); });
+  // the second press of a double-click on the button that opened it is not a click outside
+  layer.addEventListener('mousedown', (ev) => { if (ev.target === layer && ev.detail < 2) closeLayer(layer); });
   const first = focusSel ? layer.querySelector(focusSel) : null;
   (first || layer.firstElementChild).focus();
   return layer;

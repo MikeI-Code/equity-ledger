@@ -185,6 +185,9 @@ export function installSyncBar(render) {
     const loud = ['offline', 'conflict', 'error', 'readonly', 'refused'].includes(s.state);
     bar.className = 'syncbar ' + s.state + (loud ? ' loud' : '');
     bar.innerHTML = s.state === 'idle' ? '' : `<span>${esc(s.message)}</span>${s.state === 'conflict' ? ' <button class="btn small primary" data-sync="reload">Reload latest</button> <button class="btn small" data-sync="mine">Keep my version</button>' : ''}${s.state === 'offline' ? ' <button class="btn small" data-sync="retry">Retry now</button>' : ''}${s.state === 'refused' ? ' <button class="btn small" data-sync="discard">Discard unsaved changes</button>' : ''}`;
+    // the first save makes the company, after the page was drawn without one
+    const picker = document.querySelector('.top .co-switch');
+    if (picker && store.currentCompany() && picker.value !== store.currentCompany().id) picker.outerHTML = switcherHtml();
     const tag = document.querySelector('.top .sync'); if (tag) tag.textContent = s.state === 'saving' ? 'Saving…' : s.state === 'saved' ? 'Saved' : s.state === 'pending' ? 'Unsaved' : s.state === 'offline' ? 'Offline' : s.state === 'conflict' ? 'Changed elsewhere' : s.state === 'refused' ? 'Not saved' : '';
   };
   store.onStatus(show); show(store.syncStatus());

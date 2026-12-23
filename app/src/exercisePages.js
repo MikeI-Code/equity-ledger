@@ -304,7 +304,10 @@ function submitRecord(/** @type {PageContext} */ ctx, /** @type {Submission} */ 
       ? `Record a payment of ${ctx.money(r.cost, 2)} to ${r.holderName}?`
       : r.cost > 0 ? `Has ${ctx.money(multiplyMoney(r.shares, r.strike), 2)} from ${r.holderName} arrived?`
         : `Issue the shares to ${r.holderName}?`;
-    if (!await ctx.sure(question, { text: `This is written to the ledger, dated ${receivedOn}.${early}` })) return;
+    if (!await ctx.sure(question, {
+      text: `This is written to the ledger, dated ${receivedOn}.${early}`,
+      confirmLabel: isCashOut(r) ? 'Record payment' : 'Issue shares',
+    })) return;
     const done = isCashOut(r) ? 'Payout recorded.' : 'Shares issued.';
     const ok = await step(ctx, submission, key,
       () => recordRequest(ctx, id, { receivedOn, reference: text(values, 'reference') }), done);

@@ -77,7 +77,7 @@ function sure(message, o = {}) {
   const title = m ? m[1] : String(message), text = m ? m[2].replace(/^\((.*)\)$/, '$1') : '';
   const verb = title.split(' ')[0];
   const danger = ['Delete', 'Remove', 'Cancel', 'Void', 'Withdraw', 'Clear', 'Terminate', 'Turn', 'Give'].includes(verb);
-  const label = verb === 'Cancel' ? 'Cancel it' : verb === 'Turn' ? 'Turn off' : verb === 'Give' ? 'Give up' : /^[A-Z][a-z]+$/.test(verb) ? verb : 'Confirm';
+  const label = verb === 'Cancel' ? 'Cancel it' : verb === 'Turn' ? 'Turn off' : verb === 'Give' ? 'Give up' : /^[A-Z][a-z]+$/.test(verb) && !['Has', 'This'].includes(verb) ? verb : 'Confirm';
   return confirmDialog(title, { text, danger, confirmLabel: label, cancelLabel: verb === 'Cancel' ? 'Keep it' : 'Cancel', ...o });
 }
 // Validation messages show as error toasts instead of blocking browser alerts.

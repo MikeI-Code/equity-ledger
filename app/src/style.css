@@ -833,7 +833,13 @@ table:has(tr[data-sel]) :is(th, td):first-child, table:has(tr[data-holder]) :is(
   .gr-pct { font-size: 38px; }
   .strata-frame { grid-template-columns: 26px minmax(0, 1fr); } .strata-names { display: none; }
 }
-@media (max-width: 520px) { .crumb { display: none; } .ctx-asof details.pop { display: none; } }
+/* on a phone the account menu, with sign-out in it, has to stay on the screen; the date is changed on a wider one */
+@media (max-width: 520px) {
+  .crumb, .ctx-asof { display: none; }
+  .top .company { flex: 1 1 0; }
+  .top .co-chip, .top .co-switch { width: 100%; max-width: none; }
+  .top .ctx { flex: none; }
+}
 @media (max-width: 380px) { .auth-card { padding: var(--s5); } }
 @media print {
   .top, .rail, .foot, .scrim, #toasts, .syncbar, .skip, .overlay { display: none !important; }
