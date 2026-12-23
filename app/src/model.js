@@ -1296,7 +1296,8 @@ export function form3921(data, year) {
   const grants = Object.fromEntries(effectiveLedger(data).filter(t => t.type === 'grant').map(t => [t.id, t]));
   const made = new Map(deriveState(data, '9999-12-31').exercises.map(x => [x.id, x]));
   return effectiveLedger(data).filter(t => t.type === 'exercise' && t.date.startsWith(String(year)) && grants[t.grantId] && awardTypeOf(grants[t.grantId]) === 'ISO')
-    .map(t => { const g = grants[t.grantId]; const f = fmvAt(data, t.date); return { holderId: g.holderId, grantLabel: g.label, grantDate: g.date, exerciseDate: t.date, exercisePrice: made.get(t.id)?.strike ?? g.strike, fmvOnExercise: f ? f.value : null, shares: t.shares }; });
+    .map(t => { const g = grants[t.grantId]; const f = fmvAt(data, t.date); return { holderId: g.holderId, grantLabel: g.label, grantDate: g.date, exerciseDate: t.date, exercisePrice: made.get(t.id)?.strike ?? g.strike, fmvOnExercise: f ? f.value : null,
+      shares: made.get(t.id)?.issued ?? t.shares }; });
 }
 
 // QSBS (Section 1202) holding-period estimate for shares bought directly from the company.

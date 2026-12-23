@@ -983,6 +983,9 @@ export interface StatementGrant {
 }
 
 export interface EquityStatement {
+  /** Present only when the person holds phantom units. */
+  phantoms?: Grant[];
+  cashOuts?: CashOut[];
   holderId: string;
   asOf: Day;
   byClass: Record<string, number>;
