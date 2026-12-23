@@ -78,6 +78,7 @@ assert.deepEqual(groups, {
     'reports=Reports',
     'import-sheet=Import',
     'portal=Holder portal|holder-access=Holder views',
+    'notices=Emails and updates',
   ].join('|'),
   Company: [
     'entity=Company profile',
@@ -97,6 +98,7 @@ assert.deepEqual(registry.parents(), {
   'report-builder': 'reports',
   'word-template': 'word-templates',
   'import-sheet': 'reports',
+  'report-run': 'reports',
   scenario: 'scenarios',
   template: 'templates',
 });

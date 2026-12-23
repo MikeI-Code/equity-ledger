@@ -65,6 +65,7 @@ export class MemoryAccountStore {
     for (const t of [this.d.holderSettings, this.d.beneficiaries]) {
       for (const [k, r] of Object.entries(t || {})) if (r.companyId === id) delete t[k];
     }
+    delete this.d.notices?.[id]; // notices/store.js
     this._changed();
   }
   async firstCompanyId() { return Object.values(this.d.companies).sort((a, b) => a.createdAt - b.createdAt)[0]?.id || null; }

@@ -14,6 +14,7 @@ import { handleAccount, assertAccountConfig } from '../api/_lib/accounts.js';
 import { sharedNotifier } from '../api/_lib/notify.js';
 import { startReminders } from '../api/_lib/reminders.js';
 import { startDeadlineSweep } from '../api/_lib/portal/requestRoutes.js';
+import { startNotices } from '../api/_lib/notices/job.js';
 import { handleMcp } from '../api/_lib/mcp.js';
 import { handleApi } from '../api/_lib/publicApi.js';
 import { handlePackagePublic } from '../api/_lib/packagesPublic.js';
@@ -71,12 +72,14 @@ if (publicPortal) createPublicPortal({ root, env: process.env, origin: publicPor
   .listen(publicPortal.port, '127.0.0.1', () => console.log(`Holder portal only (${publicPortal.origin}) on http://127.0.0.1:${publicPortal.port}`));
 
 // Daily reminder emails (PORTAL.md, "Reminders"). Does nothing while email is off.
-const reminders = startReminders(process.env);
+// Vesting, offers, statements, announcements and scheduled reports (NOTICES.md) run on the same timer.
+const notices = startNotices(process.env);
+const reminders = startReminders(process.env, { also: notices.run });
 // Cancels exercise requests whose payment deadline has passed (PORTAL.md, "Exercise and payment").
 startDeadlineSweep(process.env);
 
 // Send any notification still being held, and let a reminder being sent finish, before a restart ends the process.
 for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => {
-  await Promise.race([Promise.all([reminders.stop(), sharedNotifier(process.env)?.flush()]), new Promise((r) => setTimeout(r, 15000))]).catch(() => {});
+  await Promise.race([Promise.all([reminders.stop(), notices.stop(), sharedNotifier(process.env)?.flush()]), new Promise((r) => setTimeout(r, 15000))]).catch(() => {});
   process.exit(0);
 });

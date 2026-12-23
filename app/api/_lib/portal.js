@@ -28,6 +28,7 @@ import {
 import { emitEvent } from './events.js';
 import { withCapTableLevel } from './portal/capTableView.js';
 import { beneficiaryRoute, forgetLevel, holderAdminRoute } from './portal/holderRoutes.js';
+import { holderNotices, saveHolderChoices, companySettings } from './notices/holder.js';
 
 const COOKIE = 'portal_session';
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -117,6 +118,17 @@ const headerText = (req, name) => { try { return decodeURIComponent(req.headers.
 // Queues an email about something that has already happened, so a problem here is only logged.
 async function tell(notify, fn) {
   if (notify) try { await fn(notify); } catch (e) { console.error('[email] not queued:', e.message); }
+}
+
+/** Announcements, statements and email choices; the page still loads when they cannot be read. */
+async function noticesForHolder(company, session) {
+  if (session.guest) return {};
+  try {
+    return await holderNotices({ ...company, holderId: session.holderId });
+  } catch (e) {
+    console.error('[portal] notices unavailable:', e.message);
+    return {};
+  }
 }
 
 // What a person should hear about an exercise request. `data` holds ids and counts only.
@@ -233,8 +245,9 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         }
         await tell(notify, async (n) => {
           if (request.kind === 'cashout') return;
-          const email = await svc.holderEmail(store, request.holderId), company = scope.companyId && await (accounts || await createAccountStore(env)).getCompany(scope.companyId);
-          if (email && company) n.exerciseAnswered(company, email);
+          const acc = scope.companyId && (accounts || await createAccountStore(env));
+          const email = await svc.holderEmail(store, request.holderId), company = acc && await acc.getCompany(scope.companyId);
+          if (email && company && (await companySettings(acc, company.id)).on.exercise_answer) n.exerciseAnswered(company, email);
         });
         return json(200, { request });
       }
@@ -274,7 +287,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
       const offers = view.mustSetUpTwoStep || session.guest ? [] : await offersForHolder({ env, store, company: ctx, signing, now }, session);
       const asked = view.mustSetUpTwoStep || session.guest ? {} : await exerciseForHolder({ env, store, company: ctx, signing, now }, session);
-      return json(200, { ...view, ...asked, offers, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session), tenders: await tenders.holderTenders(ctx, store, session, now) } : {}) });
+      return json(200, { ...view, ...asked, offers, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session), tenders: await tenders.holderTenders(ctx, store, session, now), ...await noticesForHolder(ctx, session) } : {}) });
     }
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
@@ -291,6 +304,12 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     }
     if (path === '/beneficiaries') {
       return await beneficiaryRoute({ method: m, data, env, now, session: needSession(), accounts });
+    }
+    if (path === '/notices/choices' && m === 'POST') {
+      needSession();
+      const ctx = session.guest ? null : await uploadContext(env, accounts, session);
+      if (!ctx) return err(404, 'not_found', 'No such route.');
+      return json(200, await saveHolderChoices({ ...ctx, holderId: session.holderId }, data.off));
     }
     if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password); return json(200, { ok: true }); }
     const rm = path.match(/^\/rooms\/([A-Za-z0-9_-]{1,80})\/files\/([A-Za-z0-9_-]{1,80})$/);
@@ -330,7 +349,10 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (out) {
         // the emails speak of exercising, so a cash-out sends none
         if (path === '/requests' && out.request.kind !== 'cashout') {
-          await tell(notify, async (n) => n.exerciseAsked(server.company.accounts, { id: server.company.companyId, name: server.company.companyName }, { id: session.holderId, name: session.name || session.email }));
+          await tell(notify, async (n) => {
+            const { accounts: acc, companyId: id, companyName: name } = server.company;
+            if ((await companySettings(acc, id)).on.exercise_asked) n.exerciseAsked(acc, { id, name }, { id: session.holderId, name: session.name || session.email });
+          });
         }
         return json(200, out);
       }
@@ -348,7 +370,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       await exerciseEvent(env, now, 'exercise.requested', session.companyId, request, session.holderId);
       await tell(notify, async (n) => {
         const ctx = await uploadContext(env, accounts, session);
-        if (ctx) n.exerciseAsked(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email });
+        if (ctx && (await companySettings(ctx.accounts, ctx.companyId)).on.exercise_asked) n.exerciseAsked(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email });
       });
       return json(200, { request });
     }

@@ -156,7 +156,7 @@ export function applyReadOnly(root) {
     if (NAV_FORMS.has(f.dataset.form)) continue;
     for (const el of f.querySelectorAll('input, select, textarea, button')) el.disabled = true;
   }
-  for (const b of content.querySelectorAll('button[data-act], button[data-portal-act], button[data-sign-act]')) if (!['expand', 'expandall', 'csv', 'export', 'sm-tab', 'sm-custom', 'menu'].includes(b.dataset.act)) b.disabled = true;
+  for (const b of content.querySelectorAll('button[data-act], button[data-portal-act], button[data-sign-act]')) if (!['expand', 'expandall', 'csv', 'export', 'notice-csv', 'sm-tab', 'sm-custom', 'menu'].includes(b.dataset.act)) b.disabled = true;
 }
 
 // ---------- save status bar ----------

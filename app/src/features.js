@@ -19,6 +19,7 @@ import { governanceFeature } from './governancePages.js';
 import { grantFeature } from './grantPages.js';
 import { offerFeature } from './offerPages.js';
 import { holderAccessFeature } from './holderAccessPages.js';
+import { noticeFeature } from './noticePages.js';
 import { personFeature } from './personPages.js';
 import { expenseFeature } from './expensePages.js';
 import { planFeature } from './planPages.js';
@@ -59,6 +60,7 @@ export function appFeatures(context) {
     wordTemplateFeature(context),
     sheetImportFeature(context),
     capTableExportFeature(context),
+    noticeFeature(context),
     holderAccessFeature(context),
     antiDilutionFeature(context),
     proFormaFeature(context),

@@ -84,6 +84,25 @@ export function dashboardHtml(view, quote = null) {
 
 // Deal rooms the company invited this person to.
 const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+// Announcements the company published to this person, their scheduled statements and which emails they get.
+export function noticesHtml(view) {
+  const news = (view.announcements || []).map(a => `<section class="card"><h2>${esc(a.title)}</h2><p style="white-space:pre-wrap">${esc(a.body)}</p><p class="muted">${esc(when(a.publishedAt))}</p></section>`).join('');
+  const statements = view.statements || [];
+  return news + (statements.length ? `<section class="card scroll"><h2>Your statements</h2>${statements.map(statementHtml).join('')}</section>` : '');
+}
+const statementHtml = (s, i) => `<details${i ? '' : ' open'}><summary>Statement as of ${esc(s.asOf)}</summary>
+  <table><tbody><tr><th>Shares held</th><td>${num(s.shares)}${s.classes.length ? ` (${s.classes.map(c => `${num(c.shares)} ${esc(c.name)}`).join(', ')})` : ''}</td></tr>
+  <tr><th>Options outstanding</th><td>${num(s.options.outstanding)} (${num(s.options.vested)} vested, ${num(s.options.unvested)} unvested)</td></tr>
+  <tr><th>Cost to exercise vested options</th><td>${money(s.options.costToExercise)}</td></tr>
+  ${s.value ? `<tr><th>Estimated value at the 409A price (${money(s.fmv)}, ${esc(s.fmvDate)})</th><td>shares ${money(s.value.shares)}, options ${money(s.value.options)} after their exercise price</td></tr>` : ''}</tbody></table>
+  ${s.grants.length ? `<table><thead><tr><th>Grant</th><th class="r">Granted</th><th class="r">Vested</th><th class="r">Unvested</th><th class="r">Exercise price</th><th>Next vesting</th></tr></thead><tbody>${s.grants.map(g => `<tr><td>${esc(g.label)} ${esc(g.type)}</td><td class="r">${num(g.granted)}</td><td class="r">${num(g.vested)}</td><td class="r">${num(g.unvested)}</td><td class="r">${money(g.strike)}</td><td>${g.next ? `${num(g.next.shares)} on ${esc(g.next.date)}` : 'None'}</td></tr>`).join('')}</tbody></table>` : ''}
+  <p class="muted">Values are estimates, not an offer to buy and not tax advice. Confirm with your accountant or counsel.</p></details>`;
+export function emailChoicesHtml(view) {
+  const choices = view.emailChoices || [];
+  if (!choices.length) return '';
+  return `<section class="card"><h2>Emails you get</h2><form data-portal-form="email-choices">${choices.map(c => `<label class="check"><input type="checkbox" name="${esc(c.id)}" ${c.on ? 'checked' : ''}> ${esc(c.label)}</label>`).join('')}<p class="muted">Messages about offers you must answer and about your requests are always sent.</p><p class="error" role="alert"></p><button class="btn small">Save</button></form></section>`;
+}
+
 export const roomsHtml = (view) => (view.rooms || []).map(r => `<section class="card scroll"><h2>${esc(r.name)}</h2><p class="muted">${view.companyName ? `Shared with you by ${esc(view.companyName)}. ` : ''}Confidential. The company can see which files you open.</p>
     ${r.files.length ? r.folders.map(f => `<h3>${esc(f)}</h3><table><tbody>${r.files.filter(x => x.folder === f).map(x => `<tr><td class="room-file">${esc(x.filename)}<div class="muted">${kb(x.size)}, added ${esc(when(x.addedAt))}</div></td><td class="r"><button class="btn small" data-portal-act="room-file" data-room="${esc(r.id)}" data-id="${esc(x.id)}" data-name="${esc(x.filename)}" aria-label="Download ${esc(x.filename)}">Download</button></td></tr>`).join('')}</tbody></table>`).join('') : '<p class="muted">No files yet.</p>'}</section>`).join('');
 

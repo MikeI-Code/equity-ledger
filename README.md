@@ -247,6 +247,7 @@ npm run build
 - [DOCUMENT-AI.md](DOCUMENT-AI.md): turning on AI reading of uploaded documents, and what is sent.
 - [PORTAL.md](PORTAL.md): the holder portal, what holders and investors may see (value view, cap table level,
   downloads, beneficiaries), its environment variables and security decisions.
+- [NOTICES.md](NOTICES.md): emails to holders and the team, announcements and scheduled reports.
 - [SIGNING.md](SIGNING.md): deploying SignuDoc and connecting it for e-signatures.
 - [`deploy/ibm/`](deploy/ibm/): an example single-server setup (Ubuntu, Postgres, Tailscale-only
   access). Put your own SSH public key in `cloud-init.yaml` before you use it.

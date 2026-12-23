@@ -15,7 +15,7 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg
 const ID = '[A-Za-z0-9_-]{1,80}';
 const ROUTES = [
   ['GET', /^\/me$/],
-  ['POST', /^\/(login|logout|invite\/inspect|invite\/accept|password\/forgot|password\/reset|2fa\/email\/start|2fa\/email\/enable|2fa\/start|2fa\/enable|2fa\/disable|requests)$/],
+  ['POST', /^\/(login|logout|invite\/inspect|invite\/accept|password\/forgot|password\/reset|2fa\/email\/start|2fa\/email\/enable|2fa\/start|2fa\/enable|2fa\/disable|requests|notices\/choices)$/],
   ['POST', new RegExp(`^/requests/${ID}/(cancel|payment)$`)],
   ['POST', /^\/requests\/quote$/],
   ['POST', new RegExp(`^/offers/${ID}$`)],

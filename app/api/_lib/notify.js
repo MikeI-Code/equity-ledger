@@ -63,6 +63,9 @@ export function createNotifier(env = process.env, { send, holdMs = HOLD_MS, log 
       const [subject, text] = REMINDERS[kind]({ date: about.date, who: oneLine(about.who, 100) || 'Someone', company: oneLine(about.company, 100) || 'the company', link: about.link, app });
       await deliver({ to, subject, text: text + '\n' });
     },
+    // for the notices (notices/job.js), which write their own text; rejects when the email did not go
+    send: (to, subject, text) => deliver({ to, subject, text: text + '\n' }),
+    links: { app, portal },
     flush: () => Promise.all([...held.keys()].map(flushOne)),
   };
 }
