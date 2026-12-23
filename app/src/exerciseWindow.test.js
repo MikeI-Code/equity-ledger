@@ -111,14 +111,17 @@ const snapshot = holderSnapshot(gone, 'ada', '2025-02-01');
 await store.put('snapshots', 'ada', { holderId: 'ada', publishedAt: 1, snapshot }, { holderId: 'ada' });
 const session = { holderId: 'ada' };
 const noon = (/** @type {string} */ day) => Date.parse(day + 'T12:00:00');
-const first = await createExerciseRequest(store, session, { grantId: 'g', shares: 5, note: '' }, noon('2025-04-01'));
+const onTime = noon('2025-04-01');
+const first = await createExerciseRequest(store, session, { grantId: 'g', shares: 5, note: '' }, onTime);
+const approved = { decision: 'approved', note: '', ledgerEntryId: '' };
+const declined = { ...approved, decision: 'declined' };
 assert(first.status === 'pending', 'a request on the last day is taken');
 const refused = (/** @type {Promise<unknown>} */ p) => p.then(() => '', (e) => e.code);
 assert(await refused(createExerciseRequest(store, session, { grantId: 'g', shares: 5, note: '' }, noon('2025-04-02')))
   === 'window_closed', 'a request one day late is refused although the snapshot is older');
-assert(await refused(decideRequest(store, first.id, { decision: 'approved', note: '', ledgerEntryId: '' }, noon('2025-04-02')))
+assert(await refused(decideRequest(store, first.id, approved, noon('2025-04-02')))
   === 'window_closed', 'and so is approving it late');
-assert((await decideRequest(store, first.id, { decision: 'declined', note: '', ledgerEntryId: '' }, noon('2025-04-02'))).status === 'declined',
+assert((await decideRequest(store, first.id, declined, noon('2025-04-02'))).status === 'declined',
   'declining still works');
 
 // ---------- assistant drafts ----------
