@@ -53,6 +53,30 @@ for (const act of ['cs-withdraw', 'cs-del']) {
   assert(act === 'cs-del' ? !consent : consent?.withdrawn, `${act} acts on the company as it is now`);
 }
 
+// ---------- a SAFE conversion is removed and corrected as one ----------
+const safe = { id: 's', type: 'safe', date: '2024-01-01', holderId: 'ada', amount: 100, label: 'SAFE-1' };
+const converted = company({ ledger: [
+  safe,
+  tx('i', 'issue', '2024-06-01', { holderId: 'ada', classId: 'seed', shares: 100, price: 1, safeId: 's' }),
+  tx('c', 'safe_convert', '2024-06-01', { safeId: 's', shares: 100 }),
+] });
+const added = () => app.data().ledger.slice(converted.ledger.length);
+app.load(converted);
+app.show('#/ledger');
+app.answer('entered in error');
+await app.click({ corr: 'void', id: 'c' });
+assert(added().map((/** @type {any} */ e) => `${e.action}:${e.targetId}`).join() === 'void:i,void:c',
+  'Remove on one half voids both');
+app.load(converted);
+app.show('#/ledger');
+await app.click({ act: 'undo' });
+assert(added().length === 2, 'Undo takes both back');
+app.load(converted);
+app.show('#/ledger');
+await app.submit({ corrForm: '', id: 'c' }, { date: '2024-07-01', shares: '90', reason: 'typo' });
+assert(added().map((/** @type {any} */ e) => `${e.targetId}:${e.entry.date}:${e.entry.shares}`).join()
+  === 'c:2024-07-01:90,i:2024-07-01:90', 'a corrected date or number of shares is applied to both halves');
+
 // ---------- figures typed for one company are not kept ----------
 await fresh('compliance');
 comp.totalAssets = 987654321;

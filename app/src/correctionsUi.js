@@ -180,6 +180,25 @@ const asItStands = (/** @type {Data} */ data, /** @type {string} */ id) => {
   return original && { ...original, ...change?.entry };
 };
 
+// A SAFE conversion and its shares agree on date and number, so a change to one is made to the other as well.
+// Where one conversion issued several certificates, a new number of shares cannot be shared out here.
+/** @type {(ctx: Context, id: string, next: Entry, reason: string) => Entry[]} */
+function partnerCorrections(ctx, id, next, reason) {
+  const data = ctx.data();
+  const before = /** @type {Entry} */ (asItStands(data, id));
+  const others = conversionPartners(data, id).filter((other) => other !== id);
+  const moved = {
+    ...(next.date === before.date ? {} : { date: next.date }),
+    ...(next.shares === before.shares || others.length > 1 ? {} : { shares: next.shares }),
+  };
+  if (!Object.keys(moved).length) return [];
+  return others.map((other) => {
+    const entry = { ...asItStands(data, other), ...moved };
+    delete entry.correctedBy;
+    return correction(ctx.user(), other, 'replace', reason, entry);
+  });
+}
+
 /** @type {(ctx: Context, form: HTMLFormElement) => void} */
 function submitReplacement(ctx, form) {
   const data = ctx.data();
@@ -193,10 +212,10 @@ function submitReplacement(ctx, form) {
   };
   if (!next) return say('Change at least one value.');
   if (!reason) return say('Say why this entry is being corrected.');
-  const entry = correction(ctx.user(), id, 'replace', reason, next);
-  const problems = previewEntries(data, [entry]);
+  const entries = [correction(ctx.user(), id, 'replace', reason, next), ...partnerCorrections(ctx, id, next, reason)];
+  const problems = previewEntries(data, entries);
   if (problems.length) return say(problems.map((p) => p.message).join(' '));
-  data.ledger.push(entry);
+  data.ledger.push(...entries);
   closeOverlays();
   ctx.save();
   return ctx.render();

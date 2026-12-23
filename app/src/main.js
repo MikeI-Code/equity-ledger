@@ -64,7 +64,10 @@ function sure(message, o = {}) {
 const alert = (m) => toast(m, 'error');
 let user = null; // set by render() once initStore() has picked local or server mode
 let data = null;
-const ui = { expanded: new Set(), asOf: today(), roundForm: { preMoney: 20000000, investment: 5000000, targetPoolPct: 10, includeSafes: true, className: 'Series A Preferred', investor: 'New Lead Investor' }, exit: 50000000, fmv: { discountRate: 25, dlom: 30, scenarios: [{ name: 'Low exit', exitValue: 20000000, probability: 30, years: 4 }, { name: 'Base exit', exitValue: 80000000, probability: 50, years: 5 }, { name: 'High exit', exitValue: 250000000, probability: 20, years: 6 }] } };
+// figures typed or picked while looking at one company; another company starts from these again
+const modelInputs = () => ({ asOf: today(), roundForm: { preMoney: 20000000, investment: 5000000, targetPoolPct: 10, includeSafes: true, className: 'Series A Preferred', investor: 'New Lead Investor' }, exit: 50000000, fmv: { discountRate: 25, dlom: 30, scenarios: [{ name: 'Low exit', exitValue: 20000000, probability: 30, years: 4 }, { name: 'Base exit', exitValue: 80000000, probability: 50, years: 5 }, { name: 'High exit', exitValue: 250000000, probability: 20, years: 6 }] } });
+const ui = { expanded: new Set(), ...modelInputs() };
+function forgetTyped() { features.reset(); Object.assign(ui, modelInputs(), { safeModel: undefined }); }
 
 function today() { return todayLocal(); }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1860,7 +1863,7 @@ app.addEventListener('click', async (ev) => {
   if (act.startsWith('val-') && await handleValuationAct(act, b, valCtx())) return;
   const featureAction = features.action(act);
   if (featureAction) return featureAction(b, ev);
-  if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { features.reset(); resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render(); }); }
+  if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { forgetTyped(); resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render(); }); }
   else if (act === 'menu') { const side = document.getElementById('side'); const open = side?.classList.toggle('open'); app.querySelector('.menu')?.setAttribute('aria-expanded', String(!!open)); if (open) side.querySelector('a.on, a')?.focus(); }
   else if (act === 'dash-custom') { const hidden = new Set(data.dashboard?.hidden || []); openDrawer({ title: 'Customize the overview', root: app, sticky: true, html: `<p class="muted">Choose what the overview shows. Changes apply straight away and are saved with the company.</p><div class="stack">${DASH_WIDGETS.map(([k, l]) => `<label class="check"><input type="checkbox" data-dashw="${k}" ${hidden.has(k) ? '' : 'checked'}> ${l}</label>`).join('')}</div>` }); }
   else if (act === 'sample') { data = sampleCompany(); save(); go('dashboard'); render(); }
@@ -2019,7 +2022,7 @@ app.addEventListener('change', (ev) => {
       data: () => data,
       user: () => user.email,
       replace: (d) => { data = d; save(); render(); },
-      reopen: () => { go('dashboard'); render(); },
+      reopen: () => { forgetTyped(); go('dashboard'); render(); },
     })).catch(e => alert(e.message));
   }
   const f = ev.target.closest('form');
@@ -2398,7 +2401,7 @@ function startOcfImport(pending = null) {
   if (!user || !data) return;
   openOcfImport({
     data, user, canWrite: storeCanWrite(), serverMode: serverMode(),
-    newCompany: async (name, co) => { await storeCreateCompany(name, co); resetAccountUi(); portalLoaded = null; ui.expanded.clear(); go('dashboard'); render(); },
+    newCompany: async (name, co) => { await storeCreateCompany(name, co); forgetTyped(); resetAccountUi(); portalLoaded = null; ui.expanded.clear(); go('dashboard'); render(); },
     merge: async (draft, meta) => {
       applyDraftToData(data, draft, meta, { by: user.email, format: meta.format });
       save(); render();
@@ -2581,5 +2584,5 @@ setHotkeys({
   chords: { g: Object.fromEntries(Object.entries(GO_KEYS).map(([p, k]) => [k, () => { if (user && data) go(p); }])) },
 });
 
-installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { features.reset(); resetDealRooms(); resetValuationUi(); resetPackagesUi(); portalLoaded = null; ui.expanded.clear(); uploads.key = null; } });
+installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { forgetTyped(); resetDealRooms(); resetValuationUi(); resetPackagesUi(); portalLoaded = null; ui.expanded.clear(); uploads.key = null; } });
 initStore().then((mode) => { if (mode === 'server') installSyncBar(render); }).finally(render);

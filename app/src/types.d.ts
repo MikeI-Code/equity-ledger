@@ -343,6 +343,11 @@ export interface HolderMergeEntry extends EntryBase {
   fromId: string;
   toId: string;
   fromName: string;
+  /** What undoing the merge needs. Older merges have none of these. */
+  removed?: Stakeholder;
+  copied?: Partial<Stakeholder>;
+  movedPromised?: string[];
+  movedRows?: { setId: string; row: DraftRow }[];
 }
 
 /**

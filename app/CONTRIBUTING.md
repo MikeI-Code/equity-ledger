@@ -34,6 +34,9 @@ page lights up), navigation entries, click actions (`data-act`), form handlers (
 app-wide `click`, `change` and `input` listeners, and command palette entries. Registering the same key twice
 throws.
 
+If a feature keeps anything typed or picked between redraws (a module variable, a draft), give it a `reset`: it is
+called when another company is opened and on sign out, so that one company's figures never reach the next.
+
 A module gets the app only through the context (`src/pageContext.d.ts`). Do not import `main.js`. If you need
 something new from it, add it to the context in `main.js` and to the type.
 

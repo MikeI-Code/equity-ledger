@@ -135,8 +135,9 @@ function reserveProblems(before, after) {
   const issues = (/** @type {Data} */ data) => new Map(effectiveLedger(data).filter((e) => e.type === 'issue')
     .map((e) => [e.id, `${e.classId}:${e.shares}:${e.poolId || ''}`]));
   const old = issues(before.data);
+  const now = issues(after.data);
   const changed = new Set(effectiveLedger(after.data)
-    .filter((e) => e.type === 'issue' && issues(after.data).get(e.id) !== old.get(e.id)).map((e) => e.classId));
+    .filter((e) => e.type === 'issue' && now.get(e.id) !== old.get(e.id)).map((e) => e.classId));
   const out = [];
   for (const cls of after.data.classes || []) {
     if (!changed.has(cls.id) || !Number.isFinite(Number(cls.authorized))) continue;

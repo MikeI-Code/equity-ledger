@@ -52,6 +52,7 @@ const EMAIL = 'ada@example.test';
  * @property {(event: ChangeEvent) => Promise<FakeElement>} change resolves to the form the event came from
  * @property {(target: { name: string, value: string }) => Promise<void>} input an input event, as from a slider
  * @property {() => string[]} toasts the HTML of every message shown so far
+ * @property {(text: string) => void} answer the text typed into the next questions that ask for some
  * @property {() => any} data the saved company file
  * @property {(next: unknown) => void} load
  */
@@ -292,6 +293,8 @@ async function answerDialogs(body) {
     await new Promise((resolve) => setImmediate(resolve));
     const layer = body.children.find((child) => child.className.includes('confirm-layer'));
     if (!layer) continue;
+    // what a test wants typed into a question that asks for text
+    if (body.dataset.answer) Reflect.set(layer.querySelector('input') || {}, 'value', body.dataset.answer);
     body.children.splice(body.children.indexOf(layer), 1);
     for (const handler of layer.querySelector('form')?.listeners.submit || []) {
       handler({ preventDefault() {}, stopPropagation() {} });
@@ -388,6 +391,9 @@ export async function bootApp(company) {
     change,
     input,
     toasts,
+    answer: (/** @type {string} */ text) => {
+      body.dataset.answer = text;
+    },
     data: () => JSON.parse(localStorage.getItem(dataKey) || 'null'),
     load: (/** @type {unknown} */ next) => localStorage.setItem(dataKey, JSON.stringify(next)),
   };

@@ -42,6 +42,12 @@ assert(codes(issued, (d) => { d.fmvs = []; }).includes('history_rewritten'), 'no
 assert(!codes(issued, (d) => d.fmvs.push({ id: 'h', date: '2025-01-01', value: 9 })), 'a later value can be added');
 assert(!codes(issued, (d) => { d.classes[2].name = 'Series A'; }), 'a class with its own prefix can be renamed');
 assert(!codes(issued, (d) => { d.classes[0].authorized = 2000; }), 'authorized shares can be raised');
+const planOnly = company({ ledger: [
+  tx('p', 'pool', '2024-01-01', { poolId: 'plan', shares: 100 }),
+  tx('g', 'grant', '2024-01-02', { holderId: 'ada', poolId: 'plan', shares: 10, strike: 1, label: 'ES-1' }),
+] });
+assert(codes(planOnly, (d) => { d.classes[0].kind = 'preferred'; }) === 'class_in_use',
+  'a class used only through a plan keeps its kind');
 const unpriced = clone(issued);
 unpriced.fmvs = [];
 assert(!codes(unpriced, (d) => d.fmvs.push({ id: 'h', date: '2024-01-01', value: 2 })),

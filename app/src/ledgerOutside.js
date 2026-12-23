@@ -37,7 +37,10 @@ function authorizedFieldProblems(previous, next) {
 /** @type {(previous: Data, next: Data, state: State) => Problem[]} */
 function frozenProblems(previous, next, state) {
   const out = [];
-  const used = new Set([...state.allCerts, ...state.grants].map((x) => x.classId));
+  // options name only their plan, so a plan that has granted puts its class in use
+  const granting = new Set(state.grants.map((g) => g.poolId));
+  const used = new Set([...state.allCerts, ...state.grants].map((x) => x.classId)
+    .concat(state.pools.filter((p) => granting.has(p.id)).map((p) => p.classId)));
   for (const old of previous.classes || []) {
     const now = (next.classes || []).find((/** @type {Row} */ c) => c.id === old.id);
     if (now && now.kind !== old.kind && used.has(old.id)) {
