@@ -2,7 +2,8 @@
 // "What if" pages: saved scenarios (a sale or a priced round, recomputed from the latest ledger and compared
 // side by side), the round modeller and the exit payout.
 import { capTable, deriveState, modelRound, proRataRights, runScenario, uid, waterfall } from './model.js';
-import { roundPrice } from './money.js';
+import { checkSave } from './ledgerCheck.js';
+import { closedRound, needsPlan } from './roundClose.js';
 
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
@@ -435,62 +436,26 @@ function waterfallView(ctx) {
  * @param {PageContext} ctx
  */
 async function onApplyRound(ctx) {
-  const { addTx, go, price, sure, today, ui } = ctx;
-  const { st, f, r } = modelled(ctx);
-  if (!(await sure(`Close the round at ${price(r.price)} per share?`))) return;
-  // read only now: the company may have been reloaded while the question was open
+  const { alert, go, num, price, sure, today, ui } = ctx;
+  const asked = modelled(ctx).r;
+  const plan = needsPlan(ctx.data, asked)
+    ? ` There is no equity plan yet, so one is created for the ${num(asked.poolAdd)}-share pool top-up.`
+    : '';
+  if (!(await sure(`Close the round at ${price(asked.price)} per share?${plan}`))) return;
+  // worked out again: the company may have been reloaded while the question was open
   const { data } = ctx;
-  const seniority = Math.max(0, ...data.classes.map((c) => c.seniority || 0)) + 1;
-  const authorized = r.newShares + r.safes.reduce((a, s) => a + s.shares, 0);
-  const cls = {
-    id: uid('cls'),
-    name: f.className,
-    kind: /** @type {const} */ ('preferred'),
-    authorized,
-    issuePrice: roundPrice(r.price),
-    liqPref: 1,
-    participating: false,
-    participationCap: 0,
-    seniority,
-    conversionRatio: 1,
-  };
-  data.classes.push(cls);
-  const investorId = leadInvestor(ctx, f.investor);
-  const date = today();
-  if (r.poolAdd > 0) {
-    addTx({ type: 'pool', date, poolId: data.pools[0].id, shares: r.poolAdd, note: f.className + ' pool top-up' });
+  const { st, f, r } = modelled(ctx);
+  const next = closedRound(data, { st, f, r, date: today(), by: ctx.user.email });
+  const problems = checkSave(data, next);
+  if (problems.length) {
+    alert('The round was not recorded. ' + problems.map((p) => p.message).join(' '));
+    return;
   }
-  const issue = (/** @type {string} */ holderId, /** @type {number} */ shares, /** @type {object} */ rest) =>
-    addTx({ type: 'issue', date, holderId, classId: cls.id, shares, ...rest });
-  // a SAFE that converts into no shares records nothing: the server refuses an entry of zero shares
-  for (const s of r.safes.filter((row) => row.shares > 0)) {
-    issue(s.safe.holderId, s.shares, { price: roundPrice(s.price), source: 'SAFE conversion', safeId: s.safe.id });
-    addTx({ type: 'safe_convert', date, safeId: s.safe.id, shares: s.shares });
-  }
-  const pr = proRataRights(data, st, r);
-  const take = !!(f.proRataTake && pr.rows.length);
-  if (take) {
-    for (const x of pr.rows.filter((row) => row.maxShares > 0)) {
-      issue(x.holderId, x.maxShares, { price: roundPrice(r.price), note: f.className + ' (pro-rata)' });
-    }
-  }
-  const leadShares = take ? pr.leadShares : r.newShares;
-  if (leadShares > 0) issue(investorId, leadShares, { price: roundPrice(r.price), note: f.className });
+  Object.assign(data, { classes: next.classes, stakeholders: next.stakeholders, pools: next.pools });
+  data.ledger.push(...next.ledger.slice(data.ledger.length));
+  ctx.save();
   ui.asOf = today();
   go('captable');
-}
-
-/**
- * @param {PageContext} ctx
- * @param {string} name
- * @returns {string} the id of the stakeholder of that name, added if there is none
- */
-function leadInvestor(ctx, name) {
-  const found = ctx.data.stakeholders.find((s) => s.name === name);
-  if (found) return found.id;
-  const investor = { id: uid('sh'), name, type: 'entity', relationship: 'investor', email: '' };
-  ctx.data.stakeholders.push(/** @type {import('./types.js').Stakeholder} */ (investor));
-  return investor.id;
 }
 
 /**

@@ -7,8 +7,9 @@ import { toOCF } from './ocf.js';
 import { applyDraftToData } from './pendingImport.js';
 import { approveRequest } from './portalAdmin.js';
 import {
-  sampleCompany, emptyCompany, normalizeData, modelRound, proRataRights, deriveState, todayLocal, uid,
+  sampleCompany, emptyCompany, normalizeData, modelRound, deriveState, todayLocal,
 } from './model.js';
+import { closedRound } from './roundClose.js';
 
 let failed = 0;
 const assert = (/** @type {unknown} */ c, /** @type {string} */ m) => {
@@ -44,29 +45,13 @@ accepted(sample, after, 'an OCF merge into a company with records is accepted');
 
 // ---------- closing a round, as scenarioPages.js writes it ----------
 for (const proRataTake of [false, true]) {
-  const data = structuredClone(sample);
-  const state = deriveState(data);
-  const round = modelRound(data, state, { preMoney: 2e7, investment: 5e6, targetPoolPct: 0.1, includeSafes: true });
-  const cls = {
-    id: 'cls_round', name: 'Series A Preferred', kind: 'preferred', issuePrice: round.price,
-    authorized: round.newShares + round.safes.reduce((a, s) => a + s.shares, 0),
-  };
-  data.classes.push(cls);
-  data.stakeholders.push({ id: 'sh_lead', name: 'New Lead Example', type: 'entity', relationship: 'investor' });
-  const date = todayLocal();
-  const add = (/** @type {object} */ entry) => data.ledger.push({ id: uid('tx'), date, ...entry });
-  if (round.poolAdd > 0) add({ type: 'pool', poolId: data.pools[0].id, shares: round.poolAdd });
-  for (const s of round.safes.filter((x) => x.shares > 0)) {
-    add({ type: 'issue', holderId: s.safe.holderId, classId: cls.id, shares: s.shares, price: s.price });
-    add({ type: 'safe_convert', safeId: s.safe.id, shares: s.shares });
-  }
-  const rights = proRataRights(data, state, round);
-  const take = proRataTake && rights.rows.length;
-  for (const x of take ? rights.rows.filter((r) => r.maxShares > 0) : []) {
-    add({ type: 'issue', holderId: x.holderId, classId: cls.id, shares: x.maxShares, price: round.price });
-  }
-  add({ type: 'issue', holderId: 'sh_lead', classId: cls.id, shares: take ? rights.leadShares : round.newShares });
-  accepted(sample, data, `closing a round${proRataTake ? ' with pro-rata' : ''} is accepted`);
+  const state = deriveState(sample);
+  const round = modelRound(sample, state, { preMoney: 2e7, investment: 5e6, targetPoolPct: 0.1, includeSafes: true });
+  const form = { proRataTake, className: 'Series A Preferred', investor: 'New Lead Example' };
+  const closed = closedRound(sample, {
+    st: state, f: /** @type {any} */ (form), r: round, date: todayLocal(), by: 'owner@example.test',
+  });
+  accepted(sample, closed, `closing a round${proRataTake ? ' with pro-rata' : ''} is accepted`);
 }
 
 // ---------- a portal approval while the app reloads its copy ----------
