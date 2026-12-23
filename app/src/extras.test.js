@@ -53,7 +53,7 @@ L.ledger.push({ id: 'tx_tr', type: 'transfer', date: '2025-01-10', certId: cert1
 const T2 = toOCF(L)['Transactions.ocf.json'].items; const c2 = (t) => T2.filter(x => x.object_type === t).length;
 const ids = new Set(T2.map(x => x.security_id));
 assert(c2('TX_STOCK_TRANSFER') === 1 && T2.find(x => x.object_type === 'TX_STOCK_TRANSFER').balance_security_id, 'transfer with balance security');
-assert(c2('TX_EQUITY_COMPENSATION_EXERCISE') === 1 && c2('TX_EQUITY_COMPENSATION_CANCELLATION') === 1, 'exercise and cancellation');
+assert(c2('TX_EQUITY_COMPENSATION_EXERCISE') === 1 && c2('TX_EQUITY_COMPENSATION_CANCELLATION') === 2, 'exercise, cancellation and the lapse after the window');
 const conv = T2.find(x => x.object_type === 'TX_CONVERTIBLE_CONVERSION');
 assert(conv && conv.resulting_security_ids.every(i => ids.has(i)), 'conversion resolves to an issued security');
 assert(T2.filter(x => x.resulting_security_ids).every(x => x.resulting_security_ids.every(i => ids.has(i) || i === ('sec_' + cert1.id + '_r') || x.object_type === 'TX_STOCK_TRANSFER')), 'every resulting security id has an issuance');
