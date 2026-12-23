@@ -7,10 +7,15 @@ import { loadKeys } from '../accounts/datakey.js';
 import { offerContext } from './offerRoutes.js';
 import { createStore } from './store.js';
 import {
-  adminCancel, complete, confirmPayment, createRequest, decide, holderCancel, holderExercise, quoteRequest, reopen,
+  adminCancel, complete, confirmPayment, createRequest, decide, holderCancel, holderExercise,
+  quoteRequest, reopen,
   reportPayment, sweepRequests,
 } from './requests.js';
 import { PortalError } from './service.js';
+
+/** A row as its holder is answered: without who decided it, or the confirmations and reports that were set aside. */
+const forHolder = (/** @type {Row} */ row) => Object.fromEntries(
+  Object.entries(row).filter(([key]) => key !== 'undone' && key !== 'decidedBy'));
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('./offerRoutes.js').Server} Server */
@@ -67,7 +72,7 @@ export async function adminRequestRoute(server, path, method, body, by) {
   const context = await required(server);
   if (action === 'confirm') return confirmPayment(context, id, body, by);
   const run = action === 'complete' ? complete : action === 'reopen' ? reopen : adminCancel;
-  return { request: await run(context, id, body) };
+  return { request: await run(context, id, body, by) };
 }
 
 /** Whether a stored request went through the checked flow. */
@@ -80,9 +85,10 @@ const isTracked = async (/** @type {Server} */ server, /** @type {string} */ id)
  * @param {Server} server
  * @param {string} id
  * @param {Row} body
+ * @param {string} by who is asking
  */
-export async function decideTracked(server, id, body) {
-  return await isTracked(server, id) ? decide(await required(server), id, body) : null;
+export async function decideTracked(server, id, body, by) {
+  return await isTracked(server, id) ? decide(await required(server), id, body, by) : null;
 }
 
 /**
@@ -97,14 +103,14 @@ export async function holderRequestRoute(server, session, path, body) {
   if (path === '/requests/quote') return { quote: await quoteRequest(await required(server), session, body) };
   if (path === '/requests') {
     const context = await requestContext(server);
-    if (context) return { request: await createRequest(context, session, body) };
+    if (context) return { request: forHolder(await createRequest(context, session, body)) };
     if (body.kind === 'cashout') await required(server);
     return null;
   }
   const match = path.match(/^\/requests\/([A-Za-z0-9_.:-]{1,80})\/(cancel|payment)$/);
   if (!match || !await isTracked(server, match[1])) return null;
   const run = match[2] === 'cancel' ? holderCancel : reportPayment;
-  return { request: await run(await required(server), session, match[1], body) };
+  return { request: forHolder(await run(await required(server), session, match[1], body)) };
 }
 
 /**

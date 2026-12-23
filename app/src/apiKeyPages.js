@@ -67,7 +67,8 @@ function form() {
   const boxes = AREA_IDS.map((id) => checkbox(KEY, 'area', esc(AREAS[id].label), { value: id })).join('');
   return `<form class="grid-form" data-form="api-key">
     ${input(KEY, 'name', 'Name', { attrs: 'required maxlength="80"', hint: 'the system it is for' })}
-    <fieldset><legend>May read</legend>${boxes}</fieldset>
+    <fieldset><legend>May read</legend>${boxes}
+      <p class="muted">Without Valuation, reports and transactions leave out fair market values.</p></fieldset>
     ${input(KEY, 'departments', 'Only these departments', { hint: 'optional, comma separated' })}
     ${input(KEY, 'costCenters', 'Only these cost centres', { hint: 'optional, comma separated' })}
     ${input(KEY, 'days', 'Expires after (days)', { type: 'number', value: 90, attrs: 'min="1" max="365"' })}

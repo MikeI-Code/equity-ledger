@@ -19,6 +19,19 @@ const levelOf = (element) => ({
   restart: child(element, 'w:lvlRestart') ? Number(val(element, 'w:lvlRestart')) : null,
 });
 
+// A file says where its lists start, and the label grows with the number: a start of a thousand million would take all
+// the memory there is, and Infinity would never end. These are far past any clause a document has.
+const MAX_ROMAN = 3999;
+const MAX_LETTER = 26 * 30;
+const MAX_LABEL_TEXT = 100;
+/** Word lists have nine levels. */
+const LEVELS = 9;
+const isLevel = (/** @type {number} */ n) => Number.isInteger(n) && n >= 0 && n < LEVELS;
+const bounded = (/** @type {number} */ n, /** @type {number} */ most, /** @type {string} */ format) => {
+  if (!(n <= most && n >= 0)) throw new Error(`${format} past ${most}`);
+  return n;
+};
+
 /** @type {(n: number) => string} */
 function roman(n) {
   let out = '';
@@ -40,10 +53,10 @@ const letter = (/** @type {number} */ n) =>
 const FORMATS = {
   decimal: String,
   decimalZero: (n) => String(n).padStart(2, '0'),
-  lowerLetter: letter,
-  upperLetter: (n) => letter(n).toUpperCase(),
-  lowerRoman: roman,
-  upperRoman: (n) => roman(n).toUpperCase(),
+  lowerLetter: (n) => letter(bounded(n, MAX_LETTER, 'lowerLetter')),
+  upperLetter: (n) => letter(bounded(n, MAX_LETTER, 'upperLetter')).toUpperCase(),
+  lowerRoman: (n) => roman(bounded(n, MAX_ROMAN, 'lowerRoman')),
+  upperRoman: (n) => roman(bounded(n, MAX_ROMAN, 'upperRoman')).toUpperCase(),
   none: () => '',
 };
 
@@ -73,13 +86,15 @@ export function numberer(numbering, styleNumId) {
     return linked && seen < 3 ? resolve(linked, seen + 1) : { id, abstract };
   };
   /** @type {(numId: string, abstract: XmlElement) => Level[]} */
-  const levels = (numId, abstract) => {
+  const readLevels = (numId, abstract) => {
     const found = children(abstract, 'w:lvl').reduce((all, lvl) => {
-      all[Number(lvl.attrs['w:ilvl'])] = levelOf(lvl);
+      const index = Number(lvl.attrs['w:ilvl']);
+      if (isLevel(index)) all[index] = levelOf(lvl);
       return all;
     }, /** @type {Level[]} */ ([]));
     for (const override of children(/** @type {XmlElement} */ (nums.get(numId)), 'w:lvlOverride')) {
       const index = Number(override.attrs['w:ilvl']);
+      if (!isLevel(index)) continue;
       const own = child(override, 'w:lvl');
       if (own) found[index] = levelOf(own);
       const start = val(override, 'w:startOverride');
@@ -87,17 +102,28 @@ export function numberer(numbering, styleNumId) {
     }
     return found;
   };
+  // worked out once for each list, not again for each of its paragraphs
+  /** @type {Map<string, { all: Level[], overrides: boolean }>} */
+  const known = new Map();
+  const listOf = (/** @type {string} */ numId, /** @type {XmlElement} */ abstract) => {
+    let found = known.get(numId);
+    if (!found) {
+      const overrides = children(/** @type {XmlElement} */ (nums.get(numId)), 'w:lvlOverride')
+        .some((o) => child(o, 'w:startOverride'));
+      found = { all: readLevels(numId, abstract), overrides };
+      known.set(numId, found);
+    }
+    return found;
+  };
 
   return (numId, level) => {
     const list = resolve(numId);
     if (!list) return null;
-    const all = levels(numId, list.abstract);
+    const { all, overrides } = listOf(numId, list.abstract);
     const current = all[level];
     if (!current) return null;
     const counts = counters.get(list.id) || [];
     counters.set(list.id, counts);
-    const overrides = children(/** @type {XmlElement} */ (nums.get(numId)), 'w:lvlOverride')
-      .some((o) => child(o, 'w:startOverride'));
     if (overrides && !restarted.has(numId)) {
       restarted.add(numId);
       counts.length = level;
@@ -109,6 +135,7 @@ export function numberer(numbering, styleNumId) {
       if (restart !== 0 && (restart == null || level < restart)) counts[deeper] = undefined;
     }
     if (current.format === 'bullet') return { label: '•', bullet: true };
+    if (current.text.length > MAX_LABEL_TEXT) throw new Error('a very long label');
     const label = current.text.replace(/%([1-9])/g, (_, digit) => {
       const index = Number(digit) - 1;
       const of = all[index] || current;

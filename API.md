@@ -35,6 +35,10 @@ All answers are JSON. Errors are `{ "error": { "code", "message" } }`.
 
 "Whole record" means Cap table, People, Awards, Exercises and Fundraising together, with no department limit.
 
+Fair market values also need the Valuation permission. Without it the 409A value history report is refused and not
+listed, the exercise report comes without its value and spread columns, and net exercise entries in `/transactions`
+come without the value they were done at. The number of shares withheld is still shown.
+
 A key limited to departments gets only its own people, and totals over those people only.
 
 `asOf`, `from` and `to` are dates written `YYYY-MM-DD`. `limit` is 1 to 1,000 (default 200).

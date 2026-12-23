@@ -11,6 +11,7 @@ import { emitEvent } from '../events.js';
 import { companyDocuments } from './companyDocuments.js';
 import { sha256 } from './crypto.js';
 import { canMove, requestKind } from './requestStates.js';
+import { actor } from './requests.js';
 import { PortalError, inScope } from './service.js';
 
 /** @typedef {Record<string, any>} Row */
@@ -224,6 +225,33 @@ export async function adminOffers(ctx) {
     } else waiting.push({ ...row, entryId: answerEntryId(row) });
   }
   return { signing: ctx.signingOn, answers: waiting };
+}
+
+/**
+ * The company turns down a waiting answer instead of recording it. Its units are no longer held.
+ * @param {OfferContext} ctx
+ * @param {string} grantId
+ * @param {string} by
+ * @returns {Promise<{ ok: true }>}
+ */
+export async function rejectAnswer(ctx, grantId, by) {
+  const row = await ctx.store.get('requests', rowKey(ctx, grantId));
+  if (!row || !inScope(row, { companyId: ctx.companyId })) {
+    throw new PortalError(404, 'not_found', 'That answer was not found.');
+  }
+  const award = offerableAwards(stateOf(ctx)).find((g) => g.id === grantId);
+  const waiting = row.status === 'pending' && !settled(ctx, award, row);
+  const next = { ...row, status: 'cancelled', decidedAt: ctx.now, decidedBy: by };
+  if (!waiting || !await ctx.store.replaceIf('requests', row.id, row, next, { holderId: row.holderId })) {
+    throw new PortalError(409, 'not_pending', 'This answer is no longer waiting. Reload and look again.');
+  }
+  const { userId, via } = actor(by);
+  await ctx.company?.accounts.addAudit({
+    companyId: ctx.companyId, userId, action: 'offer.answer_rejected', at: ctx.now,
+    detail: { grantId, requestId: row.id, ...(via ? { via } : {}) },
+  });
+  await sweepExpiredOffers(ctx);
+  return { ok: true };
 }
 
 /**

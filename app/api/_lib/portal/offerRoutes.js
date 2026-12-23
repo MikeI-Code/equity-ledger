@@ -4,7 +4,7 @@ import { normalizeData } from '../../../src/model.js';
 import { decryptJson } from '../accounts/datakey.js';
 import { portalRefreshEnvelope } from '../bridge.js';
 import { createSigningStore, signingServerMode } from '../signing/store.js';
-import { adminOffers, answerOffer, holderOffers, notifyOffers } from './offers.js';
+import { adminOffers, answerOffer, holderOffers, notifyOffers, rejectAnswer } from './offers.js';
 import { PortalError } from './service.js';
 
 /** @typedef {Record<string, any>} Row */
@@ -72,10 +72,13 @@ export async function answerForHolder(server, session, grantId, body) {
  * @param {string} path
  * @param {string} method
  * @param {Row} body
+ * @param {string} by who is asking
  * @returns {Promise<Row | null>} null when the path is not an offer route
  */
-export async function adminOfferRoute(server, path, method, body) {
+export async function adminOfferRoute(server, path, method, body, by) {
   if (path === '/admin/offers' && method === 'GET') return adminOffers(await required(server));
   if (path === '/admin/offers/notify' && method === 'POST') return notifyOffers(await required(server), body);
+  const match = path.match(/^\/admin\/offers\/([A-Za-z0-9_.:-]{1,80})\/reject$/);
+  if (match && method === 'POST') return rejectAnswer(await required(server), match[1], by);
   return null;
 }

@@ -43,6 +43,8 @@ const fail = (/** @type {number} */ status, /** @type {string} */ code, /** @typ
   send(status, { error: { code, message } }, headers)
 );
 const invalid = (/** @type {string} */ message) => new AccountError(400, 'invalid_request', message);
+/** What of each report is a fair market value: the columns named, or '*' when the report is nothing else. */
+const VALUE_COLUMNS = /** @type {Record<string, string[] | '*'>} */ ({ fmv: '*', exercises: ['fmv', 'spread'] });
 const denied = () => new AccountError(403, 'forbidden', 'This key does not include that.');
 
 function day(/** @type {Call} */ c, /** @type {string} */ name, fallback = '') {
@@ -62,6 +64,11 @@ async function companyData(/** @type {Call} */ c) {
 const need = (/** @type {Call} */ c, /** @type {string} */ area) => {
   if (!grants(c.key.access, area, 'view')) throw denied();
 };
+const seesValues = (/** @type {Call} */ c) => grants(c.key.access, 'valuation', 'view');
+/** A copy without any fair market value: a net exercise entry carries the one it was done at. */
+const withoutValues = (/** @type {unknown} */ record) => (
+  JSON.parse(JSON.stringify(record, (key, value) => (key === 'fmv' ? undefined : value)))
+);
 const needWholeRecord = (/** @type {Call} */ c) => {
   if (isScoped(c.key.access)) throw denied();
   for (const area of WHOLE_RECORD) need(c, area);
@@ -94,13 +101,15 @@ async function transactions(/** @type {Call} */ c) {
   const all = /** @type {Row[]} */ (effectiveLedger(await companyData(c)))
     .filter((e) => (!from || e.date >= from) && (!to || e.date <= to))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  return { total: all.length, offset, transactions: all.slice(offset, offset + limit) };
+  const page = all.slice(offset, offset + limit);
+  return { total: all.length, offset, transactions: seesValues(c) ? page : withoutValues(page) };
 }
 
 function reportList(/** @type {Call} */ c) {
   need(c, 'reports');
   needWholeRecord(c);
-  return { reports: REPORTS.map((r) => ({ id: r.id, name: r.name, category: r.category, period: !!r.period })) };
+  const offered = REPORTS.filter((r) => seesValues(c) || VALUE_COLUMNS[r.id] !== '*');
+  return { reports: offered.map((r) => ({ id: r.id, name: r.name, category: r.category, period: !!r.period })) };
 }
 
 async function report(/** @type {Call} */ c, /** @type {string} */ id) {
@@ -108,9 +117,15 @@ async function report(/** @type {Call} */ c, /** @type {string} */ id) {
   needWholeRecord(c);
   const found = REPORTS.find((r) => r.id === id);
   if (!found) throw new AccountError(404, 'not_found', 'No such report.');
+  const values = seesValues(c) ? [] : VALUE_COLUMNS[found.id] || [];
+  if (values === '*') throw denied();
   const options = { asOf: day(c, 'asOf', today(c)), from: day(c, 'from'), to: day(c, 'to') };
   const out = runReport(await companyData(c), found, options);
-  return { id, name: found.name, asOf: options.asOf, columns: out.columns, rows: out.rows };
+  const columns = out.columns.filter((/** @type {string[]} */ [key]) => !values.includes(key));
+  const rows = out.rows.map((/** @type {Row} */ row) => (
+    Object.fromEntries(Object.entries(row).filter(([key]) => !values.includes(key)))
+  ));
+  return { id, name: found.name, asOf: options.asOf, columns, rows };
 }
 
 async function draft(/** @type {Call} */ c) {

@@ -5,6 +5,7 @@
 import { child, children, descendants, textOf } from './officeXml.js';
 import { BODY_PART, readPart } from './docxRead.js';
 import { numberer } from './docxNumbering.js';
+import { MAX_MADE, tooLargeToMake } from './officeZip.js';
 
 /** @typedef {import('./officeXml.js').XmlElement} XmlElement */
 /** @typedef {import('./docxRead.js').Docx} Docx */
@@ -55,8 +56,8 @@ function paragraphProps(props) {
 function styles(root) {
   const byId = new Map((root ? children(root, 'w:style') : []).map((s) => [s.attrs['w:styleId'], s]));
   const fallback = [...byId.values()].find((s) => s.attrs['w:type'] === 'paragraph' && s.attrs['w:default'] === '1');
-  /** @type {(id: string | undefined, depth?: number) => Style} */
-  const resolve = (id, depth = 0) => {
+  /** @type {(id: string | undefined, depth: number) => Style} */
+  const read = (id, depth) => {
     const element = id === undefined ? fallback : byId.get(id);
     if (!element || depth > 10) return {};
     const parent = child(element, 'w:basedOn')?.attrs['w:val'];
@@ -66,6 +67,20 @@ function styles(root) {
       ...paragraphProps(child(element, 'w:pPr')),
       name: child(element, 'w:name')?.attrs['w:val'] || '',
     };
+  };
+  // each style once, however many paragraphs use it
+  /** @type {Map<string | undefined, Style>} */
+  const known = new Map();
+  /** @type {(id: string | undefined, depth?: number) => Style} */
+  const resolve = (id, depth = 0) => {
+    // reached through another style, a long chain is cut off early, so only a style asked for itself is kept
+    if (depth) return read(id, depth);
+    let style = known.get(id);
+    if (!style) {
+      style = read(id, depth);
+      known.set(id, style);
+    }
+    return style;
   };
   return resolve;
 }
@@ -77,8 +92,21 @@ const skip = (/** @type {Context} */ ctx, /** @type {XmlElement} */ element) => 
   for (const t of descendants(element, 'w:t')) ctx.seen.add(t);
 };
 
+/**
+ * The text boxes of a drawing, not those inside another box: writing the outer one reaches them. Taking both would
+ * write a box again for every box around it, twice as often with each level.
+ * @type {(element: XmlElement, found?: XmlElement[]) => XmlElement[]}
+ */
+const textBoxes = (element, found = []) => {
+  for (const node of children(element)) {
+    if (node.name === 'w:txbxContent') found.push(node);
+    else textBoxes(node, found);
+  }
+  return found;
+};
+
 function drawing(/** @type {Context} */ ctx, /** @type {XmlElement} */ element) {
-  const boxes = descendants(element, 'w:txbxContent');
+  const boxes = textBoxes(element);
   if (boxes.length) {
     ctx.boxes.push(...boxes);
     ctx.warnings.add('Text boxes are placed after the paragraph they belong to.');
@@ -277,7 +305,8 @@ function blocksOf(ctx, element) {
   for (const node of children(element)) {
     if (node.name === 'w:p') {
       blocks.push(paragraph(ctx, node));
-      for (const box of ctx.boxes.splice(0)) blocks.push(...blocksOf(ctx, box));
+      // one at a time: spreading a very long list into one call runs out of stack
+      for (const box of ctx.boxes.splice(0)) for (const block of blocksOf(ctx, box)) blocks.push(block);
     } else if (node.name === 'w:tbl') {
       blocks.push({ kind: 'raw', html: table(ctx, node), pageBreak: false });
     } else if (node.name === 'w:sdt' || node.name === 'w:sdtContent' || node.name === 'w:customXml') {
@@ -316,6 +345,7 @@ export function unprintableCharacters(/** @type {string} */ text) {
   return [...found];
 }
 
+const MAX_NOTES = 1000;
 const MARGIN_PART = /^word\/(header|footer)\d*\.xml$/;
 
 /** @type {(ctx: Context, docx: Docx, kind: 'header' | 'footer') => string} */
@@ -343,11 +373,20 @@ export function docxToHtml(docx) {
   const root = /** @type {XmlElement} */ (docx.parts.get(BODY_PART));
   const header = marginText(ctx, docx, 'header');
   const main = render(blocksOf(ctx, /** @type {XmlElement} */ (child(root, 'w:body') || root)));
-  const notes = ctx.notes.map((id, i) => {
+  // a footnote referred to many times is written out each time, but worked out once
+  /** @type {Map<string, string>} */
+  const written = new Map();
+  let noted = 0;
+  const noteText = (/** @type {string} */ id) => {
     const note = ctx.footnotes.get(id);
-    const text = note ? blocksOf(ctx, note).map((b) => b.html).join(' ') : '';
-    return `<p>[${i + 1}] ${text}</p>`;
-  }).join('');
+    const text = written.get(id) ?? (note ? blocksOf(ctx, note).map((b) => b.html).join(' ') : '');
+    written.set(id, text);
+    noted += text.length;
+    if (noted > MAX_MADE) throw tooLargeToMake();
+    return text;
+  };
+  if (ctx.notes.length > MAX_NOTES) ctx.blockers.add(`At most ${MAX_NOTES} footnotes can be carried over.`);
+  const notes = ctx.notes.slice(0, MAX_NOTES).map((id, i) => `<p>[${i + 1}] ${noteText(id)}</p>`).join('');
   const footer = marginText(ctx, docx, 'footer');
   if (header || footer) ctx.warnings.add('Headers and footers appear once, at the start and end of the document.');
   if (descendants(root, 'w:t').some((t) => !ctx.seen.has(t) && textOf(t).trim())) {

@@ -68,12 +68,16 @@ const serverNote = (/** @type {PageContext} */ ctx) => {
 function answersCard(/** @type {PageContext} */ ctx) {
   if (!server.answers.length) return '';
   const rows = server.answers.map((a) => `<tr><td>${ctx.esc(a.holderName)}</td><td>${ctx.esc(a.grantLabel)}</td>
-    <td>${a.response === 'accept' ? 'Accepted' : 'Declined'}</td><td>${ctx.esc(a.answeredOn)}</td></tr>`).join('');
+    <td>${a.response === 'accept' ? 'Accepted' : 'Declined'}</td><td>${ctx.esc(a.answeredOn)}</td>
+    <td><button type="button" class="btn small" data-act="offer-reject" data-id="${ctx.esc(a.grantId)}"
+    aria-label="Reject the answer for ${ctx.esc(a.grantLabel)}">Reject</button></td></tr>`).join('');
   return `<section class="card scroll"><h2>Answers to record</h2><p class="muted">Holders answered in the portal.
     Recording writes each answer to the ledger, dated the day it was given.</p><p class="note">Record these before
-    you grant new awards: until then an accepted offer can show as expired and its units as free.</p>
+    you grant new awards: until then an accepted offer can show as expired here, but its units are still held and a
+    save that gives them away is refused. Reject an answer only if it should not count.</p>
     <table><thead><tr><th>Holder</th>
-    <th>Award</th><th>Answer</th><th>Answered</th></tr></thead><tbody>${rows}</tbody></table>
+    <th>Award</th><th>Answer</th><th>Answered</th>
+    <th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table>
     <div class="row"><button type="button" class="btn primary" data-act="offers-record">Record
     ${server.answers.length} answer${server.answers.length === 1 ? '' : 's'}</button></div>
     ${problemBox('offers-record')}</section>`;
@@ -307,6 +311,24 @@ async function recordAnswers(/** @type {PageContext} */ ctx) {
   ctx.render();
 }
 
+/** Turns a waiting answer down: it is not recorded, and an accepted offer stops holding its units. */
+async function rejectAnswer(/** @type {PageContext} */ ctx, /** @type {string} */ grantId) {
+  const answer = server.answers.find((a) => a.grantId === grantId);
+  if (!answer) return;
+  if (!await ctx.sure(`Reject the answer of ${answer.holderName} for ${answer.grantLabel}?`, {
+    text: 'It will not be recorded, and nothing tells the holder. If the offer has closed, its units return to the '
+      + 'plan.',
+  })) return;
+  try {
+    await portalCall(`/admin/offers/${encodeURIComponent(grantId)}/reject`, {});
+    ctx.toast('Answer rejected.');
+  } catch (e) {
+    ctx.toast(`Not rejected: ${/** @type {Error} */ (e).message}`, 'error');
+  }
+  await load(ctx);
+  ctx.render();
+}
+
 async function resendNotice(/** @type {PageContext} */ ctx, /** @type {string} */ grantId) {
   const offer = offerOverview(ctx.data, ctx.today()).offers.find((o) => o.id === grantId);
   if (!offer || !isWaiting(offer)) return;
@@ -334,6 +356,7 @@ export function offerFeature(ctx) {
     actions: {
       'offers-refresh': () => onRefresh(ctx),
       'offers-record': () => onRecord(ctx),
+      'offer-reject': (control) => onReject(ctx, control),
       'offer-remind': (control) => onRemind(ctx, control),
       'offer-notice': (control) => onNotice(ctx, control),
     },
@@ -350,6 +373,10 @@ function onRefresh(/** @type {PageContext} */ ctx) {
 }
 function onRecord(/** @type {PageContext} */ ctx) {
   return once('offers-record', () => recordAnswers(ctx));
+}
+function onReject(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ control) {
+  const id = control.dataset.id || '';
+  return once('offer-reject:' + id, () => rejectAnswer(ctx, id));
 }
 function onRemind(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ control) {
   const id = control.dataset.id || '';

@@ -8,6 +8,8 @@ import { MemoryAccountStore } from '../api/_lib/accounts/store.js';
 import { handleAccount } from '../api/_lib/accounts.js';
 import { handleApi } from '../api/_lib/publicApi.js';
 import { handleMcp } from '../api/_lib/mcp.js';
+import { authenticateToken } from '../api/_lib/accounts/mcp.js';
+import { REPORTS } from './reports.js';
 import { sha256 } from '../api/_lib/portal/crypto.js';
 import { company, tx, asserter } from './testCompany.js';
 import { accountClient, ORIGIN } from './testAccounts.js';
@@ -110,6 +112,67 @@ check(rpcRes.status === 401, 'an API key is not an assistant token');
 check((await owner.get(base + '/mcp-tokens')).body.tokens.length === 1, 'keys are not listed as assistant tokens');
 const keyId = full.body.record.id;
 check((await owner.del(`${base}/mcp-tokens/${keyId}`)).status === 404, 'nor revoked there');
+
+// a revocation that lands while a call is being checked stays: using a key writes only when it was last used
+const race = async (/** @type {() => Promise<any>} */ revoke, /** @type {() => Promise<unknown>} */ call) => {
+  const read = store.getCompany.bind(store);
+  store.getCompany = async (/** @type {string} */ id) => {
+    store.getCompany = read;
+    await revoke();
+    return read(id);
+  };
+  await call();
+  store.getCompany = read;
+};
+const racedKey = (await newKey({ name: 'raced', permissions: { people: ['view'] } })).body;
+await race(() => owner.del(`${base}/api-keys/${racedKey.record.id}`), () => read(racedKey.key, '/people'));
+const listedKeys = (await owner.get(base + '/api-keys')).body.keys;
+check(listedKeys.find((/** @type {any} */ k) => k.id === racedKey.record.id).status === 'revoked'
+  && (await read(racedKey.key, '/people')).status === 401, 'an API key stays revoked');
+const racedToken = (await owner.post(base + '/mcp-tokens', { name: 'raced-token' })).body;
+const useToken = () => authenticateToken(store, racedToken.token, Date.now());
+const tokenId = (await store.listMcpTokens(made.body.company.id)).find((t) => t.name === 'raced-token')?.id;
+await race(() => owner.del(`${base}/mcp-tokens/${tokenId}`), useToken);
+check((await useToken()).reason === 'revoked', 'an assistant token stays revoked');
+const used = (await store.listMcpTokens(made.body.company.id)).find((t) => t.name === 'raced-token');
+check(!!used?.lastUsedAt && !!used.revokedAt, 'and both facts are kept');
+
+// fair market values need the Valuation permission, on every route and in every report
+const VALUE = 7.77123;
+const valued = await owner.post('/companies', { name: 'Valued Test Inc.', data: company({
+  stakeholders: [person('ada', 'Ada Example', 'Engineering')],
+  fmvs: [{ id: 'f1', date: '2024-01-01', value: VALUE, type: 'appraisal', source: 'Invented appraiser' }],
+  ledger: [
+    tx('r', 'pool', '2024-01-01', { poolId: 'plan', shares: 500 }),
+    tx('g', 'grant', '2024-01-02', { holderId: 'ada', poolId: 'plan', shares: 200, strike: 1, awardType: 'NSO',
+      optionType: 'NSO', label: 'ES-1', vestStart: '2022-01-01', months: 12, cliffMonths: 0 }),
+    tx('x', 'exercise', '2024-03-01', { grantId: 'g', shares: 100, method: 'net', fmv: VALUE, withheldShares: 13,
+      payment: { reference: 'P-1', receivedOn: '2024-03-01', amount: 0 } }),
+    tx('v', 'exercise', '2024-04-01', { grantId: 'g', shares: 10, method: 'cash' }),
+  ],
+}) });
+const areas = ['captable', 'people', 'awards', 'exercises', 'fundraising', 'reports', 'settings'];
+const keyWith = async (/** @type {string[]} */ granted) => (await owner.post(
+  `/companies/${valued.body.company.id}/api-keys`,
+  { name: 'values', permissions: Object.fromEntries(granted.map((a) => [a, ['view']])) })).body.key;
+const without = await keyWith(areas);
+const paths = ['/company', '/people', '/captable', '/awards', '/transactions?limit=1000', '/reports',
+  ...REPORTS.map((r) => `/reports/${r.id}?asOf=2026-01-01`)];
+for (const path of paths) {
+  const got = await read(without, path);
+  assert(!JSON.stringify(got.body).includes(String(VALUE)), 'no fair market value in ' + path);
+}
+check((await read(without, '/reports/fmv')).status === 403, 'the value history is refused');
+check(!(await read(without, '/reports')).body.reports.some((/** @type {any} */ r) => r.id === 'fmv'),
+  'and not offered');
+const exercises = (await read(without, '/reports/exercises?asOf=2026-01-01')).body;
+check(exercises.rows.length === 2 && !exercises.columns.some((/** @type {any} */ c) => /fmv|spread/.test(c[0]))
+  && !exercises.rows.some((/** @type {any} */ r) => 'fmv' in r || 'spread' in r),
+'the exercise report comes without its value columns');
+const withValues = await keyWith([...areas, 'valuation']);
+for (const path of ['/reports/fmv', '/reports/exercises?asOf=2026-01-01', '/transactions']) {
+  check(JSON.stringify((await read(withValues, path)).body).includes(String(VALUE)), 'with the permission: ' + path);
+}
 
 // who may manage keys, and what ends one
 const viewer = await client.invite(owner, base, 'viewer@example.test', 'viewer');

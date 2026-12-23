@@ -164,6 +164,9 @@ backup codes, confirm who they are, then **Revoke access** and invite them again
   terms shown.
 - The server does not write the ledger. The answer waits until an admin presses **Record answers** on the offers
   page, which writes one entry per answer, dated the day the holder answered. Pressing it again writes nothing more.
+- An acceptance waiting to be recorded still holds its units: a save that would grant them away, or take them out of
+  the plan, is refused until the answer is recorded or turned down with **Reject** on the same page. A rejected answer
+  is not written to the ledger and the holder is not told. While the offer is still open they can answer again.
 - An offer not answered by its last day is expired and its units are free again in the plan. Extend dates there, one
   at a time or for several awards at once. Old grants have no offer and count as accepted.
 - **Reminders** and other messages go out only when a notification service on the server listens for them
@@ -239,11 +242,17 @@ rates to use. The app supplies no rates.
 4. **Confirm and issue.** When the money has arrived, give the date and press **Confirm payment and issue shares**.
    The entry is dated that day, saved, and only when the server finds it in the saved records is the request completed.
    The entry has one id per request, so pressing again after a failed save finishes it and never records it twice.
-   A net exercise skips payment.
+   A net exercise skips payment. Pressing confirm again checks the signed terms again. A save is refused if it records
+   a request that was declined or cancelled, or whose confirmation was undone.
 5. **Deadline.** A request still waiting for payment after its last day is cancelled (checked hourly by
    `server/serve.mjs`, and whenever the holder's page or your list is opened). One the holder reported as paid is never
    cancelled by the deadline: confirm it, or, if the money did not arrive, enter a new last day and press
    **Payment not received**. **Undo confirmation** takes back only your confirmation; the holder's report stays.
+   If a departure recorded after approval closes the exercise window before the last day to pay, that day moves to the
+   day the window closes (and moves back if the departure is corrected). Nobody is asked to pay after it.
+
+Approvals, declines, confirmations, undone confirmations, cancellations and rejected offer answers are written to the
+company's audit log, with ids only. A confirmation that was undone stays in the request's own history.
 
 Bank instructions are part of the company's records, encrypted with its key. Everyone who can open the company's
 records can read them. The portal sends them only to a signed-in holder who has an approved request waiting for
@@ -343,6 +352,7 @@ Admin (header `Authorization: Bearer $PORTAL_ADMIN_TOKEN`):
 | `POST /admin/requests/:id/reopen` | `{payBy, note}`. Back to waiting for payment; only while nothing is recorded. |
 | `POST /admin/requests/:id/cancel` | `{note}`. Not after a payment was confirmed. |
 | `GET /admin/offers` | Offer answers waiting to be written to the ledger. Marks those already saved as completed. |
+| `POST /admin/offers/:grantId/reject` | Turns down a waiting answer instead of recording it. |
 | `POST /admin/offers/notify` | `{grantIds, reminder}`. Tells holders of open offers. |
 | `POST /requests/:id/decide` | `{decision:'approved'|'declined', note, payBy}`. Repeating the same decision is harmless; another one is 409. Without saved records: `ledgerEntryId` instead of `payBy`. |
 

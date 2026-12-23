@@ -15,6 +15,7 @@ import { attributionProblems } from '../../../src/attribution.js';
 import { loadAccess, can, noAccess, CUSTOM } from './accessCheck.js';
 import { applyOperation } from './accessOps.js';
 import { OPERATIONS } from '../../../src/accessModel.js';
+import { portalSaveProblems } from '../portal/saveGuard.js';
 
 /** @typedef {import('./store.js').MemoryAccountStore} Store */
 /** @typedef {import('../../../src/types.js').RawData} Data */
@@ -87,9 +88,10 @@ async function write({ store, keys, auth, companyId, now }, expected, data, acti
  * @param {string} companyId
  * @param {{data: Data|null, ifMatch: number|string, importHistory?: boolean}} change
  * @param {number} [now]
+ * @param {() => Promise<any>} [portal] the portal store, so that a save cannot contradict what happened there
  * @returns {Promise<{version: number, updatedAt: number}>}
  */
-export async function putCompanyData(store, keys, auth, companyId, change, now = Date.now()) {
+export async function putCompanyData(store, keys, auth, companyId, change, now = Date.now(), portal = undefined) {
   const { data, ifMatch } = change;
   await requireRole(store, auth.user.id, companyId, WRITE);
   const expected = expectedVersion(ifMatch);
@@ -100,6 +102,7 @@ export async function putCompanyData(store, keys, auth, companyId, change, now =
   const imported = change.importHistory === true && !previous?.ledger?.length;
   let problems = broken;
   if (!problems.length && !imported) problems = attributionProblems(previous, data, auth.user.email, now);
+  if (!problems.length && !imported) problems = await portalSaveProblems(portal, companyId, previous, data);
   if (problems.length) {
     const detail = { version: expected, ...refusalDetail(problems) };
     await audit(store, { companyId, userId: auth.user.id, action: 'data.refused', detail }, now);
@@ -155,9 +158,10 @@ export async function clearCompanyData(store, keys, auth, companyId, ifMatch, no
  * @param {string} companyId
  * @param {{op: unknown, args: unknown, ifMatch: unknown}} change
  * @param {number} [now]
+ * @param {() => Promise<any>} [portal] the portal store
  * @returns {Promise<{version: number, updatedAt: number, id: string}>}
  */
-export async function putRoleChange(store, keys, auth, companyId, change, now = Date.now()) {
+export async function putRoleChange(store, keys, auth, companyId, change, now = Date.now(), portal = undefined) {
   const access = await loadAccess(store, keys, auth.user.id, companyId);
   const op = String(change.op);
   if (access.role !== CUSTOM || !access.def || !Object.hasOwn(OPERATIONS, op)) throw noAccess();
@@ -172,7 +176,8 @@ export async function putRoleChange(store, keys, auth, companyId, change, now = 
   const today = new Date(now).toISOString().slice(0, 10);
   const result = applyOperation(op, { data: previous, role: access.def, args, email, now, today });
   const broken = checkSave(previous, result.data);
-  const problems = broken.length ? broken : attributionProblems(previous, result.data, email, now);
+  let problems = broken.length ? broken : attributionProblems(previous, result.data, email, now);
+  if (!problems.length) problems = await portalSaveProblems(portal, companyId, previous, result.data);
   const about = { op, roleId: access.roleId, ids: result.ids, ...(result.fields ? { fields: result.fields } : {}) };
   if (problems.length) {
     const detail = { version: expected, ...about, ...refusalDetail(problems) };
