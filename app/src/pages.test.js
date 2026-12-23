@@ -101,6 +101,7 @@ const PAGES = [
   'report/missing',
   'template/missing',
   'word-templates',
+  'import-sheet',
   'word-template/missing',
   'draft/draft_1',
   'cofounder/pkt_1',
