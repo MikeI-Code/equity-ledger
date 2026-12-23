@@ -104,8 +104,9 @@ function requestProblem(/** @type {Save} */ save, /** @type {() => Row} */ after
   const isNew = !save.known.has(entryId);
   const signed = row.tracked ? row.signed?.terms : null;
   if (signed ? differs(row, entry, isNew) : entry.grantId !== row.grantId || entry.shares !== row.shares) {
-    const message = `This is not what was asked for in request ${row.reference || row.id}. Record it as the request `
-      + 'gives it, or cancel the request.';
+    const message = `This is not what was asked for in request ${row.reference || row.id}. ${row.status === 'completed'
+      ? 'The request is completed, so its signed figures cannot be changed: void the entry and record a new one.'
+      : 'Record it as the request gives it, or cancel the request.'}`;
     return { code: 'request_mismatch', message, entryId };
   }
   // once recorded, the entry is history: what changes the award afterwards does not reopen it

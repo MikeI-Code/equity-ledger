@@ -3,6 +3,7 @@
 //   del(table, key)                   list(table, {holderId}) -> [{key, value}]
 // Tables: snapshots, invites, accounts, sessions, requests, elections (tender offers). Values may carry companyId (migration 003 column). Implementations: MemoryStore (tests),
 // JsonFileStore (dev: one JSON file), PgStore (production: DATABASE_URL, see server/migrations).
+import { connectPool } from '../pgPool.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,8 +47,7 @@ export class JsonFileStore extends MemoryStore {
 export class PgStore {
   constructor(pool) { this.pool = pool; }
   static async connect(url, env = process.env) {
-    const pg = (await import('pg')).default;
-    return new PgStore(new pg.Pool({ connectionString: url, max: 5, ssl: env.PGSSLMODE === 'disable' ? false : undefined }));
+    return new PgStore(await connectPool(url, env, 5));
   }
   async get(t, key) { const r = await this.pool.query(`SELECT data FROM portal_${check(t)} WHERE key=$1`, [key]); return r.rows[0]?.data ?? null; }
   async put(t, key, value, { holderId = '', expiresAt = null } = {}) {

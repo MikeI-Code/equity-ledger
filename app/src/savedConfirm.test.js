@@ -6,10 +6,17 @@ import { tx } from './testCompany.js';
 import { adminCompany } from './testAdmin.js';
 import { addDays, todayLocal } from './model.js';
 
+const RealFormData = FormData;
 const app = await bootApp(null);
+// the screen stand-in reads forms; a FormData built empty, as for an upload, is the real one
+const ScreenFormData = /** @type {any} */ (globalThis.FormData);
+globalThis.FormData = /** @type {any} */ (function AnyFormData(/** @type {unknown} */ form) {
+  return form ? new ScreenFormData(form) : new RealFormData();
+});
 /** @type {'ok' | 'offline' | 'conflict' | 'down' | 'demoted'} */
 let mode = 'ok';
 let role = 'owner';
+let signing = false;
 const start = adminCompany();
 start.stakeholders = start.stakeholders.map((/** @type {any} */ s) => (
   { ...s, email: `${s.id}@example.test`, portalInvited: true }
@@ -34,8 +41,13 @@ const reply = (/** @type {number} */ status, /** @type {object} */ body) => new 
 /** What the portal routes answer. */
 function portalReply(/** @type {string} */ path, /** @type {any} */ body) {
   const answers = /** @type {Record<string, () => object>} */ ({
-    '/api/portal/admin/offers': () => ({ signing: false, answers: [] }),
+    '/api/portal/admin/offers': () => ({ signing, answers: [] }),
     '/api/portal/admin/offers/notify': () => ({ notified: body.grantIds, delivering: true }),
+    // the connection drops as soon as the notice is out
+    '/api/sign/envelopes': () => {
+      mode = 'down';
+      return { id: 'env1', status: 'sent', signers: [] };
+    },
     '/api/portal/publish': () => ({ published: body.snapshots.length }),
     '/api/portal/admin/tenders/to_1': () => ({ elections: [{ holderId: 'bo', shares: 10 }] }),
     '/api/portal/admin/requests/x1/confirm': () => (
@@ -120,10 +132,10 @@ assert.match(await remind(), /Reminder added/);
 assert.equal(stored.tasks.length, 1);
 
 // ---------- holders hear of nothing that is not saved ----------
-const offer = async () => {
+const offer = async (grantId = 'g1') => {
   await open('offers');
   calls.length = 0;
-  await app.submit({ form: 'offer-new' }, { grantId: 'g1', expiresOn: addDays(todayLocal(), 8) });
+  await app.submit({ form: 'offer-new' }, { grantId, expiresOn: addDays(todayLocal(), 8) });
   await wait();
   return said();
 };
@@ -140,17 +152,33 @@ await fresh('ok');
 assert.match(await offer(), /Offered\./);
 assert.deepEqual(toHolders(), ['/api/portal/publish', '/api/portal/admin/offers/notify']);
 
+// a notice that went out is never reported as unsent, which would invite a second one
+{
+  const kept = structuredClone(stored);
+  signing = true;
+  await fresh('ok');
+  await open('offers');
+  await app.click({ act: 'offers-refresh' });
+  await wait();
+  const shown = await offer('g2row');
+  assert.deepEqual(toHolders(), ['/api/sign/envelopes'], 'the notice is out; the rest waits for the save');
+  assert.match(shown, /notice was sent, but that is not recorded yet\. Not saved yet.*Do not send it again/s);
+  assert.doesNotMatch(shown, /Nothing was sent/);
+  signing = false;
+  stored = kept;
+}
+
 // every way of publishing or sending goes through the same check
 const portal = await import(new URL('./portalAdmin.js', import.meta.url).href);
-const signing = await import(new URL('./signing.js', import.meta.url).href);
+const signatures = await import(new URL('./signing.js', import.meta.url).href);
 await fresh('down');
 await remind();
 const unsaved = store.loadData('ada@example.test');
 calls.length = 0;
 await assert.rejects(portal.publishSnapshots(unsaved), /not saved/);
 await assert.rejects(portal.inviteHolder(unsaved, 'bo'), /not saved/);
-await assert.rejects(signing.sendForSignature(unsaved, { kind: 'grant', docId: 'g1', html: '<p>x</p>' }), /not saved/);
-await assert.rejects(signing.sendUploadedPdf(unsaved, {
+await assert.rejects(signatures.sendForSignature(unsaved, { kind: 'grant', docId: 'g1', html: '<p>x</p>' }), /not saved/);
+await assert.rejects(signatures.sendUploadedPdf(unsaved, {
   bytes: new Uint8Array(1), request: { title: 'x', metadata: {} }, idempotencyKey: 'k',
 }), /not saved/);
 assert.deepEqual(toHolders(), []);

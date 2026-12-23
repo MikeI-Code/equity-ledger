@@ -7,6 +7,8 @@
 // an advisory lock that every other server process on the database waits for. Nothing that holds it may wait for
 // another service.
 
+import { surviveLostConnection } from './pgPool.js';
+
 /** How long to wait for another server process before giving up. */
 const WAIT = '20s';
 const LOCK_CONNECTIONS = 5;
@@ -46,7 +48,7 @@ function lockPoolFor(pool) {
     locks = new pool.constructor({
       ...pool.options, ...(password ? { password } : {}), max: LOCK_CONNECTIONS, allowExitOnIdle: true,
     });
-    locks.on('error', () => {});
+    surviveLostConnection(locks);
     lockPools.set(pool, locks);
   }
   return locks;
@@ -64,6 +66,10 @@ const busy = () => Object.assign(new Error('Another change to this company is be
  */
 async function inDatabaseTurn(pool, companyId, fn) {
   const client = await lockPoolFor(pool).connect();
+  // the pool listens only to its idle connections; this one is in use
+  let lost = false;
+  const onLost = () => { lost = true; };
+  client.on('error', onLost);
   try {
     await client.query('BEGIN');
     await client.query(`SET LOCAL lock_timeout = '${WAIT}'`);
@@ -75,8 +81,9 @@ async function inDatabaseTurn(pool, companyId, fn) {
     return await fn();
   } finally {
     // the transaction holds only the lock, which ending it releases
-    await client.query('ROLLBACK').catch(() => {});
-    client.release();
+    await client.query('ROLLBACK').catch(() => { lost = true; });
+    client.off('error', onLost);
+    client.release(lost);
   }
 }
 

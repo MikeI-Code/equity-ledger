@@ -13,6 +13,7 @@
 //   data       {companyId, version, ciphertext, iv, tag, keyId, updatedAt, updatedBy}  (+ last 20 in versions)
 //   invite     {key, id, companyId, email, role, invitedBy, createdAt, expiresAt, usedAt, usedBy}
 //   audit      {companyId, userId, action, detail, at}           (never contains company data)
+import { connectPool } from '../pgPool.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -209,8 +210,7 @@ const dataRow = (r) => r && { companyId: r.company_id, version: r.version, ciphe
 export class PgAccountStore {
   constructor(pool) { this.pool = pool; }
   static async connect(url, env = process.env) {
-    const pg = (await import('pg')).default;
-    return new PgAccountStore(new pg.Pool({ connectionString: url, max: 5, ssl: env.PGSSLMODE === 'disable' ? false : undefined }));
+    return new PgAccountStore(await connectPool(url, env, 5));
   }
   q(sql, args) { return this.pool.query(sql, args); }
   async tx(fn) {

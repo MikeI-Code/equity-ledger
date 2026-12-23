@@ -5,6 +5,7 @@
 // file record  {envelopeId, kind, companyId, ciphertext, iv, tag, keyId (base64 strings), size, contentType, createdAt}
 // mutate(id, fn) is the only write path for an existing row: fn(row|null) -> row | null (null = leave alone); the
 // Pg store runs it inside a transaction holding the row lock, so concurrent webhooks cannot lose each other's changes.
+import { connectPool } from '../pgPool.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,8 +58,7 @@ const params = (r) => [r.envelopeId, r.companyId, r.docRef ?? null, r.title ?? n
 export class PgSigningStore {
   constructor(pool) { this.pool = pool; }
   static async connect(url, env = process.env) {
-    const pg = (await import('pg')).default;
-    return new PgSigningStore(new pg.Pool({ connectionString: url, max: 4, ssl: env.PGSSLMODE === 'disable' ? false : undefined }));
+    return new PgSigningStore(await connectPool(url, env, 4));
   }
   q(sql, args) { return this.pool.query(sql, args); }
   async getEnvelope(id) { return row((await this.q(`SELECT ${COLS} FROM sign_envelopes e WHERE e.envelope_id=$1`, [id])).rows[0]); }

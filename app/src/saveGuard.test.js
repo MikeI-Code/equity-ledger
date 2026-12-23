@@ -64,7 +64,11 @@ for (const change of [{ shares: 200 }, { id: 'tx_other' }, { method: 'net', fmv:
   const { t, id, entry } = await confirmed();
   assert.equal((await t.put(entry)).status, 200);
   assert.equal((await t.act(id, 'complete')).status, 200);
-  refusedFor(await t.put(correct('c1', entry.id, { ...entry, shares: 10 })), 'request_mismatch', 'other units');
+  const other = await t.put(correct('c1', entry.id, { ...entry, shares: 10 }));
+  refusedFor(other, 'request_mismatch', 'other units');
+  const said = JSON.stringify(other.body);
+  assert.match(said, /void the entry and record a new one/, 'says what can be done');
+  assert.doesNotMatch(said, /or cancel the request/, 'a completed request cannot be cancelled');
   assert.equal((await t.put(correct('c2', entry.id, { ...entry, note: 'Paid by cheque' }))).status, 200);
   assert.equal((await t.put(tx('c3', 'correction', '2026-12-23',
     { targetId: entry.id, action: 'void', reason: 'Entered twice' }))).status, 200);

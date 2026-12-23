@@ -269,6 +269,11 @@ const notRecorded = (/** @type {PageContext} */ ctx, /** @type {string[]} */ pro
     ? [...problems, `Nothing was sent to holders. Once it is saved, ${next}`] : problems
 );
 
+/** The holder has the notice already, so nobody should be told to send it again. */
+const sentNotRecorded = (/** @type {string} */ why) => (
+  `The grant notice was sent, but that is not recorded yet. ${why} Do not send it again: save this change first.`
+);
+
 /** After an offer is recorded: the notice to sign, the holder's page and the message, each only once it is saved. */
 async function announce(/** @type {PageContext} */ ctx, /** @type {Row} */ offered, /** @type {string} */ holderId,
   /** @type {Row | null} */ notice) {
@@ -285,7 +290,8 @@ async function announce(/** @type {PageContext} */ ctx, /** @type {Row} */ offer
       grantId: offered.grantId, expiresOn: offered.expiresOn, envelopeId, templates: offered.templates,
     });
     const problems = await commitEntries(ctx, [entry]);
-    if (problems.length) return `The grant notice was sent but not recorded: ${problems.join(' ')}`;
+    if (problems.length) return sentNotRecorded(problems.join(' '));
+    if (!await confirmSaved(ctx)) return sentNotRecorded(savedWords(ctx, ''));
   }
   if (!await publishHolders(ctx, [holderId])) return heldBack(ctx, again);
   return `Offered. ${await notify(ctx, [offered.grantId], false)}`;
@@ -393,7 +399,7 @@ async function resendNotice(/** @type {PageContext} */ ctx, /** @type {string} *
     const entry = offerEntry(ctx.user.email, ctx.today(),
       { grantId, expiresOn: offer.expiresOn, envelopeId, templates });
     const problems = await commitEntries(ctx, [entry]);
-    if (problems.length) return ctx.alert(problems.join('\n'));
+    if (problems.length) return ctx.alert(sentNotRecorded(problems.join('\n')));
     const published = await publishHolders(ctx, [offer.holderId]);
     ctx.render();
     ctx.toast(published ? 'Grant notice sent.' : `The grant notice was sent. ${savedWords(ctx, '')}`);
