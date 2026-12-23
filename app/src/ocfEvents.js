@@ -45,12 +45,19 @@ export function refusalTransactions(data, asOf) {
     ...state.grants.filter((g) => g.refused),
     ...state.rsaAwards.filter((a) => a.offerStatus === 'declined' || a.offerStatus === 'expired'),
   ];
-  return refused.map((/** @type {Record<string, any>} */ g) => ({
-    object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + g.id + '_refused',
-    date: g.offer.decidedOn || (g.offerStatus === 'expired' ? addDays(g.offer.expiresOn, 1) : g.date),
-    security_id: 'sec_' + g.id, quantity: String(g.refused || g.shares),
-    reason_text: g.offerStatus === 'expired' ? 'Offer expired' : 'Offer declined',
-  }));
+  return refused.map((/** @type {Record<string, any>} */ g) => {
+    const date = g.offer.decidedOn || (g.offerStatus === 'expired' ? addDays(g.offer.expiresOn, 1) : g.date);
+    // restricted stock is a certificate in OCF, not a plan security
+    const stock = state.rsaAwards.includes(/** @type {any} */ (g));
+    // counted in the shares of that day: a later split is exported on its own
+    const then = stock ? null : deriveState(data, date).grants.find((x) => x.id === g.id);
+    return {
+      object_type: stock ? 'TX_STOCK_CANCELLATION' : 'TX_EQUITY_COMPENSATION_CANCELLATION',
+      id: 'tx_' + g.id + '_refused', date, security_id: 'sec_' + g.id,
+      quantity: String(then?.refused || (stock ? g.shares : g.refused)),
+      reason_text: g.offerStatus === 'expired' ? 'Offer expired' : 'Offer declined',
+    };
+  });
 }
 
 /**
@@ -81,6 +88,18 @@ export function cancelledByDeparture(data, e) {
     { ...data, ledger: /** @type {any} */ (entries) }, e.date,
   ).grants.find((g) => g.id === e.grantId)?.cancelled || 0;
   return at(ledger) - at(ledger.filter((x) => x.id !== e.id));
+}
+
+/** The OCF kind of a plan award, and the price field that goes with it. */
+export function compensationOf(
+  /** @type {Record<string, any>} */ e, /** @type {(n: number) => object} */ money,
+) {
+  const award = e.awardType || e.optionType;
+  const price = money(e.strike || 0);
+  if (award === 'RSU') return { compensation_type: 'RSU' };
+  if (award === 'SAR') return { compensation_type: e.settleIn === 'shares' ? 'SSAR' : 'CSAR', base_price: price };
+  const option = e.optionType === 'ISO' || e.optionType === 'NSO' ? `OPTION_${e.optionType}` : 'OPTION';
+  return { compensation_type: option, exercise_price: price };
 }
 
 /** How an exercise was made, in the comment OCF allows, so that importing the file keeps it. */

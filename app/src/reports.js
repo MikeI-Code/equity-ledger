@@ -73,7 +73,7 @@ export const REPORTS = [
     columns: () => [['holder', 'Holder'], ['grants', 'Grants'], ['granted', 'Granted'], ['vested', 'Vested'], ['exercised', 'Exercised'], ['cancelled', 'Cancelled'], ['outstanding', 'Outstanding'], ['exercisable', 'Exercisable now'], ['costToExercise', 'Cost to exercise']],
     rows(data, o) {
       const { name } = helpers(data); const st = deriveState(data, o.asOf); const by = {};
-      for (const g of st.grants) {
+      for (const g of st.grants.filter(x => !x.refused)) {
         const r = by[g.holderId] || (by[g.holderId] = { holder: name(g.holderId), grants: 0, granted: 0, vested: 0, exercised: 0, cancelled: 0, outstanding: 0, exercisable: 0, costToExercise: 0 });
         r.grants++; r.granted += g.shares; r.vested += g.vested; r.exercised += g.exercised; r.cancelled += g.cancelled; r.outstanding += g.outstanding;
         const ex = Math.min(g.outstanding, g.exercisable); r.exercisable += ex; r.costToExercise = sumMoney([r.costToExercise, multiplyMoney(ex, g.strike)]);

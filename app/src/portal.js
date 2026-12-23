@@ -5,7 +5,7 @@
 import { scrubEins } from './docSensitive.js';
 import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTypeOf, AWARD_LABELS, elections83b, fmvAt } from './model.js';
 import { multiplyMoney } from './money.js';
-import { OFFER_LABELS } from './awardViews.js';
+import { OFFER_LABELS, offerLabel } from './awardViews.js';
 
 export const SNAPSHOT_VERSION = 1;
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
@@ -31,6 +31,7 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
 
   const certificates = state.certs.filter(c => c.holderId === holderId).map(c => ({
     id: c.id, label: c.label, class: clsName(c.classId), shares: c.shares, price: c.price || 0, paid: multiplyMoney(c.shares, c.price || 0), date: c.date, source: c.source || '',
+    ...(offerLabel(state, c) ? { offerStatus: offerLabel(state, c) } : {}),
     ...(c.restricted ? { restricted: { vested: c.vested ?? c.shares, unvested: c.unvested ?? 0, vestStart: c.restricted.vestStart, months: c.restricted.months } } : {}),
   }));
 

@@ -36,5 +36,6 @@ export function reversedUnits(/** @type {Row} */ g) {
       const covered = c.units ?? Math.floor((g.shares * c.pct) / 100);
       return { date: g.outcomes[c.id].date, units: Math.max(0, covered - g.outcomes[c.id].units) };
     })
-    .filter((/** @type {{ units: number }} */ r) => r.units > 0);
+    .filter((/** @type {{ units: number }} */ r) => r.units > 0)
+    .sort((/** @type {{ date: string }} */ a, /** @type {{ date: string }} */ b) => a.date.localeCompare(b.date));
 }

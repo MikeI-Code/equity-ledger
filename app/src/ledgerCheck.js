@@ -126,6 +126,9 @@ function awardFieldProblem(/** @type {Entry} */ entry) {
     && !conditionsFit(entry.conditions, entry.shares)) {
     return 'the performance conditions cover more units than the award.';
   }
+  if (entry.type === 'grant' && entry.conditions && (entry.awardType || entry.optionType) === 'RSA') {
+    return 'restricted stock cannot carry performance conditions; use stock units.';
+  }
   if (entry.type === 'exercise' && entry.method === 'net') {
     if (!(entry.fmv > 0)) return 'a net exercise needs the value per share on the day.';
     if (entry.early) return 'an early exercise is paid in cash, not by withholding shares.';

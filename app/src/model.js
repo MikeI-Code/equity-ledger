@@ -14,7 +14,7 @@ import {
   timeOnly, earnedBy, undecidedUnits,
 } from './awardEvents.js';
 import { expensedAwards, unvalued, reversedUnits } from './expense.js';
-import { OFFER_LABELS, awardChecks, awardDates, cashSettledFor } from './awardViews.js';
+import { OFFER_LABELS, offerLabel, awardChecks, awardDates, cashSettledFor } from './awardViews.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
 const roundDiff = (price) => roundTo(price, 10);
@@ -512,7 +512,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
           break;
         }
         const net = e.method === 'net' ? netExercise(e, n, g.strike) : null;
-        if (e.method === 'net' && (early || !net)) { note(e, 'exercise_net', n); break; }
+        if (e.method === 'net' && (early || !net || (e.withheldShares ?? net.withheld) !== net.withheld)) { note(e, 'exercise_net', n); break; }
         // units already used up on the grant's schedule: what was bought early vests after them
         const before = g.exercised + g.forfeitedVested + g.cashedOut;
         const unvested = early && n > vestedNet(g, e.date, cocs) - g.exercised;
@@ -1463,7 +1463,7 @@ export function deadlines(data, state, { from = state.asOf, months = 12, lookBac
   const firstSale = {};
   for (const t of effectiveLedger(data)) if ((t.type === 'safe') || (t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion')) { const k = t.type === 'safe' ? 'safe-' + t.id : 'round-' + t.classId; if (!firstSale[k] || t.date < firstSale[k].date) firstSale[k] = t; }
   for (const t of Object.values(firstSale)) add(plusDays(t.date, 15), 'File Form D with the SEC', `Due 15 days after the first sale on ${t.date}; state notice filings may also apply.`, 'ledger', 'filing');
-  for (const g of state.grants) {
+  for (const g of [...state.grants, ...state.phantoms]) {
     if (g.windowClosesOn && g.exercisable > 0) add(g.windowClosesOn, `${g.label}: exercise window closes`, 'Vested options not exercised by this date lapse and return to the plan. ISO treatment is lost 3 months after service ends.', 'grant/' + g.id, 'people');
     if (!g.terminatedOn && g.cliffMonths) add(addMonths(g.vestStart, g.cliffMonths), `${g.label}: cliff`, 'The first block of options vests.', 'grant/' + g.id, 'people');
     if (g.acceleration === 'double' && g.outstanding > 0) {
@@ -1471,7 +1471,7 @@ export function deadlines(data, state, { from = state.asOf, months = 12, lookBac
       if (g.pendingUntil) add(g.pendingUntil, `${g.label}: pre-sale protection period ends`, 'Unvested units are held until then in case a sale follows the without-cause or good-reason departure; after it they are cancelled.', 'grant/' + g.id, 'people', true);
       else if (coc && !g.terminatedOn && g.accelWindowEnd) add(g.accelWindowEnd, `${g.label}: double-trigger window ends`, `A without-cause or good-reason termination before this date accelerates ${g.accelPct == null ? 100 : g.accelPct}% of unvested units (sale on ${coc.date}).`, 'grant/' + g.id, 'people', true);
     }
-    if (g.outstanding > 0) add(g.expiresOn || addMonths(g.date, 120), `${g.label}: ${g.awardType === 'WARRANT' ? 'warrant expires' : 'options expire'}`, g.expiresOn ? 'The expiry date set on the award.' : 'Ten years after grant.', 'grant/' + g.id, 'people');
+    if (g.outstanding > 0 && (g.awardType !== 'PHANTOM' || g.expiresOn)) add(g.expiresOn || addMonths(g.date, 120), `${g.label}: ${g.awardType === 'WARRANT' ? 'warrant expires' : 'options expire'}`, g.expiresOn ? 'The expiry date set on the award.' : 'Ten years after grant.', 'grant/' + g.id, 'people');
   }
   for (const d of awardDates(state)) add(d.date, d.title, d.detail, d.link, 'people', true);
   for (const c of state.certs) if (c.restricted && c.restricted.acceleration === 'double' && c.unvested > 0) {
@@ -2322,13 +2322,16 @@ export function elections83b(data, state, asOf = state.asOf) {
     const rec = recs.find(r => r.txId === t.id);
     const early = t.type === 'exercise' && t.early ? state.allCerts.find(c => c.id === t.id && c.restricted) : null;
     const award = t.type === 'grant' && awardTypeOf(t) === 'RSA' ? state.rsaAwards.find(a => a.id === t.id) : null;
-    if (award && ['declined', 'expired'].includes(award.offerStatus)) continue;
+    // nothing has been transferred while an offer is open or after it is refused; the clock starts on acceptance
+    if (award && ['offered', 'declined', 'expired'].includes(award.offerStatus)) continue;
+    const taken = award?.offer?.decidedOn || award?.offer?.acceptedAt?.slice(0, 10) || '';
+    const transferred = taken > t.date ? taken : t.date;
     const restricted = !!early || (t.type === 'issue' && (t.restricted || (t.vesting && +t.vesting.months > 0))) || (t.type === 'grant' && awardTypeOf(t) === 'RSA');
     if (!restricted && !(rec && (t.type === 'issue' || t.type === 'grant'))) continue;
     const packet = packets.find(p => p.txId === t.id && !p.voided);
     const pe = packet?.election83b || {};
     const filedOn = rec?.filedOn || pe.mailedOn || '';
-    const due = shiftDays(t.date, 30);
+    const due = shiftDays(transferred, 30);
     const notNeeded = !!rec?.notNeeded;
     const status = notNeeded ? 'not needed' : filedOn ? (filedOn <= due ? 'filed' : 'filed late') : due < asOf ? 'missed' : 'due';
     const proofSaved = !!(rec?.proofSaved || pe.proofSaved);
@@ -2362,7 +2365,7 @@ export function securityRows(data, state) {
       id: c.id, kind: 'cert', tabs: restricted ? ['shares', 'RSA'] : ['shares'], label: c.label, holderId: c.holderId, holder: name(c.holderId),
       type: restricted ? 'RSA' : cls?.kind === 'preferred' ? 'Preferred' : 'Common', cls: cls?.name || '', date: c.date,
       quantity: c.shares, vested: restricted ? c.vested : c.shares, outstanding: c.shares, price: c.price || 0, value: multiplyMoney(c.shares, c.price || 0),
-      expires: '', status: restricted && c.unvested > 0 ? 'Vesting' : 'Outstanding', actions,
+      expires: '', status: offerLabel(state, c) || (restricted && c.unvested > 0 ? 'Vesting' : 'Outstanding'), actions,
     });
   }
   for (const g of [...state.grants, ...state.phantoms]) {

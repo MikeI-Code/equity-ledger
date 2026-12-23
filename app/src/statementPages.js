@@ -20,7 +20,7 @@ function slipPeople(ctx, st) {
   const { data } = ctx;
   const held = new Set([
     ...st.certs.map((c) => c.holderId),
-    ...st.grants.filter((g) => g.outstanding > 0).map((g) => g.holderId),
+    ...[...st.grants, ...st.phantoms].filter((g) => g.outstanding > 0).map((g) => g.holderId),
   ]);
   return data.stakeholders.filter((s) => held.has(s.id));
 }
@@ -30,7 +30,8 @@ function slipsView(ctx) {
   const st = deriveState(data, ui.asOf);
   const people = slipPeople(ctx, st);
   const id =
-    query().get('holder') || people.find((s) => st.grants.some((g) => g.holderId === s.id))?.id || people[0]?.id;
+    query().get('holder')
+      || people.find((s) => [...st.grants, ...st.phantoms].some((g) => g.holderId === s.id))?.id || people[0]?.id;
   const nameOf = (/** @type {string} */ holderId) => data.stakeholders.find((s) => s.id === holderId)?.name || '';
   const es = id ? equityStatement(data, st, id, { exitValues: slipUi.exits }) : null;
   return (

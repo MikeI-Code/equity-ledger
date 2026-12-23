@@ -191,7 +191,7 @@ export function changedEntry(current, values, data) {
     if (typed === String(current[key] ?? '')) continue;
     changed = true;
     // a blank value per share would be read as zero; without the field the value on record is used
-    if ((key === 'fmv' || key === 'exercisableUntil') && typed === '') delete next[key];
+    if (['fmv', 'exercisableUntil', 'expiresOn'].includes(key) && typed === '') delete next[key];
     else next[key] = type === 'number' && typed !== '' ? Number(typed) : typed;
   }
   delete next.correctedBy;

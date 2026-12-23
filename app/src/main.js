@@ -1082,10 +1082,10 @@ function stakeholders() {
 function stakeholder(id) {
   const s = data.stakeholders.find(x => x.id === id); if (!s) return '<p>Not found. <a href="#/stakeholders">All stakeholders</a></p>';
   const st = deriveState(data, ui.asOf);
-  const certs = st.certs.filter(c => c.holderId === id), grants = st.grants.filter(g => g.holderId === id), safes = st.safes.filter(x => x.holderId === id);
+  const certs = st.certs.filter(c => c.holderId === id), grants = [...st.grants, ...st.phantoms].filter(g => g.holderId === id), safes = st.safes.filter(x => x.holderId === id);
   const lastPref = [...classesAt(data, st)].filter(c => c.kind === 'preferred').sort((a, b) => (b.seniority || 0) - (a.seniority || 0))[0];
   const refPrice = lastPref ? lastPref.issuePrice : 0;
-  const value = certs.reduce((a, c) => a + c.shares * refPrice, 0) + grants.reduce((a, g) => a + g.vested * Math.max(0, refPrice - g.strike), 0);
+  const value = certs.reduce((a, c) => a + c.shares * refPrice, 0) + grants.filter(g => g.awardType !== 'PHANTOM').reduce((a, g) => a + g.vested * Math.max(0, refPrice - g.strike), 0);
   const refs = stakeholderRefs(data, id); const access = accessStatus(data, st, s);
   const docBtns = (kind, list) => list.map(x => `<button class="btn small" data-act="doc" data-kind="${kind}" data-id="${x.id}">${esc(x.label)}</button>`).join(' ');
   return `<div class="head"><h1>${esc(s.name)}</h1>${asOfBar()}</div><p class="muted"><a href="#/stakeholders">‹ All stakeholders</a> · ${esc(s.relationship)} · ${esc(s.type)}${s.title ? ' · ' + esc(s.title) : ''}${s.email ? ' · ' + esc(s.email) : ''} · <span class="tag">${esc(access.label)}</span></p>
@@ -1179,7 +1179,7 @@ function grants() {
     <p class="muted">${(() => { const f = fmvAt(data, today()); return f ? `Fair market value in effect today: <b>${price(f.value)}</b> (${esc(fmvTypeLabel(f))}${f.valid ? '' : '; out of date, see <a href="#/valuation">Valuation</a>'}).` : 'No fair market value is recorded yet: <a href="#/valuation">prepare an estimate</a> or record an appraiser\'s value.'; })()} Options and SARs can't be granted below it without a typed reason.</p>
     <button class="btn primary">Grant</button></form><p class="error" id="formerr"></p>
     <p class="muted">RSUs turn into shares when you settle vested units. RSAs are issued as shares straight away and unvested shares can be bought back. SARs pay the gain over the base price. Warrants can go to anyone, don't need a plan and can expire. Manage all of them on <a href="#/manage">Manage equity</a>.</p></details>
-  <section class="card">${grantTable(st.grants)}</section>
+  <section class="card">${grantTable([...st.grants, ...st.phantoms])}</section>
   ${vestingTemplateCard()}`;
 }
 
@@ -1235,11 +1235,11 @@ function grant(id) {
   return `<div class="head"><h1>Grant ${esc(g.label)}</h1>${asOfBar()}</div><p class="muted">${holderName(g.holderId)} · ${esc(AWARD_LABELS[t])} · ${num(g.shares)} ${AWARD_NOUN[t]}${rsu ? '' : ' at ' + price(g.strike)} · ${terms}${g.expiresOn ? ' · expires ' + esc(g.expiresOn) : ''}</p>
   ${g.accelerated ? `<p class="note">${num(g.accelerated)} ${AWARD_NOUN[t]} vested early on ${esc(g.accelDate || '')} (${{ single_trigger: 'single trigger: sale of the company', double_trigger: 'double trigger: sale plus qualifying termination', not_assumed: 'buyer did not take over the award' }[g.accelReason] || 'acceleration'}).</p>` : ''}${g.pendingUntil ? `<p class="note">Unvested ${AWARD_NOUN[t]} are held until ${esc(g.pendingUntil)}: they vest if the company is sold before then, otherwise they return to the plan.</p>` : ''}
   <div class="kpis">${kpi('Vested', num(g.vested))}${kpi(doneLabel, num(g.exercised))}${kpi(rsu ? 'Ready to settle' : 'Exercisable now', num(g.exercisable))}${rsu ? kpi('Given up', num(g.forfeited)) : sar ? kpi('Paid in cash', money(g.cashPaid, 2)) : kpi('Cost to exercise all', money(multiplyMoney(g.exercisable, g.strike), 2))}</div>
-  <div class="grid2"><section class="card"><h2>${rsu ? 'Settle into shares' : sar ? 'Exercise and pay out' : 'Exercise'}</h2>
+  <div class="grid2"><section class="card">${t === 'PHANTOM' ? '<p class="muted">Phantom units are paid in cash. They cannot be exercised for shares.</p>' : `<h2>${rsu ? 'Settle into shares' : sar ? 'Exercise and pay out' : 'Exercise'}</h2>
   ${rsu ? `<form class="stack" data-form="settle" data-id="${g.id}"><p class="muted">Vested units turn into shares at no cost to the holder.</p><label>Units to settle<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label><button class="btn primary" ${g.exercisable ? '' : 'disabled'}>Settle</button></form>`
     : `<form class="stack" data-form="exercise" data-id="${g.id}"><label>${sar ? 'Units to pay out' : 'Options to exercise'}<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label>
     ${sar ? `<label>Value per share <span class="muted">(blank uses the 409A value${f ? ', ' + price(f.value) : ''})</span><input name="fmv" type="number" step="any" min="0"></label><label>Paid in<select name="settleIn"><option value="cash" ${g.settleIn !== 'shares' ? 'selected' : ''}>Cash</option><option value="shares" ${g.settleIn === 'shares' ? 'selected' : ''}>Shares (net of the base price)</option></select></label><p class="muted">The holder gets the gain over the ${price(g.strike)} base price. Paid in shares, that is units × gain ÷ value, rounded down.</p>` : ''}
-    <button class="btn primary" ${g.exercisable ? '' : 'disabled'}>${sar ? 'Pay out' : 'Exercise'}</button></form>`}
+    <button class="btn primary" ${g.exercisable ? '' : 'disabled'}>${sar ? 'Pay out' : 'Exercise'}</button></form>`}`}
   <h2>Give up units</h2><form class="stack" data-form="forfeit" data-id="${g.id}"><p class="muted">The holder surrenders units they haven't exercised. They go back to the plan, unvested ones first.</p><label>Units<input name="shares" type="number" min="1" max="${g.outstanding}" value="${g.outstanding}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label><label>Reason<input name="reason" placeholder="optional"></label><button class="btn danger" ${g.outstanding > 0 ? '' : 'disabled'}>Give up</button></form>
   ${t === 'WARRANT' ? '' : `<h2>Terminate service</h2><form class="stack" data-form="terminate" data-id="${g.id}"><p class="muted">Unvested units return to the plan; vested ones stay exercisable.${g.acceleration === 'double' ? ' This award has double-trigger acceleration: a termination without cause or for good reason near a sale vests it early, and before any sale the unvested units are held for the protection period.' : ''}</p><label>Termination date<input name="date" type="date" value="${ui.asOf}"></label><label>Reason<select name="reason">${Object.entries(TERMINATION_REASONS).map(([r, l]) => `<option value="${r}" ${r === 'other' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label><button class="btn danger" ${g.terminatedOn ? 'disabled' : ''}>Terminate</button></form>`}</section>
   ${holderSignatures(g.holderId, st.safes)}
@@ -2187,7 +2187,8 @@ app.addEventListener('submit', async (ev) => {
       addTx({ type: 'settle', date: d.date, grantId: g.id, shares: +d.shares }); break;
     }
     case 'forfeit': {
-      const g = deriveState(data, d.date).grants.find(x => x.id === f.dataset.id);
+      const then = deriveState(data, d.date);
+      const g = [...then.grants, ...then.phantoms].find(x => x.id === f.dataset.id);
       if (!g || !(+d.shares > 0) || +d.shares > g.outstanding) return err(`Enter between 1 and ${num(g ? g.outstanding : 0)} units.`);
       if (!await sure(`Give up ${num(+d.shares)} units of ${g.label}? They go back to the plan.`)) return;
       addTx({ type: 'forfeit', date: d.date, grantId: g.id, shares: +d.shares, reason: (d.reason || '').trim() }); break;
@@ -2575,7 +2576,7 @@ function paletteItems() {
   ];
   for (const [g, pages] of navGroups) for (const [p, l] of pages) items.push({ title: l, group: 'Go to', hint: g, keys: GO_KEYS[p] ? 'G ' + GO_KEYS[p].toUpperCase() : '', idle: ['captable', 'documents', 'ledger'].includes(p), run: () => go(p) });
   for (const sh of data.stakeholders) { const r = ct.rows.find(x => x.holderId === sh.id); items.push({ title: sh.name, group: 'Stakeholders', hint: [sh.relationship, r ? pct(r.pctFD) + ' fully diluted' : ''].filter(Boolean).join(' · '), keywords: `${sh.email || ''} ${sh.jobTitle || ''}`, run: () => go('stakeholder/' + sh.id) }); }
-  for (const g of st.grants) items.push({ title: `Grant ${g.label}`, group: 'Grants', hint: `${rawName(g.holderId)} · ${num(g.outstanding)} outstanding`, keywords: rawName(g.holderId), run: () => go('grant/' + g.id) });
+  for (const g of [...st.grants, ...st.phantoms]) items.push({ title: `Grant ${g.label}`, group: 'Grants', hint: `${rawName(g.holderId)} · ${num(g.outstanding)} outstanding`, keywords: rawName(g.holderId), run: () => go('grant/' + g.id) });
   for (const r of REPORTS) items.push({ title: r.name, group: 'Reports', hint: r.category, run: () => go('report/' + r.id) });
   items.push(...features.commands());
   for (const t of TEMPLATES) items.push({ title: t.name, group: 'Agreement templates', hint: t.category, run: () => go('template/' + t.id) });

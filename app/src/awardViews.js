@@ -9,7 +9,15 @@ export const OFFER_LABELS = /** @type {Record<string, string>} */ ({
   offered: 'Awaiting acceptance', declined: 'Offer declined', expired: 'Offer expired',
 });
 
+const REFUSED = ['declined', 'expired'];
+
 const awards = (/** @type {Row} */ state) => [...state.grants, ...state.phantoms, ...state.rsaAwards];
+
+/** The offer status of a restricted stock certificate whose award is not an accepted one, or ''. */
+export function offerLabel(/** @type {Row} */ state, /** @type {Row} */ cert) {
+  const award = state.rsaAwards.find((/** @type {Row} */ a) => a.id === cert.awardId);
+  return OFFER_LABELS[award?.offerStatus] || '';
+}
 
 /**
  * Data health: grants with no recorded approval (once the company records approvals at all), and performance results
@@ -21,7 +29,8 @@ export function awardChecks(state) {
   const list = awards(state);
   const approvedFrom = list.filter((g) => g.approval).map((g) => g.date).sort()[0];
   const unapproved = approvedFrom
-    ? list.filter((g) => !g.approval && g.date >= approvedFrom && !g.refused).map((g) => ({
+    ? list.filter((g) => !g.approval && g.date >= approvedFrom
+      && !g.refused && !REFUSED.includes(g.offerStatus)).map((g) => ({
       level: /** @type {const} */ ('warning'), text: `Grant ${g.label} has no recorded approval.`,
     }))
     : [];
@@ -41,7 +50,8 @@ export function awardChecks(state) {
  */
 export function awardDates(state) {
   return awards(state).flatMap((g) => {
-    const link = 'grant/' + g.id;
+    // restricted stock has no grant page
+    const link = state.rsaAwards.includes(g) ? 'stakeholder/' + g.holderId : 'grant/' + g.id;
     const offer = g.offerStatus === 'offered' && g.offer.expiresOn
       ? [{
         date: g.offer.expiresOn, title: `${g.label}: offer closes`, detail: 'The award must be accepted by then.', link,
