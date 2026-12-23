@@ -35,8 +35,8 @@ export function monthsBetween(a, b) {
   const d1 = new Date(a), d2 = new Date(b);
   let m = (d2.getUTCFullYear() - d1.getUTCFullYear()) * 12 + (d2.getUTCMonth() - d1.getUTCMonth());
   // the last day of a shorter month completes it, as addMonths() dates that installment
-  const lastDay = new Date(Date.UTC(d2.getUTCFullYear(), d2.getUTCMonth() + 1, 0)).getUTCDate();
-  if (d2.getUTCDate() < d1.getUTCDate() && d2.getUTCDate() < lastDay) m -= 1;
+  if (d2.getUTCDate() < d1.getUTCDate()
+    && d2.getUTCDate() < new Date(Date.UTC(d2.getUTCFullYear(), d2.getUTCMonth() + 1, 0)).getUTCDate()) m -= 1;
   return m;
 }
 
@@ -299,14 +299,33 @@ function lapsedAt(g, date, cocs, pools) {
   });
 }
 /** Plan balances with what has lapsed by a date returned, for the day totals the save check looks at. */
-const poolsWithLapses = (pools, grants, date, cocs) => pools.map((p) => {
-  const mine = grants.filter((g) => g.poolId === p.id && !isPhantom(g));
-  const lapsed = p.recycle === false ? 0 : mine.filter((g) => g.windowClosesOn)
-    .reduce((sum, g) => sum + lapsedAt(g, date, cocs, pools), 0);
-  const unanswered = mine.filter((g) => g.offer && offerStatus(g.offer, date) === 'expired')
-    .reduce((sum, g) => sum + Math.max(0, g.shares - g.exercised - g.cancelled), 0);
-  return lapsed + unanswered ? { ...p, returned: p.returned + lapsed + unanswered } : p;
-});
+const poolsWithLapses = (pools, grants, date, cocs, known) => {
+  const more = new Map(); // plan -> units that have come back by this day
+  for (const g of grants) {
+    if (!(g.windowClosesOn && date > g.windowClosesOn) && !g.offer) continue;
+    const pool = poolFor(pools, g);
+    if (!pool) continue;
+    let back = g.windowClosesOn && pool.recycle !== false ? settledLapse(g, date, cocs, pools, known) : 0;
+    if (g.offer && offerStatus(g.offer, date) === 'expired') back += Math.max(0, g.shares - g.exercised - g.cancelled);
+    if (back) more.set(pool.id, (more.get(pool.id) || 0) + back);
+  }
+  return pools.map((p) => (more.has(p.id) ? { ...p, returned: p.returned + more.get(p.id) } : p));
+};
+/**
+ * lapsedAt() for the day-by-day totals. Once a window has closed the figure only changes when the award does, so it is
+ * worked out once per state of the award; without this a long ledger works through every closed window on every day.
+ * A sale of the company can still move it, so nothing is kept when one is on record.
+ */
+function settledLapse(g, date, cocs, pools, known) {
+  if (cocs.length) return lapsedAt(g, date, cocs, pools);
+  const key = `${g.exercised}|${g.cancelled}|${g.shares}|${g.windowClosesOn}|${g.terminatedOn}|`
+    + `${g.performanceMissed}|${g.cashedOut}|${g.outcomes ? Object.keys(g.outcomes).length : 0}`;
+  const kept = known.get(g);
+  if (kept?.key === key) return kept.units;
+  const units = lapsedAt(g, date, cocs, pools);
+  known.set(g, { key, units });
+  return units;
+}
 /** The plan an award draws on. Phantom units draw on none. */
 const poolFor = (pools, g) => (isPhantom(g) ? undefined : pools.find((x) => x.id === g.poolId));
 /** Cancels what is left of an award whose offer was turned down or ran out, and returns it to the plan. */
@@ -379,6 +398,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     ...(c.restricted.vestBasis ? { vestBasis: { ...c.restricted.vestBasis, shares: c.restricted.vestBasis.shares * n / c.shares } } : {}) } : undefined;
   const entries = [...effectiveLedger(data)].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let day = ''; // for opts.onDay, which sees the totals at the end of each day that has entries
+  const known = new WeakMap(); // closed windows already worked out, for those totals
   const cocs = cocList(data).filter(c => c.date <= asOf);
   // vesting_amend entries (append-only corrections: the vesting terms of an issuance, e.g. from a formation record) replace the terms of the issue they name
   // A vesting_amend can carry the schedule (a `restricted` block, or a `vesting` { months, cliff, vestStart? }), the acceleration
@@ -392,7 +412,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const limbo = [];      // grants whose holder left (qualifying, double trigger) before any change of control
   for (const e of entries) {
     if (e.date > asOf) continue;
-    if (day && e.date !== day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs), classes);
+    if (day && e.date !== day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs, known), classes);
     day = e.date;
     switch (e.type) {
       case 'issue': {
@@ -651,7 +671,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
       }
     }
   }
-  if (day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs), classes);
+  if (day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs, known), classes);
   // limbo grants: a change of control in the pre-window vests their unvested units; once the window has
   // closed without one, what is still unvested is cancelled. Inside the window the units stay outstanding.
   for (const g of limbo) {

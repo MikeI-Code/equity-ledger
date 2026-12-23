@@ -82,7 +82,8 @@ const paid = tx('ex', 'exercise', '2024-06-01', { grantId: 'g', shares: 100, pay
 {
   for (const [ratio, exercised] of [[10, 6000], [2, 100]]) {
     const data = base([reserve, option(), split('2024-03-01', ratio),
-      tx('ex', 'exercise', '2025-01-10', { grantId: 'g', shares: exercised }), leave('2025-07-15', { holderId: undefined, grantId: 'g' })]);
+      tx('ex', 'exercise', '2025-01-10', { grantId: 'g', shares: exercised }),
+      leave('2025-07-15', { holderId: undefined, grantId: 'g' })]);
     const read = ocfToLedger(toOCF(data));
     const back = draftData(read.draft);
     const [a, b] = [state(data).grants[0], state(back).grants[0]];
