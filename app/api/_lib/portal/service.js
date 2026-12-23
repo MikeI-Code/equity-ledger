@@ -10,6 +10,7 @@ import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { multiplyMoney } from '../../../src/money.js';
 import { windowShut } from '../../../src/exerciseWindow.js';
 import { canMove, requestKind } from './requestStates.js';
+import { emitEvent } from '../events.js';
 
 export class PortalError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -68,7 +69,15 @@ export async function revokeHolder(store, holderId, scope) {
   // holder has given it, and it stays until it is recorded.
   // a request the holder has paid on, or whose payment the company confirmed, is money to account for: it stays too
   const unpaid = (v) => v.status === 'pending' || (v.tracked && !v.confirmed && ['approved', 'awaiting_payment'].includes(v.status));
-  for (const r of await store.list('requests', { holderId })) if (requestKind(r.value) !== 'offer' && unpaid(r.value)) await store.put('requests', r.key, { ...r.value, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked' }, { holderId });
+  for (const r of await store.list('requests', { holderId })) {
+    const v = r.value;
+    if (requestKind(v) === 'offer' || !unpaid(v)) continue;
+    // only the row that was read: a payment reported in the meantime is kept
+    const next = { ...v, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked', ...(v.tracked ? { rev: (v.rev || 0) + 1, reason: 'access' } : {}) };
+    if (!(await store.replaceIf('requests', r.key, v, next, { holderId }))) continue;
+    const kind = requestKind(v) === 'cashout' ? 'cashout.decided' : 'exercise.cancelled';
+    await emitEvent({}, { kind, companyId: v.companyId || scope?.companyId || '', holderId, subject: v.id, data: { grantId: v.grantId, status: 'cancelled' } });
+  }
   return { revoked: n > 0 };
 }
 

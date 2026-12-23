@@ -12,7 +12,8 @@ import { TOKEN, offerServer } from './testOfferServer.js';
 import { onEvent } from '../api/_lib/events.js';
 import { sweepAllDeadlines } from '../api/_lib/portal/requestRoutes.js';
 import { recordRequest } from './exerciseFlow.js';
-import { settingsFrom } from './exercisePages.js';
+import { exerciseFeature, settingsFrom } from './exercisePages.js';
+import { forgetDrafts, keepDraft } from './formKit.js';
 import { currentQuote, submitExerciseForm } from './exercisePortal.js';
 import { awardRequestHtml, requestsHtml } from './exercisePortalView.js';
 import { cashOutBar, exerciseSettings, payoutPerUnit, paymentDeadline, taxEstimate } from './exerciseTerms.js';
@@ -417,4 +418,67 @@ assert(holderRoute('POST', '/requests/quote') && holderRoute('POST', '/requests/
   await submitExerciseForm(portal, 'exercise-payment', { id }, { reference: 'W9', paidOn: '2026-12-23' });
   assert(!String(requestsHtml(await t.me(t.ada))).includes(BANK), 'reported: the form goes away');
   assert(await submitExerciseForm(portal, 'login', {}, {}) === null, 'other forms are not taken');
+}
+
+// ---------- money that arrived in time, confirmed late ----------
+{
+  const t = await setup();
+  t.data.ledger.push(tx('gone', 'termination', '2026-12-20', {
+    stakeholderId: 'ada', exercisableUntil: '2026-12-26', reason: 'resigned',
+  }));
+  t.server.save(t.data);
+  const { id } = (await t.ask(t.ada, { grantId: 'g1', shares: 10 })).json.request;
+  await t.decide(id, { decision: 'approved' });
+  await t.post(`/requests/${id}/payment`, { reference: 'W1', paidOn: '2026-12-23' }, t.ada);
+  t.server.clock.now += 10 * 86400000;
+  const late = await t.act(id, 'confirm', { receivedOn: '2026-12-23' });
+  assert(late.status === 200 && !!late.json.entry, 'confirmed after the window closed, dated the day it arrived');
+  assert(t.record(late.json.entry).length === 0, 'and the save accepts it');
+}
+
+// ---------- undoing ----------
+{
+  const t = await setup();
+  const { id } = (await t.ask(t.ada, { grantId: 'g1', shares: 10 })).json.request;
+  await t.decide(id, { decision: 'approved' });
+  await t.post(`/requests/${id}/payment`, { reference: 'W1', paidOn: '2026-12-23' }, t.ada);
+  const entry = (await t.act(id, 'confirm')).json.entry;
+  await t.act(id, 'reopen');
+  let row = (await t.list())[0];
+  assert(row.status === 'payment_reported' && row.confirmed === null && !!row.payment,
+    'undoing a confirmation keeps what the holder reported');
+  const past = await t.act(id, 'reopen', { payBy: '2026-01-01' });
+  assert(past.status === 400, 'a new last day in the past is refused');
+  await t.act(id, 'reopen', { payBy: '2027-01-15' });
+  row = (await t.list())[0];
+  assert(row.status === 'awaiting_payment' && row.payment === null && row.payBy === '2027-01-15',
+    'money that did not arrive: waiting again, with the new day');
+  assert(t.record(entry).length === 0 && (await t.list())[0].status === 'completed',
+    'an entry that reaches the records after an undo still completes the request');
+}
+
+// ---------- the early flag, and two records of one person ----------
+{
+  const t = await setup();
+  const first = t.data.ledger.find((/** @type {any} */ e) => e.id === 'g1');
+  Object.assign(/** @type {any} */ (first), { allowEarlyExercise: true });
+  t.server.save(t.data);
+  const within = await t.post('/requests/quote', { grantId: 'g1', shares: 1, early: true }, t.ada);
+  assert(within.json.quote.terms.early === false, 'taking only vested units is not an early exercise');
+}
+
+// ---------- a refused settings form keeps what was typed ----------
+{
+  forgetDrafts();
+  keepDraft('exercise-settings', { instructions: 'Pay the new account', taxRates: 'oops' });
+  globalThis.sessionStorage = /** @type {any} */ ({ getItem: () => '', setItem() {}, removeItem() {} });
+  const real = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async () => new Response('{"requests":[]}', { status: 200 }));
+  const ctx = /** @type {any} */ ({
+    data: base(), esc: (/** @type {unknown} */ v) => String(v ?? ''), route: () => [], render: () => {},
+  });
+  const page = String(/** @type {any} */ (exerciseFeature(ctx).pages).exercises());
+  globalThis.fetch = real;
+  assert(page.includes('Pay the new account') && page.includes('oops'), 'the typed bank details survive a refusal');
+  forgetDrafts();
 }

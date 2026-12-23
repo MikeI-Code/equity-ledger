@@ -8,6 +8,9 @@ import { isRecorded } from './offerRows.js';
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {Record<string, any>} Row */
 
+// the company the signed-in admin has open (store.js sets it)
+const openCompany = () => /** @type {any} */ (globalThis).EQUITY_COMPANY_ID;
+
 const path = (/** @type {string} */ id, /** @type {string} */ action) => (
   `/admin/requests/${encodeURIComponent(id)}/${action}`
 );
@@ -32,11 +35,11 @@ export const requestStep = (id, action, body = {}) => (
  * @returns {Promise<string[]>} why it is not finished; empty when it is
  */
 export async function recordRequest(ctx, id, payment) {
-  const company = ctx.data;
+  const company = openCompany();
   const out = await requestStep(id, 'confirm', payment);
   if (!out.entry) return [];
   // another company may have been opened while the server answered
-  if (ctx.data.company?.name !== company.company?.name) {
+  if (openCompany() !== company) {
     return ['Another company is open now. Open the company of this request and record it there.'];
   }
   if (isRecorded(ctx.data, out.entry.id)) {

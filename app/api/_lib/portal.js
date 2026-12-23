@@ -215,6 +215,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
           await exerciseEvent(env, now, `exercise.${request.status}`, scope.companyId, request, request.holderId);
         }
         await tell(notify, async (n) => {
+          if (request.kind === 'cashout') return;
           const email = await svc.holderEmail(store, request.holderId), company = scope.companyId && await (accounts || await createAccountStore(env)).getCompany(scope.companyId);
           if (email && company) n.exerciseAnswered(company, email);
         });
@@ -303,7 +304,8 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const server = { env, store, company: await uploadContext(env, accounts, session), signing, now };
       const out = await holderRequestRoute(server, session, decodeURIComponent(path), data);
       if (out) {
-        if (path === '/requests') {
+        // the emails speak of exercising, so a cash-out sends none
+        if (path === '/requests' && out.request.kind !== 'cashout') {
           await tell(notify, async (n) => n.exerciseAsked(server.company.accounts, { id: server.company.companyId, name: server.company.companyName }, { id: session.holderId, name: session.name || session.email }));
         }
         return json(200, out);

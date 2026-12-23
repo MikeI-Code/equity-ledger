@@ -178,7 +178,8 @@ rates to use. The app supplies no rates.
    A net exercise skips payment.
 5. **Deadline.** A request still waiting for payment after its last day is cancelled (checked hourly by
    `server/serve.mjs`, and whenever the holder's page or your list is opened). One the holder reported as paid is never
-   cancelled by the deadline: confirm it, or press **Payment not received** to give a new date.
+   cancelled by the deadline: confirm it, or, if the money did not arrive, enter a new last day and press
+   **Payment not received**. **Undo confirmation** takes back only your confirmation; the holder's report stays.
 
 Bank instructions are part of the company's records, encrypted with its key. Everyone who can open the company's
 records can read them. The portal sends them only to a signed-in holder who has an approved request waiting for
@@ -190,7 +191,8 @@ withholding. For an ISO: the same spread with a note about the alternative minim
 is not advice.
 
 **Early exercise** gives restricted shares on the original vesting schedule. The holder is shown the 30-day 83(b)
-deadline before signing and on the finished request.
+deadline before signing and on the finished request. Only a request that takes units not yet vested counts as early.
+The NSO estimate for such units assumes the election is filed.
 
 ## Cash-out
 

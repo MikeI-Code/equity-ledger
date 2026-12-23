@@ -7,8 +7,8 @@ import { CASH_OUT_TYPES, election83bDue, exerciseSettings } from './exerciseTerm
 import { multiplyMoney } from './money.js';
 import { promptDialog } from './ui.js';
 import {
-  checkbox, commit, forgetDraft, forgetDrafts, formValues, input, isBusy, list, once, problemBox, refuse, savedWords,
-  text,
+  checkbox, commit, draftOf, forgetDraft, forgetDrafts, formValues, input, isBusy, list, once, problemBox, refuse,
+  savedWords, text,
 } from './formKit.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
@@ -117,12 +117,14 @@ function recordForm(/** @type {PageContext} */ ctx, /** @type {Row} */ r) {
   const fields = fixed ? `<p class="note">Confirmed for ${ctx.esc(fixed.receivedOn)}, not yet on the ledger.</p>`
     : `${input(key, 'receivedOn', words.date, { type: 'date', value: r.payment?.paidOn || ctx.today() })}
       ${words.reference ? input(key, 'reference', words.reference) : ''}`;
+  const newDay = !fixed && r.status === 'payment_reported' ? input(key, 'payBy',
+    'New last day to pay, if it did not arrive', { type: 'date' }) : '';
   const due = fixed && r.early && election83bDue(fixed.receivedOn) < ctx.today()
     ? '<p class="note">The 30-day 83(b) deadline for this date has passed. Tell the holder.</p>' : '';
   const undo = fixed ? button(ctx, 'exercise-reopen', r, 'Undo confirmation')
     : r.status === 'payment_reported' ? button(ctx, 'exercise-reopen', r, 'Payment not received') : '';
   return `<form class="row" data-form="exercise-record" data-id="${ctx.esc(r.id)}">${fields}
-    <button class="btn small primary">${words.button}</button> ${undo}
+    <button class="btn small primary">${words.button}</button> ${newDay}${undo}
     ${fixed ? '' : button(ctx, 'exercise-cancel', r, 'Cancel request', 'danger')}</form>${due}${problemBox(key)}`;
 }
 
@@ -152,13 +154,16 @@ const percent = (/** @type {number} */ rate) => Math.round(rate * 1e6) / 1e4;
 function settingsCard(/** @type {PageContext} */ ctx) {
   const s = exerciseSettings(ctx.data);
   const key = 'exercise-settings';
-  const rates = s.taxRates.map((r) => `${r.label}: ${percent(r.rate)}`).join('\n');
+  // what was typed is kept when the form is refused: redrawing the saved bank details would lose a change unnoticed
+  const draft = draftOf(key)?.values;
+  const instructions = draft ? text(draft, 'instructions') : s.instructions;
+  const rates = draft ? text(draft, 'taxRates') : s.taxRates.map((r) => `${r.label}: ${percent(r.rate)}`).join('\n');
   const cash = s.cashOut;
   const types = CASH_OUT_TYPES.map((t) => checkbox(key, 'types', t === 'PHANTOM' ? 'Phantom units' : t,
     { value: t, checked: !!cash?.types.includes(t) })).join('');
   return `<section class="card"><h2>Settings</h2><form class="stack" data-form="${key}">
     <label>How to pay the company (bank instructions)<textarea name="instructions" rows="5" maxlength="2000">${
-  ctx.esc(s.instructions)}</textarea></label>
+  ctx.esc(instructions)}</textarea></label>
     <p class="muted">Kept encrypted with the company's records. Shown only to a signed-in holder while a payment is due
     on a request you approved.${s.instructionsUpdatedOn
     ? ` Last changed ${ctx.esc(s.instructionsUpdatedOn)} by ${ctx.esc(s.instructionsUpdatedBy)}.` : ''}</p>
@@ -379,8 +384,10 @@ function onDecline(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ co
     'Declined.');
 }
 function onReopen(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ control) {
-  return withNote(ctx, control, 'Set back to waiting for payment',
-    (id, note) => requestStep(id, 'reopen', { note }), 'Set back.');
+  const field = /** @type {any} */ (control.closest?.('form'))?.elements?.namedItem('payBy');
+  const payBy = field?.value || '';
+  return withNote(ctx, control, 'Undo or set back', (id, note) => requestStep(id, 'reopen', { note, payBy }),
+    'Done.');
 }
 function onCancel(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ control) {
   return withNote(ctx, control, 'Cancel request', (id, note) => requestStep(id, 'cancel', { note }), 'Cancelled.');

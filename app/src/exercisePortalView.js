@@ -37,9 +37,10 @@ const rows = (/** @type {[string, string][]} */ pairs) => `<table><tbody>${pairs
   .map(([label, value]) => `<tr><th>${label}</th><td>${value}</td></tr>`).join('')}</tbody></table>`;
 
 /** The estimate, always called one. */
-export function estimateHtml(/** @type {Row | null | undefined} */ tax) {
+export function estimateHtml(/** @type {Row | null | undefined} */ tax, early = false) {
   if (!tax || tax.kind === 'none') return '';
-  const confirm = 'This is an estimate, not tax advice. Confirm it with your accountant.';
+  const confirm = (early ? 'For units not yet vested it assumes you file an 83(b) election; without one they are '
+    + 'generally taxed as they vest. ' : '') + 'This is an estimate, not tax advice. Confirm it with your accountant.';
   if (tax.gain === null) {
     return `<p class="muted">No current value per share is on record, so no tax estimate is shown. ${confirm}</p>`;
   }
@@ -79,7 +80,7 @@ function quoteHtml(/** @type {Row} */ quote) {
     ${esc(quote.electionDueIfToday)}. Ask your own tax
     adviser.</p>` : '';
   return `<div class="note-box"><h3>${cashOut ? 'Cash-out request' : 'Exercise agreement'}</h3>${rows(pairs)}
-    ${estimateHtml(quote.estimate)}${election}<p>${words}</p>
+    ${estimateHtml(quote.estimate, t.early)}${election}<p>${words}</p>
     <form class="stack" data-portal-form="exercise-sign" data-grant="${esc(quote.grantId)}">
     <label>Type your full name to sign<input name="name" maxlength="200" autocomplete="name" required></label>
     <label class="check"><input type="checkbox" name="agree" required> I have read this and agree.</label>
