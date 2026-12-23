@@ -52,6 +52,15 @@ function convertSafes(chosen, capitalisation, price) {
     shares = usable.map((s) => s.converting / priceOf(s, total));
   }
   const total = capitalisation + shares.reduce((a, b) => a + b, 0);
+  // converting amounts that take the whole of their caps or more have no solution: the figures never settle
+  const settled = usable.every((s, i) => (
+    Math.abs(s.converting / priceOf(s, total) - shares[i]) <= Math.max(0.5, shares[i] * 1e-9)
+  ));
+  if (!settled) {
+    const words = 'These SAFEs and notes cannot all convert at their caps: together they would take more than the '
+      + 'whole company. Give a price per share, or convert fewer.';
+    return { rows: [], problems: [...problems, words] };
+  }
   const rows = usable.map((s, i) => ({
     id: s.id, label: s.label, holderId: s.holderId, amount: roundCents(s.converting),
     price: priceOf(s, total), shares: Math.round(shares[i]),

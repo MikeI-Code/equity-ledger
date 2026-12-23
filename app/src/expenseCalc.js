@@ -2,7 +2,8 @@
 // The cost recognised for one award by a date, using only what had happened by then. Every figure of the reports is
 // a difference between two of these, so true-ups, reversals and catch-ups all come out of the same subtraction.
 //
-// Attribution is by calendar day over the service period (vesting start to vest date). ASC 718 allows straight-line
+// Attribution is by calendar day over the service period (service start to vest date; under ASC 718 service starts no
+// earlier than the grant date, under IFRS 2 it may start with vesting). ASC 718 allows straight-line
 // for awards that vest on service only, never below the value already vested; otherwise, and always under IFRS 2,
 // each tranche is spread over its own period. Performance conditions count when assessed probable, at the expected
 // payout; market conditions count whatever the outcome, their odds being inside the entered fair value.
@@ -14,6 +15,7 @@ import { yearsBetween } from './expenseValue.js';
 /**
  * @typedef {object} Policy
  * @property {boolean} graded spread each tranche over its own period
+ * @property {string} serviceStart the day attribution starts
  * @property {boolean} estimate expect forfeitures at a yearly rate and true up
  * @property {number} rate the yearly forfeiture rate, a fraction
  * @property {number} value fair value of a unit at grant
@@ -102,7 +104,7 @@ const EVENTS = {
     const add = policy.incremental(e);
     if (!(add > 0)) return;
     // units already exercised are not repriced; they are the earliest ones
-    let used = award.events.filter((x) => x.type === 'exercise' && x.date <= e.date)
+    let used = award.events.filter((x) => (x.type === 'exercise' || x.type === 'cashout') && x.date <= e.date)
       .reduce((sum, x) => sum + x.units, 0);
     for (const lot of [...lots].filter((l) => !l.gone).sort((a, b) => a.vests.localeCompare(b.vests))) {
       const skip = Math.min(used, lot.units);
@@ -165,16 +167,40 @@ const added = (/** @type {Row} */ l, /** @type {string} */ at, /** @type {number
   ), 0)
 );
 
+/**
+ * A repricing's added cost on the straight line: units already vested at once, the rest on one line from the
+ * repricing to the last vest date, never below what has vested.
+ */
+function straightAdded(/** @type {Row[]} */ lots, /** @type {string} */ at, /** @type {(l: Row) => number} */ stays) {
+  const events = /** @type {Map<string, { from: string, parts: { l: Row, amount: number }[] }>} */ (new Map());
+  for (const l of lots) {
+    for (const x of l.extra) {
+      const key = `${x.from}|${x.value}`;
+      const known = events.get(key) || { from: x.from, parts: /** @type {{ l: Row, amount: number }[]} */ ([]) };
+      events.set(key, known);
+      known.parts.push({ l, amount: l.units * x.value * stays(l) });
+    }
+  }
+  const sum = (/** @type {{ amount: number }[]} */ parts) => parts.reduce((a, p) => a + p.amount, 0);
+  return [...events.values()].reduce((total, { from, parts }) => {
+    const atOnce = parts.filter((p) => p.l.done || p.l.vests <= from);
+    const rest = parts.filter((p) => !atOnce.includes(p));
+    const end = rest.reduce((last, p) => (p.l.vests > last ? p.l.vests : last), '');
+    const vested = sum(rest.filter((p) => complete(p.l, at)));
+    return total + sum(atOnce) + Math.max(end ? sum(rest) * served(from, end, at) : 0, vested);
+  }, 0);
+}
+
 /** Straight-line over the whole service period, never below the value vested so far. */
-function straight(/** @type {Row[]} */ lots, /** @type {Award} */ award, /** @type {string} */ at,
-  /** @type {(l: Row) => number} */ base) {
+function straight(/** @type {Row[]} */ lots, /** @type {string} */ at,
+  /** @type {(l: Row) => number} */ base, /** @type {string} */ start) {
   // units recognised at once (cancelled, or sped up by a sale) stand outside the line
   const early = lots.filter((l) => l.done);
   const rest = lots.filter((l) => !l.done);
   const total = rest.reduce((sum, l) => sum + base(l), 0);
   const end = rest.reduce((last, l) => (l.vests > last ? l.vests : last), '');
   const floor = rest.filter((l) => complete(l, at)).reduce((sum, l) => sum + base(l), 0);
-  const line = end ? total * served(award.start, end, at) : 0;
+  const line = end ? total * served(start, end, at) : 0;
   return Math.max(line, floor) + early.reduce((sum, l) => sum + base(l), 0);
 }
 
@@ -193,11 +219,12 @@ export function cumulativeCost(award, at, policy, known = at) {
   const base = (/** @type {Row} */ l) => /** @type {{ base: number }} */ (values.get(l)).base;
   const graded = policy.graded || award.conditions.length > 0;
   const grant = graded
-    ? lots.reduce((sum, l) => sum + base(l) * (complete(l, at) ? 1 : served(award.start, l.vests, at)), 0)
-    : straight(lots, award, at, base);
-  const repriced = lots.reduce((sum, l) => (
-    sum + added(l, at, /** @type {{ stays: number }} */ (values.get(l)).stays * expected(l, known, policy))
-  ), 0);
+    ? lots.reduce((sum, l) => sum + base(l) * (complete(l, at) ? 1 : served(policy.serviceStart, l.vests, at)), 0)
+    : straight(lots, at, base, policy.serviceStart);
+  const stays = (/** @type {Row} */ l) => (
+    /** @type {{ stays: number }} */ (values.get(l)).stays * expected(l, known, policy)
+  );
+  const repriced = graded ? lots.reduce((sum, l) => sum + added(l, at, stays(l)), 0) : straightAdded(lots, at, stays);
   const bought = award.events.filter((e) => e.type === 'cashout' && e.date <= known)
     .reduce((sum, e) => sum + policy.excess(e), 0);
   return grant + repriced + bought;

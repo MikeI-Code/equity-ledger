@@ -55,14 +55,21 @@ export function assumptionFor(/** @type {CompanyData} */ data, /** @type {Report
   return defaultAssumption(award, report, fmvAt(data, award.date, award.date));
 }
 
+/** The exercise price in force, in the shares of `date`, counting repricings before it (or on it when asked). */
+function strikeOn(/** @type {Award} */ award, /** @type {string} */ date, /** @type {boolean} */ sameDay) {
+  const factor = award.factor(date);
+  const earlier = (/** @type {string} */ d) => d < date || (sameDay && d === date);
+  const last = award.events.filter((e) => e.type === 'reprice' && earlier(e.date)).pop();
+  return last ? last.strike / (factor / award.factor(last.date)) : award.strike / factor;
+}
+
 /** Added value per grant unit of a repricing: the new terms less the old, both valued on the day. */
 function incrementalOf(/** @type {CompanyData} */ data, /** @type {Award} */ award, /** @type {Assumption} */ a,
   /** @type {Row} */ event) {
   const fmv = fmvAt(data, event.date, event.date);
   if (!fmv || !(fmv.value > 0)) return 0;
   const factor = award.factor(event.date);
-  const earlier = award.events.filter((e) => e.type === 'reprice' && e.date < event.date).pop();
-  const before = earlier ? earlier.strike / (factor / award.factor(earlier.date)) : award.strike / factor;
+  const before = strikeOn(award, event.date, false);
   const vesting = award.tranches.reduce((sum, t) => sum + t.units * yearsBetween(event.date, t.date), 0)
     / Math.max(1, award.shares);
   const term = (vesting + yearsBetween(event.date, award.expires)) / 2;
@@ -78,7 +85,7 @@ function excessOf(/** @type {CompanyData} */ data, /** @type {Award} */ award, /
   /** @type {Row} */ event) {
   const fmv = fmvAt(data, event.date, event.date);
   if (!fmv || !(fmv.value > 0)) return 0;
-  const strike = award.strike / award.factor(event.date);
+  const strike = strikeOn(award, event.date, true);
   const each = award.type === 'RSU' || award.type === 'RSA' ? fmv.value : callValue({
     price: fmv.value, strike, term: yearsBetween(event.date, award.expires) / 2, rate: a.riskFree / 100,
     volatility: a.volatility / 100, yield: (a.dividendYield || 0) / 100,
@@ -108,6 +115,7 @@ export function measured(data, report, award) {
   /** @type {import('./expenseCalc.js').Policy} */
   const policy = {
     graded: ifrs || report.attribution === 'graded',
+    serviceStart: !ifrs && award.date > award.start ? award.date : award.start,
     estimate: ifrs || report.forfeiture === 'estimate',
     rate: (Number(report.forfeitureRate) || 0) / 100,
     value: value || 0, marketValue: marketValue || 0, assessments, treatments: report.treatments || {},
@@ -302,9 +310,12 @@ function optionRollForward(/** @type {CompanyData} */ data, /** @type {Report} *
       opening, granted, exercised, expired, closing: now.outstanding, exercisable: now.exercisable,
       forfeited: opening + granted - exercised - expired - now.outstanding,
     };
+    // the opening line keeps the price of that day, so a repricing in the range does not restate it
+    const toEnd = then ? award.factor(report.to) / award.factor(addDays(report.from, -1)) : 1;
+    const prices = { opening: then ? then.strike / toEnd : 0, granted: award.strike / award.factor(report.to) };
     for (const n of names) {
       sums[n].units += units[n];
-      sums[n].value += units[n] * now.strike;
+      sums[n].value += units[n] * (n === 'opening' || n === 'granted' ? prices[n] : now.strike);
     }
   }
   return names.map((n) => ({

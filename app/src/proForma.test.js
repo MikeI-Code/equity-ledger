@@ -64,6 +64,14 @@ check(proForma(noted, terms({ convert: { n: { price: 1 } } }), '2026-01-01').con
 check(proForma(noted, terms({ convert: { n: {} } }), '2026-01-01').problems.length === 1,
   'no cap and no price is reported');
 
+// a cap of 90,000 for 100,000 invested has no solution, and says so
+const greedy = company({ ledger: [
+  tx('s', 'safe', '2025-01-01', { holderId: 'bo', amount: 100000, cap: 90000, label: 'S' }),
+  tx('c', 'issue', '2023-01-01', { holderId: 'ada', classId: 'common', shares: 500, price: 0.001 }),
+] });
+const stuck = proForma(greedy, terms({ convert: { s: {} } }), '2026-01-01');
+check(stuck.conversions.length === 0 && stuck.problems.length === 1, 'an impossible cap is reported');
+
 // ---------- the pages: create, choose, export ----------
 const { app, show, html, reset } = await bootAdmin(structuredClone(adminCompany()));
 await app.submit({ form: 'pf-new' }, { name: '<b>One</b>', date: '2026-12-01' });

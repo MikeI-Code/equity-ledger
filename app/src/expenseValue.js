@@ -29,14 +29,16 @@ export function yearsBetween(/** @type {string} */ from, /** @type {string} */ t
 }
 
 /**
- * The simplified expected term: the average of the weighted-average time to vest and the contractual life.
- * @param {{ start: string, date: string, expires: string, tranches: { date: string, units: number }[] }} award
+ * The simplified expected term: the average of the weighted-average time to vest and the contractual life, both
+ * from the grant date. Stock units have no exercise, so theirs is the time to vest alone.
+ * @param {{ type?: string, date: string, expires: string, tranches: { date: string, units: number }[] }} award
  * @returns {number} years
  */
 export function simplifiedTerm(award) {
   const units = award.tranches.reduce((sum, t) => sum + t.units, 0);
   const vesting = units
-    ? award.tranches.reduce((sum, t) => sum + t.units * yearsBetween(award.start, t.date), 0) / units : 0;
+    ? award.tranches.reduce((sum, t) => sum + t.units * yearsBetween(award.date, t.date), 0) / units : 0;
+  if (award.type === 'RSU') return vesting;
   return (vesting + yearsBetween(award.date, award.expires)) / 2;
 }
 

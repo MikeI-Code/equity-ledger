@@ -45,14 +45,17 @@ their own assumptions.
 - Stock units: the share value, discounted by the dividend yield over the term. Restricted stock: share value less
   price paid.
 - Starting assumptions: the recorded share value in force at grant; the report's volatility, rate and yield; the
-  simplified term (average of the unit-weighted time to vest and the contract life). Saving stores them per grant.
+  simplified term (average of the unit-weighted time to vest and the contract life, from grant; for stock units,
+  the time to vest). Saving stores them per grant.
   Each row has a "reviewed" mark and a source note. The simplified term is only allowed in some circumstances:
   confirm it.
 
 ### Recognition
 
-- Attribution is by calendar day from the vesting start to each vest date. Nothing is booked before the grant date;
-  cost for service already rendered is caught up on it.
+- Attribution is by calendar day to each vest date. Nothing is booked before the grant date. Under ASC 718 service
+  starts no earlier than the grant date: when vesting began before it, only units already vested are recognised at
+  once and the rest is spread from grant. Under IFRS 2 it starts with vesting and is caught up at grant. If an award
+  has an earlier service inception date under ASC 718, adjust by hand.
 - ASC 718: straight-line for service-only awards, never below the value already vested, or graded by tranche.
   Awards with a performance or market condition are always by tranche.
 - Forfeitures: as they happen, or an estimated yearly rate applied to unvested tranches and trued up to what
@@ -65,7 +68,7 @@ their own assumptions.
   forfeiture.
 - Acceleration: the remaining cost of the accelerated units is recognised on the acceleration date.
 - Repricing: incremental cost is the new value less the old, both at the repricing date; vested units at once,
-  unvested over the remaining service.
+  unvested over the remaining service (on one line when the report is straight-line).
 - Cash-outs: cash paid above the value of what was bought back is further cost.
 - A stock split does not change any cost.
 
@@ -79,7 +82,8 @@ value, cancellations by the employee, group settlements, and tax withholding set
 
 Locking keeps the figures of ended periods, the assumptions and the settings of that moment. Later changes to the
 records or assumptions show as an adjustment in the first open period. The server refuses a save that changes or
-removes a lock, deletes a report that has one, or changes its start date or period length.
+removes a lock, deletes a report that has one, or changes its start date or period length. It does not recompute
+the figures of a newly added lock.
 
 ### Output
 
@@ -89,7 +93,8 @@ roll-forwards, unrecognised cost and assumption ranges; CSV exports.
 
 ### Not covered
 
-Income tax and deferred tax, payroll taxes, liability awards (phantom units and cash-settled SARs are listed, not
+Fiscal years that do not follow the calendar (periods are calendar months, quarters and years), income tax and
+deferred tax, payroll taxes, liability awards (phantom units and cash-settled SARs are listed, not
 measured), restricted share issues made outside an award plan (counted and reported), awards to non-employees as a
 separate class, earnings per share, private-company elections (calculated value, intrinsic value for liability
 awards) and the other disclosures a set of accounts may need.

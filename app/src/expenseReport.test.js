@@ -125,6 +125,31 @@ const marketReport = report({ assumptions: { g: {
 check(near(at(market, marketReport, '2027-01-01'), 6000), 'market condition not met: still recognised');
 check(buildReport(market, report()).byAward[0].missing === 'no_market_value', 'needs an entered value');
 
+// ---------- vesting that began before the grant ----------
+// vesting from 2025-01-01, granted 2025-07-01: under ASC 718 service starts at grant, 1,280 days to 2029-01-01
+const dated = firm([{ ...unit(), date: '2025-07-01' }]);
+check(near(at(dated, report(), '2025-12-31'), (40000 * 184) / 1280), 'no catch-up on the grant date');
+check(near(at(dated, report(), '2026-01-01'), 10000), 'the vested floor still applies');
+// IFRS 2 starts with vesting: tranche k of 10,000 over k years, caught up to 2025-07-01 (182 days)
+check(near(at(dated, report({ standard: 'ifrs2' }), '2025-07-01'),
+  10000 * (182 / 365 + 182 / 730 + 182 / 1095 + 182 / 1461)), 'IFRS 2: service before grant');
+
+// ---------- repricing on the straight line, after a cash-out, and what follows ----------
+// vested 1,000 at once, the other 3,000 on one line from 2026-07-01 to 2029-01-01: 184 of 915 days
+const lineReport = { ...entered, attribution: /** @type {const} */ ('straight') };
+check(near(at(repriced, lineReport, '2026-12-31') - at(without, lineReport, '2026-12-31'),
+  1000 + (3000 * 184) / 915), 'repricing on the straight line');
+// 100 units bought back before the repricing are not repriced: 3,000 + 900 x 4
+const bought = withEntries(repriced, [tx('co', 'cash_out', '2026-02-01', { grantId: 'g', units: 100, amount: 0 })]);
+check(near(at(bought, entered, '2029-01-01'), 6600), 'units cashed out are not repriced');
+// after the repricing a unit is worth 8 - 4 = 4: paying 600 for 100 is 200 of further cost
+const paid = withEntries(repriced, [tx('co', 'cash_out', '2027-02-01', { grantId: 'g', units: 100, amount: 600 })]);
+check(near(at(paid, entered, '2029-01-01') - at(repriced, entered, '2029-01-01'), 200), 'excess at the new price');
+const later = report({ from: '2026-01-01' });
+const prices = disclosure(repriced, later, buildReport(repriced, later)).options;
+check(prices[0].price === 10 && prices.find((x) => x.line === 'closing')?.price === 4, 'opening keeps its price');
+check(simplifiedTerm({ ...frame, type: 'RSU', tranches: annual }) === 2.5, 'stock units: time to vest');
+
 // ---------- periods, cost centres, journal, roll-forward ----------
 check(periodsBetween('2025-02-15', '2025-07-01', 'quarter').map((p) => p.key).join() === '2025-Q1,2025-Q2,2025-Q3',
   'quarters');
