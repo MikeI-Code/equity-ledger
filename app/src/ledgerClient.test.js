@@ -133,6 +133,16 @@ assert(store.syncStatus().state === 'saved'
 await store.clearData(email);
 assert((await saved()).data === null && store.loadData(email) === null, 'the owner clears through its own operation');
 
+// a company file loaded over the emptied ledger keeps the names and times it has, once
+const old = { ...start, ledger: [{ ...start.ledger[0], by: 'gone@example.test', recorded: '2020-01-01T00:00:00Z' }] };
+store.saveData(email, old, { historyImport: true });
+await store.flush();
+assert(store.syncStatus().state === 'saved' && (await saved()).data.ledger[0].by === 'gone@example.test',
+  'a history import is saved when asked for');
+await change((d) => d.ledger.push(issue('new', 1, { by: 'gone@example.test' })));
+assert(store.syncStatus().state === 'refused', 'and the next save is an ordinary one');
+await store.reloadCompany();
+
 // a viewer
 const bo = (await server.getUserByEmail('bo@example.test')).id;
 await call(jar, `/api/account/companies/${co}/members/${bo}`, {

@@ -11,8 +11,20 @@ const PAST_MS = 7 * 86400000;
 const AHEAD_MS = 3600000;
 
 /**
- * New entries that are not attributed to the person saving them, or not timed around now. A company with no entries yet
- * may receive an imported history with its own names and times.
+ * Entries the app made itself (the sample company), recorded in the name of the person loading them.
+ * @template {Data} D
+ * @param {D} data
+ * @param {string} email
+ * @param {string} at
+ * @returns {D}
+ */
+export const signed = (data, email, at) => (
+  { ...data, ledger: (data.ledger || []).map((/** @type {object} */ e) => ({ by: email, recorded: at, ...e })) }
+);
+
+/**
+ * New entries that are not attributed to the person saving them, or not timed around now. Bringing in a history with
+ * its own names and times is a separate, audited request (ledgerWrites.js).
  * @param {Data|null|undefined} previous what is stored
  * @param {Data|null|undefined} next what is being saved
  * @param {string} email of the signed-in user
@@ -20,8 +32,7 @@ const AHEAD_MS = 3600000;
  * @returns {Problem[]}
  */
 export function attributionProblems(previous, next, email, now) {
-  const saved = previous?.ledger?.length;
-  if (!saved) return [];
+  const saved = previous?.ledger?.length || 0;
   const mine = email.toLowerCase();
   /** @type {Problem[]} */
   const out = [];

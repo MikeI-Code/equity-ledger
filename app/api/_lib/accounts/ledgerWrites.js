@@ -2,6 +2,8 @@
 // The only code that overwrites a company's data. Three operations, each audited:
 //   putCompanyData     a normal save (owner or admin). It may only add to the ledger: ledgerCheck.js compares it with
 //                      what is stored, and the compare-and-set on the version it was checked against leaves no gap.
+//                      New entries carry the saver's name and the time, except in a history import into an empty
+//                      ledger, which has to be asked for and is audited as one.
 //   restoreVersion     an owner puts an earlier version back. This is the one way history moves backwards.
 //   clearCompanyData   an owner empties the company (earlier versions stay restorable).
 import { requireRole, AccountError, audit, checkData } from './service.js';
@@ -78,24 +80,29 @@ async function write({ store, keys, auth, companyId, now }, expected, data, acti
  * @param {object} keys data encryption keys
  * @param {Auth} auth signed-in user and session
  * @param {string} companyId
- * @param {{data: Data|null, ifMatch: number|string}} change
+ * @param {{data: Data|null, ifMatch: number|string, importHistory?: boolean}} change
  * @param {number} [now]
  * @returns {Promise<{version: number, updatedAt: number}>}
  */
-export async function putCompanyData(store, keys, auth, companyId, { data, ifMatch }, now = Date.now()) {
+export async function putCompanyData(store, keys, auth, companyId, change, now = Date.now()) {
+  const { data, ifMatch } = change;
   await requireRole(store, auth.user.id, companyId, WRITE);
   const expected = expectedVersion(ifMatch);
   checkData(data);
   const record = await currentRecord(store, companyId, expected);
   const previous = decryptJson(keys, companyId, record);
   const broken = checkSave(previous, data);
-  const problems = broken.length ? broken : attributionProblems(previous, data, auth.user.email, now);
+  const imported = change.importHistory === true && !previous?.ledger?.length;
+  let problems = broken;
+  if (!problems.length && !imported) problems = attributionProblems(previous, data, auth.user.email, now);
   if (problems.length) {
     const detail = { version: expected, ...refusalDetail(problems) };
     await audit(store, { companyId, userId: auth.user.id, action: 'data.refused', detail }, now);
     throw refused(problems);
   }
-  return write({ store, keys, auth, companyId, now }, expected, data, 'data.updated');
+  const target = { store, keys, auth, companyId, now };
+  if (!imported) return write(target, expected, data, 'data.updated');
+  return write(target, expected, data, 'data.history_imported', { entries: data?.ledger?.length || 0 });
 }
 
 /**

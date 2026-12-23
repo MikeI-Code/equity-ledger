@@ -1,6 +1,6 @@
 // @ts-check
 // node src/attribution.test.js : who and when on new entries is what the server can vouch for.
-import { attributionProblems } from './attribution.js';
+import { attributionProblems, signed } from './attribution.js';
 import { asserter, company, tx, withEntries } from './testCompany.js';
 
 const assert = asserter();
@@ -16,5 +16,9 @@ assert(codes({ by: undefined }) === 'wrong_author', 'not without a name');
 assert(codes({ recorded: '2020-01-01T00:00:00Z' }) === 'wrong_time', 'not backdated');
 assert(codes({ recorded: '2026-01-12T00:00:00Z' }) === 'wrong_time', 'not in the future');
 assert(codes({ recorded: undefined }) === 'wrong_time', 'not without a time');
-assert(!codes({ by: 'bo@example.test', recorded: '2020-01-01T00:00:00Z' }, company()),
-  'the first entries of an empty company may be an import with its own history');
+assert(codes({ by: 'bo@example.test' }, company()) === 'wrong_author', 'the first entry is checked like any other');
+const unsigned = { ledger: [{ id: 'x' }, { id: 'y', by: 'bo@example.test', recorded: '2020-01-01T00:00:00Z' }] };
+const [mine, theirs] = /** @type {any} */ (signed(unsigned, 'ada@example.test', '2026-01-01T00:00:00Z')).ledger;
+assert(mine.by === 'ada@example.test' && mine.recorded === '2026-01-01T00:00:00Z',
+  'entries made by the app get the name of the person');
+assert(theirs.by === 'bo@example.test' && theirs.recorded === '2020-01-01T00:00:00Z', 'and keep one they have');

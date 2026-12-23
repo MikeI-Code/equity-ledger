@@ -13,7 +13,7 @@ import { confirmDialog, toast } from './ui.js';
  * @param {{
  *   data: () => import('./types.js').RawData,
  *   user: () => string,
- *   replace: (data: import('./types.js').CompanyData) => void,
+ *   replace: (data: import('./types.js').CompanyData, save: { historyImport: boolean }) => void,
  *   reopen: () => void,
  * }} ctx
  * @returns {Promise<void>}
@@ -21,9 +21,11 @@ import { confirmDialog, toast } from './ui.js';
 export async function importCompanyFile(parsed, ctx) {
   if (!Array.isArray(parsed?.ledger) || !Array.isArray(parsed?.classes)) return toast('Not a company file.', 'error');
   const file = normalizeData(parsed);
+  // a file loaded over an empty ledger is a history import: it keeps the names and times it has
+  const historyImport = !ctx.data()?.ledger?.length;
   const fits = () => !checkSave(ctx.data(), file).length
-    && !attributionProblems(ctx.data(), file, ctx.user(), Date.now()).length;
-  if (!serverMode() || !currentCompany() || fits()) return ctx.replace(file);
+    && (historyImport || !attributionProblems(ctx.data(), file, ctx.user(), Date.now()).length);
+  if (!serverMode() || !currentCompany() || fits()) return ctx.replace(file, { historyImport });
   const ok = await confirmDialog('Create a new company from this file?', {
     text: 'This file would change or drop entries already recorded here, so it cannot replace this company. '
       + 'It can be loaded as a separate company.',

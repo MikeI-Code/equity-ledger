@@ -30,6 +30,7 @@ import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switche
 import { newSecret, otpauthUri } from './totp.js';
 import { mergedName, lastUndoable, effectiveLedger } from './corrections.js';
 import { importCompanyFile } from './companyImport.js';
+import { signed } from './attribution.js';
 import { installCorrections, undoLast, correctionTag, correctionDetail, correctionPanel } from './correctionsUi.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
@@ -1866,7 +1867,7 @@ app.addEventListener('click', async (ev) => {
   if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { forgetTyped(); resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render(); }); }
   else if (act === 'menu') { const side = document.getElementById('side'); const open = side?.classList.toggle('open'); app.querySelector('.menu')?.setAttribute('aria-expanded', String(!!open)); if (open) side.querySelector('a.on, a')?.focus(); }
   else if (act === 'dash-custom') { const hidden = new Set(data.dashboard?.hidden || []); openDrawer({ title: 'Customize the overview', root: app, sticky: true, html: `<p class="muted">Choose what the overview shows. Changes apply straight away and are saved with the company.</p><div class="stack">${DASH_WIDGETS.map(([k, l]) => `<label class="check"><input type="checkbox" data-dashw="${k}" ${hidden.has(k) ? '' : 'checked'}> ${l}</label>`).join('')}</div>` }); }
-  else if (act === 'sample') { data = sampleCompany(); save(); go('dashboard'); render(); }
+  else if (act === 'sample') { data = signed(sampleCompany(), user.email, new Date().toISOString()); save(); go('dashboard'); render(); }
   else if (act === 'csv') downloadCSV();
   else if (act === 'undo') await undoLast(corrections);
   else if (act === 'cancelcert') { if (await sure('Cancel this certificate?')) { addTx({ type: 'cancel_cert', date: today(), certId: b.dataset.id }); render(); } }
@@ -2021,7 +2022,7 @@ app.addEventListener('change', (ev) => {
     file.text().then(t => importCompanyFile(JSON.parse(t), {
       data: () => data,
       user: () => user.email,
-      replace: (d) => { data = d; save(); render(); },
+      replace: (d, how) => { data = d; saveData(user.email, d, how); render(); },
       reopen: () => { forgetTyped(); go('dashboard'); render(); },
     })).catch(e => alert(e.message));
   }

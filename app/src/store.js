@@ -22,7 +22,7 @@ const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2
 // ======================================================================================
 const API = () => (globalThis.EQUITY_ACCOUNT_API || '/api/account');
 const S = { mode: 'local', config: null, user: null, twoStep: { enabled: false, backupLeft: 0 }, companies: [], companyId: null, role: null,
-  json: null, base: null, version: 0, dirty: false, inflight: null, timer: 0, retry: 0, creating: null, ticket: null, pendingEmail: null,
+  json: null, base: null, version: 0, dirty: false, inflight: null, timer: 0, retry: 0, creating: null, ticket: null, pendingEmail: null, historyImport: false,
   status: { state: 'idle', message: '' }, conflict: null };
 const listeners = new Set();
 function setStatus(state, message = '', extra = {}) { S.status = { state, message, ...extra }; for (const f of listeners) try { f(S.status); } catch { /* ignore */ } }
@@ -70,7 +70,7 @@ async function afterSignIn() {
   const pick = S.companies.find(c => c.id === want) || S.companies[0];
   if (pick) await selectCompany(pick.id); else clearCompany();
 }
-function clearCompany() { S.companyId = null; S.role = null; S.json = null; S.base = null; S.version = 0; S.dirty = false; globalThis.EQUITY_COMPANY_ID = undefined; }
+function clearCompany() { S.companyId = null; S.role = null; S.json = null; S.base = null; S.version = 0; S.dirty = false; S.historyImport = false; globalThis.EQUITY_COMPANY_ID = undefined; }
 export async function refreshCompanies() { S.companies = (await api('GET', '/companies')).companies; return S.companies; }
 export const companies = () => S.companies;
 export const currentCompany = () => S.companies.find(c => c.id === S.companyId) || null;
@@ -82,7 +82,7 @@ export async function selectCompany(id) {
   await saveBeforeLeaving();
   const r = await api('GET', `/companies/${encodeURIComponent(id)}/data`);
   S.companyId = id; S.role = r.role; S.version = r.version; S.json = r.data == null ? null : JSON.stringify(r.data); S.dirty = false; S.conflict = null;
-  S.base = S.json;
+  S.base = S.json; S.historyImport = false;
   globalThis.EQUITY_COMPANY_ID = id; // the holder portal admin uses the session for this company
   try { localStorage.setItem(SELECTED + ':' + S.user.id, id); } catch { /* private mode */ }
   setStatus('saved', r.role === 'viewer' ? 'View only' : 'All changes saved');
@@ -209,16 +209,17 @@ export async function flush({ force = false } = {}) {
   if (S.inflight) { await S.inflight.catch(() => {}); if (!S.dirty) return; }
   if (S.creating) await S.creating.catch(() => {});
   if (!S.dirty || !S.companyId || (S.conflict && !force)) return;
-  const sent = S.json, base = force && S.conflict ? S.conflict.version : S.version, id = S.companyId;
+  const sent = S.json, base = force && S.conflict ? S.conflict.version : S.version, id = S.companyId, history = S.historyImport;
   // the server's own check, run here first so a refused change is explained without a round trip
   const problems = checkSave(parse(S.base), parse(sent));
   if (problems.length) return refuse(problems);
   setStatus('saving', 'Saving…');
   S.inflight = (async () => {
     try {
-      const r = await api('PUT', `/companies/${encodeURIComponent(id)}/data`, { data: sent == null ? null : JSON.parse(sent) }, { 'if-match': `"${base}"` });
+      const r = await api('PUT', `/companies/${encodeURIComponent(id)}/data`, { data: sent == null ? null : JSON.parse(sent), ...(history ? { importHistory: true } : {}) }, { 'if-match': `"${base}"` });
       if (id !== S.companyId) return;
       S.version = r.version; S.base = sent; S.conflict = null; S.retry = 0;
+      if (history) S.historyImport = false; // asked for once: later saves are ordinary ones
       if (S.json === sent) { S.dirty = false; setStatus('saved', 'All changes saved'); } else schedule(200);
     } catch (e) {
       if (id !== S.companyId) return;
@@ -403,10 +404,16 @@ export function loadData(email) {
   const raw = localStorage.getItem(dataKey(email));
   return raw ? JSON.parse(raw) : null;
 }
-export function saveData(email, data) {
+/**
+ * @param {string} email
+ * @param {object | null} data
+ * @param {{ historyImport?: boolean }} [how] historyImport: a company file loaded over an empty ledger
+ */
+export function saveData(email, data, how = {}) {
   if (serverMode()) {
     if (!canWrite()) { setStatus('readonly', 'View only: changes are not saved.'); return; }
     S.json = data == null ? null : JSON.stringify(data); S.dirty = true;
+    if (how.historyImport) S.historyImport = true;
     if (!S.companyId && !S.creating && data) {
       // first save with no company yet (onboarding): create one holding this data
       S.dirty = false;
@@ -429,6 +436,6 @@ async function clearOnServer() {
   clearTimeout(S.timer);
   if (S.inflight) await S.inflight.catch(() => {});
   const r = await api('POST', `/companies/${encodeURIComponent(S.companyId)}/clear`, { ifMatch: S.version });
-  S.json = null; S.base = null; S.version = r.version; S.dirty = false; S.conflict = null;
+  S.json = null; S.base = null; S.version = r.version; S.dirty = false; S.conflict = null; S.historyImport = false;
   setStatus('saved', 'All changes saved');
 }

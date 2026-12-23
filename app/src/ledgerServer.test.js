@@ -158,6 +158,29 @@ audit = (await owner('GET', `/companies/${co}/audit`)).body.events;
 assert(audit.some((e) => e.action === 'data.restored' && e.detail.restored === 2)
   && audit.some((e) => e.action === 'data.cleared'), 'both are audited');
 
+// ---------- an empty ledger is no way round who and when ----------
+const history = start.ledger.map((e) => ({ ...e, by: 'someone@example.test', recorded: '2020-01-01T00:00:00Z' }));
+const emptied = (await current()).version;
+r = await admin('PUT', `/companies/${co}/data`, { data: { ...start, ledger: history }, version: emptied });
+assert(r.status === 422 && codes(r) === 'wrong_author,wrong_author', `forged history is refused: ${codes(r)}`);
+r = await admin('PUT', `/companies/${co}/data`,
+  { data: { ...start, ledger: history }, version: emptied, importHistory: 'yes' });
+assert(r.status === 422, 'only an explicit true asks for an import');
+r = await viewer('PUT', `/companies/${co}/data`,
+  { data: { ...start, ledger: history }, version: emptied, importHistory: true });
+assert(r.status === 403, 'a viewer cannot import history');
+r = await admin('PUT', `/companies/${co}/data`,
+  { data: { ...start, ledger: history }, version: emptied, importHistory: true });
+assert(r.status === 200, 'history can be imported into an empty ledger when asked for');
+audit = (await owner('GET', `/companies/${co}/audit`)).body.events;
+assert(audit.some((e) => e.action === 'data.history_imported' && e.detail.entries === 2 && e.userId),
+  'and the import is audited, with the number of entries');
+r = await admin('PUT', `/companies/${co}/data`, {
+  data: { ...start, ledger: [...history, { ...history[0], id: 'z', shares: 1 }] },
+  version: (await current()).version, importHistory: true,
+});
+assert(r.status === 422 && codes(r) === 'wrong_author', 'the flag does nothing once there are entries');
+
 // ---------- creating a company with imported data ----------
 r = await owner('POST', '/companies', { name: 'Sample', data: sampleCompany() });
 assert(r.status === 200, 'the sample company imports');

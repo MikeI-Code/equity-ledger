@@ -124,7 +124,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       if (sub === '/data' && m === 'GET') { const r = await svc.getCompanyData(store, keys, auth, id); return json(200, r, { etag: `"${r.version}"` }); }
       if (sub === '/data' && m === 'PUT') {
         const ifMatch = (req.headers.get('if-match') || '').replace(/^W\//, '').replace(/"/g, '').trim() || body.version;
-        const r = await svc.putCompanyData(store, keys, auth, id, { data: body.data, ifMatch }, now);
+        const r = await svc.putCompanyData(store, keys, auth, id, { data: body.data, ifMatch, importHistory: body.importHistory }, now);
         return json(200, r, { etag: `"${r.version}"` });
       }
       if (sub === '/versions' && m === 'GET') return json(200, await svc.listVersions(store, auth, id));
