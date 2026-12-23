@@ -4,7 +4,7 @@
 import { deriveState, vestedShares } from './model.js';
 import {
   lapseTransactions, exerciseWindows, eventTransactions, asIssued, refusalTransactions, securityEntries,
-  cancelledByDeparture, exerciseComment, compensationOf,
+  cancelledByDeparture, departedGrants, exerciseComment, compensationOf,
 } from './ocfEvents.js';
 import { effectiveLedger } from './corrections.js';
 
@@ -82,7 +82,7 @@ export function toOCF(data, { asOf } = {}) {
         break;
       }
       case 'pool': {
-        if (poolSeen[e.poolId]) tx.push({ object_type: 'TX_STOCK_PLAN_POOL_ADJUSTMENT', id: 'tx_' + e.id, date: e.date, stock_plan_id: e.poolId, shares_reserved: num(poolTotal(events, e)) });
+        if (poolSeen[e.poolId]) tx.push({ object_type: 'TX_STOCK_PLAN_POOL_ADJUSTMENT', id: 'tx_' + e.id, date: e.date, stock_plan_id: e.poolId, shares_reserved: num(poolTotal(data, events, e)) });
         poolSeen[e.poolId] = true;
         break;
       }
@@ -103,10 +103,13 @@ export function toOCF(data, { asOf } = {}) {
         break;
       }
       case 'terminate': {
-        const g = events.find(x => x.type === 'grant' && x.id === e.grantId);
-        if (!g) break;
-        const unvested = cancelledByDeparture(data, e) ?? g.shares - vestedShares(g, e.date);
-        if (unvested > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(unvested), reason_text: 'Service ended: unvested options cancelled' });
+        for (const one of departedGrants(data, events, e)) {
+          const g = events.find(x => x.type === 'grant' && x.id === one.grantId);
+          if (!g) continue;
+          const unvested = cancelledByDeparture(data, one) ?? g.shares - vestedShares(g, e.date);
+          const id = e.grantId ? 'tx_' + e.id : `tx_${e.id}_${g.id}`;
+          if (unvested > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id, date: e.date, security_id: SEC_ID(g.id), quantity: num(unvested), reason_text: 'Service ended: unvested options cancelled' });
+        }
         break;
       }
       case 'safe': {
@@ -153,8 +156,13 @@ export function toOCF(data, { asOf } = {}) {
   return { [FILES.manifest]: manifest, ...files };
 }
 
-function poolTotal(events, e) { // running reserve total through event e (for pool adjustments)
-  return events.filter(x => x.type === 'pool' && x.poolId === e.poolId && (x.date < e.date || x === e || (x.date === e.date && events.indexOf(x) <= events.indexOf(e)))).reduce((a, x) => a + x.shares, 0);
+function poolTotal(data, events, e) { // the plan's reserve just after event e (for pool adjustments)
+  const upTo = events.slice(0, events.indexOf(e) + 1);
+  // a split restates the reserve, so the entries no longer add up to it
+  if (upTo.some(x => x.type === 'split')) {
+    return deriveState({ ...data, ledger: upTo }, e.date).pools.find(p => p.id === e.poolId)?.reservedTotal || 0;
+  }
+  return upTo.filter(x => x.type === 'pool' && x.poolId === e.poolId).reduce((a, x) => a + x.shares, 0);
 }
 
 function vestingTermsObj(id, g) {

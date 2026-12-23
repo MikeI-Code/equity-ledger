@@ -2,10 +2,11 @@
 // node src/reviewFixes.test.js : faults found in review, each with the numbers that showed it.
 import assert from 'node:assert/strict';
 import { capTable, deriveState, healthChecks, modelRound, qsbsStatus } from './model.js';
-import { previewEntries } from './ledgerCheck.js';
+import { checkSave, previewEntries } from './ledgerCheck.js';
+import { ENTRY_RULES } from './ledgerRules.js';
 import { toOCF } from './ocf.js';
 import { ocfToLedger, draftData } from './ocfImport.js';
-import { REPORTS, runReport } from './reports.js';
+import { EVENT, REPORTS, runReport } from './reports.js';
 import { company, tx, withEntries } from './testCompany.js';
 
 /** @typedef {Record<string, any>} Row */
@@ -80,10 +81,13 @@ const paid = tx('ex', 'exercise', '2024-06-01', { grantId: 'g', shares: 100, pay
 
 // the OCF file of a company with a split reads back with its exercises and departures
 {
-  for (const [ratio, exercised] of [[10, 6000], [2, 100]]) {
+  // the departure may name the holder or the award
+  const ways = [{}, { holderId: undefined, grantId: 'g' }];
+  const cases = ways.flatMap((who) => [{ ratio: 10, exercised: 6000, who }, { ratio: 2, exercised: 100, who }]);
+  for (const { ratio, exercised, who } of cases) {
     const data = base([reserve, option(), split('2024-03-01', ratio),
       tx('ex', 'exercise', '2025-01-10', { grantId: 'g', shares: exercised }),
-      leave('2025-07-15', { holderId: undefined, grantId: 'g' })]);
+      leave('2025-07-15', who)]);
     const read = ocfToLedger(toOCF(data));
     const back = draftData(read.draft);
     const [a, b] = [state(data).grants[0], state(back).grants[0]];
@@ -121,6 +125,64 @@ const paid = tx('ex', 'exercise', '2024-06-01', { grantId: 'g', shares: 100, pay
   assert.deepEqual([issued.shares, issued.price, issued.amount], [1000, 1, 1000]);
   const changed = report('captable-ledger').find((/** @type {Row} */ r) => r.event === 'Stock split');
   assert.deepEqual([changed?.security, changed?.note], ['Every share class', '10 for 1']);
+}
+
+// a reserve added after a split reads back as the same pool
+for (const [numerator, denominator] of [[10, 1], [1, 3]]) {
+  const data = base([reserve, option(), split('2024-03-01', numerator, 'all', denominator),
+    tx('more', 'pool', '2024-05-01', { poolId: 'plan', shares: 5000 })]);
+  const read = ocfToLedger(toOCF(data));
+  const back = draftData(read.draft);
+  const free = (/** @type {any} */ d) => state(d).pools[0].available;
+  if (denominator === 1) assert.deepEqual(read.report.reconciliation.mismatches, 0);
+  assert.ok(Math.abs(free(back) - free(data)) <= (denominator === 1 ? 0 : 1), `pool ${numerator}:${denominator}`);
+}
+
+// the day totals see a lapse even when the award, with its offer, was looked at while the window was open
+{
+  const data = base([reserve, option({ offer: { status: 'accepted', offeredOn: '2024-01-01' } }),
+    leave('2025-01-01'), issue('a', 'bo', 'common', 1, '2025-02-01'), issue('b', 'bo', 'common', 1, '2025-06-01')]);
+  /** @type {Record<string, number>} */
+  const returned = {};
+  deriveState(data, END, { onDay: (date, _certs, pools) => {
+    returned[date] = pools[0].returned;
+  } });
+  assert.equal(returned['2025-06-01'], state(data, '2025-06-01').pools[0].returned);
+  assert.ok(returned['2025-06-01'] > returned['2025-02-01'], 'the vested options came back');
+}
+
+// once options have expired after a departure, whether the plan takes them back cannot change
+{
+  const data = base([reserve, option({ expiresOn: '2025-06-01', exerciseWindow: { default: null } }),
+    leave('2025-01-01')]);
+  const off = { ...data, pools: [{ ...data.pools[0], recycle: false }] };
+  assert.ok(checkSave(data, off).some((p) => p.code === 'history_rewritten'));
+}
+
+// restricted stock keeps its vested shares through two splits
+{
+  const data = base([reserve, option({ id: 'r', awardType: 'RSA', optionType: 'RSA', shares: 10000, strike: 0 }),
+    split('2025-07-01', 1, 'all', 3), split('2025-07-02', 2)]);
+  const vested = (/** @type {string} */ date) => state(data, date).certs.find((c) => c.holderId === 'ada')?.vested;
+  assert.equal(vested('2025-06-30'), 3541);
+  assert.equal(vested('2025-07-01'), 1250);
+  assert.equal(vested('2025-07-02'), 2500);
+  assert.equal(vested('2027-01-01'), 5000);
+}
+
+// every kind of entry has a name in the ledger report, with the security it concerns
+{
+  const unnamed = Object.keys(ENTRY_RULES)
+    .filter((type) => type !== 'correction' && !(/** @type {Row} */ (EVENT)[type]));
+  assert.deepEqual(unnamed, []);
+  const data = base([reserve, option(), issue('s', 'bo', 'seed', 100),
+    tx('cv', 'convert_class', '2025-01-01', { certId: 's', shares: 100, toClassId: 'common', ratio: 1 }),
+    tx('rp', 'reprice', '2025-01-02', { grantId: 'g', strike: 0.5, reason: 'r' })]);
+  const rows = runReport(data, /** @type {any} */ (REPORTS.find((r) => r.id === 'captable-ledger')),
+    { asOf: END, from: '2020-01-01', to: END }).rows;
+  const security = (/** @type {string} */ event) => rows.find((/** @type {Row} */ r) => r.event === event)?.security;
+  assert.ok(security('Preferred shares converted'));
+  assert.equal(security('Exercise price changed'), 'ES-1');
 }
 
 console.log('pass  review fixes');

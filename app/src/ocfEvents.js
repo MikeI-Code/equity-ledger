@@ -72,6 +72,22 @@ export function securityEntries(entries) {
 }
 
 /**
+ * The awards a departure ended, as one departure each: it may name one award, or a holder and so every award they had
+ * then that an earlier departure had not already ended.
+ * @param {CompanyData} data
+ * @param {Record<string, any>[]} events the ledger in date order
+ * @param {Record<string, any>} e the terminate entry
+ * @returns {Record<string, any>[]}
+ */
+export function departedGrants(data, events, e) {
+  if (e.grantId) return [e];
+  if (!e.holderId || e.certId) return [];
+  const before = events.slice(0, events.indexOf(e));
+  return deriveState({ ...data, ledger: /** @type {any} */ (before) }, e.date).grants
+    .filter((g) => g.holderId === e.holderId && !g.terminatedOn).map((g) => ({ ...e, grantId: g.id }));
+}
+
+/**
  * Units of a grant that ending service cancelled. After a split, a result, an early exercise or a cash-out the grant
  * entry no longer says what was left, so the ledger is read with and without the departure.
  * @param {CompanyData} data

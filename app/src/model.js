@@ -317,7 +317,8 @@ const poolsWithLapses = (pools, grants, date, cocs, known) => {
  * A sale of the company can still move it, so nothing is kept when one is on record.
  */
 function settledLapse(g, date, cocs, pools, known) {
-  if (cocs.length) return lapsedAt(g, date, cocs, pools);
+  // nothing is kept while the window is open: an award with an offer is looked at before it closes
+  if (cocs.length || !(date > g.windowClosesOn)) return lapsedAt(g, date, cocs, pools);
   const kept = known.get(g);
   const results = g.outcomes ? Object.keys(g.outcomes).length : 0;
   if (kept && kept.exercised === g.exercised && kept.cancelled === g.cancelled && kept.shares === g.shares
