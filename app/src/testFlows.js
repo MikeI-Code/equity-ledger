@@ -1,8 +1,14 @@
+// @ts-check
 // One pass through the click actions, forms and changes of the pages, freezing what each one leaves behind.
 // Test support only.
 
-/** Each step is [name, page to open first, what to do]. */
+/** @typedef {import('./testDom.js').BootedApp} App */
+/** @typedef {import('./types.js').CompanyData} CompanyData */
+/** @typedef {[name: string, page: string, act: (app: App) => unknown]} Step */
+
+/** @returns {Step[]} */
 function reportSteps() {
+  /** @type {(app: App, dataset: Record<string, string>) => Promise<void>} */
   const bld = (app, dataset) => app.click(dataset);
   return [
     ['report search', 'reports', (app) => app.submit({ form: 'rp-search' }, { search: 'own' })],
@@ -38,6 +44,7 @@ function reportSteps() {
   ];
 }
 
+/** @returns {Step[]} */
 function scenarioSteps() {
   const round = { preMoney: '9000000', investment: '1000000', targetPoolPct: '12', includeSafes: 'on' };
   return [
@@ -85,6 +92,7 @@ function scenarioSteps() {
   ];
 }
 
+/** @type {(company: CompanyData) => Step[]} */
 function consentSteps(company) {
   const [ada] = company.stakeholders;
   return [
@@ -128,6 +136,7 @@ function consentSteps(company) {
   ];
 }
 
+/** @type {(company: CompanyData) => Step[]} */
 function statementSteps(company) {
   const holder = company.stakeholders[2];
   return [
@@ -144,6 +153,7 @@ function statementSteps(company) {
   ];
 }
 
+/** @type {(company: CompanyData) => Step[]} */
 function complianceSteps(company) {
   return [
     ['task add', 'deadlines', (app) => app.submit({ form: 'task-add' }, { title: 'File it', date: '2027-02-01' })],
@@ -185,10 +195,11 @@ function complianceSteps(company) {
         ),
     ],
     ['value add bad', 'compliance', (app) => app.submit({ form: 'fmv-add' }, { value: '', date: '' })],
-    ['value delete', 'compliance', (app) => app.click({ act: 'fmv-del', id: company.fmvs[0].id })],
+    ['value delete', 'compliance', (app) => app.click({ act: 'fmv-del', id: company.fmvs?.[0].id || '' })],
   ];
 }
 
+/** @type {(company: CompanyData) => Step[]} */
 function documentSteps(company) {
   const [ada] = company.stakeholders;
   return [
@@ -202,8 +213,8 @@ function documentSteps(company) {
 /**
  * Runs every step against a fresh copy of the company and freezes the data, address, page and files it leaves.
  * @param {object} run
- * @param {any} run.app the booted app
- * @param {any} run.company the starting data
+ * @param {App} run.app the booted app
+ * @param {CompanyData} run.company the starting data
  * @param {(key: string, text: string) => void} run.freeze records one result
  * @param {() => void} run.restartRandom restarts the random sequence
  * @returns {Promise<void>}

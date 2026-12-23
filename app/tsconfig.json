@@ -1,0 +1,18 @@
+{
+  // allowJs without checkJs: a file is type-checked only when it starts with // @ts-check.
+  // ESLint requires that comment in every file that is not listed in eslint-legacy.txt.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true
+  },
+  "include": ["src/**/*", "api/**/*", "server/**/*", "eslint.config.js", "eslint-rules/**/*"]
+}

@@ -1,10 +1,17 @@
+// @ts-check
 // The sample company with something on every page, built with fixed ids and dates. Test support only.
 import { sampleCompany, emptyCompany } from './model.js';
+
+/** @typedef {import('./types.js').CompanyData} CompanyData */
+/** @typedef {import('./types.js').Stakeholder} Stakeholder */
+/** @typedef {import('./types.js').Pool} Pool */
+/** @typedef {import('./types.js').ShareClass} ShareClass */
+/** @typedef {import('./types.js').LedgerEntry} LedgerEntry */
 
 /**
  * The sample company plus consents, scenarios, saved reports, documents, packets and so on, so that pages
  * render their lists and detail views rather than empty states.
- * @returns {Record<string, any>} company data
+ * @returns {import('./types.js').CompanyData} company data
  */
 export function richCompany() {
   const data = sampleCompany();
@@ -14,7 +21,7 @@ export function richCompany() {
   const created = '2026-01-10T12:00:00.000Z';
   jordan.email = 'jordan@example.test';
   seedFund.email = 'seed@example.test';
-  addLedgerEntries(data, { jordan, priya, advisor, angels, plan, common });
+  addLedgerEntries(data, { jordan, priya, angels, plan, common });
   data.company.signatories = [
     { name: 'Ada Example', title: 'CEO', email: 'ada@example.test', signs: ['certificates'] },
   ];
@@ -194,9 +201,16 @@ export function richCompany() {
   return { ...data, classes: [common, seed] };
 }
 
-/** Exercise, departure, note and pool increase, so that the history pages have something to show. */
+/**
+ * Exercise, departure, note and pool increase, so that the history pages have something to show.
+ * @param {CompanyData} data
+ * @param {Record<'jordan' | 'priya' | 'angels', Stakeholder> & { plan: Pool, common: ShareClass }} who
+ */
 function addLedgerEntries(data, { jordan, priya, angels, plan, common }) {
-  const grantOf = (holder) => data.ledger.find((entry) => entry.type === 'grant' && entry.holderId === holder.id).id;
+  /** @type {(holder: Stakeholder) => string} */
+  const grantOf = (holder) =>
+    data.ledger.find((entry) => entry.type === 'grant' && entry.holderId === holder.id)?.id || '';
+  /** @type {(Record<string, unknown> & { type: string })[]} */
   const extra = [
     { type: 'exercise', date: '2025-06-01', grantId: grantOf(jordan), shares: 1000 },
     { type: 'terminate', date: '2026-02-01', grantId: grantOf(priya), reason: 'voluntary' },
@@ -224,7 +238,9 @@ function addLedgerEntries(data, { jordan, priya, angels, plan, common }) {
     },
   ];
   extra.forEach((entry, index) =>
-    data.ledger.push({ id: 'tx_extra' + index, recorded: '2026-04-01T00:00:00.000Z', ...entry }),
+    data.ledger.push(
+      /** @type {LedgerEntry} */ ({ id: 'tx_extra' + index, recorded: '2026-04-01T00:00:00.000Z', ...entry }),
+    ),
   );
 }
 

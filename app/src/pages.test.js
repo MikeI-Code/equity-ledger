@@ -1,3 +1,4 @@
+// @ts-check
 // Freezes what every page renders and what the main actions do, so that code can move between modules
 // without changing behaviour. Also checks that every data-act and data-form on screen has a handler.
 // After an intended change: UPDATE_SNAPSHOTS=1 node src/pages.test.js, then read the diff.
@@ -19,8 +20,11 @@ const company = richCompany();
 restartRandom();
 const app = await bootApp(company);
 
+/** @type {Record<string, string>} */
 const frozen = {};
+/** @type {string[]} */
 const rendered = [];
+/** @type {(key: string, text: string) => void} */
 const freeze = (key, text) => {
   assert.equal(frozen[key], undefined, 'key used twice: ' + key);
   frozen[key] = text;
@@ -103,7 +107,10 @@ const PAGES = [
   ...TEMPLATES.map((template) => 'template/' + template.id),
 ];
 
-/** The detail pages of records whose ids come from the data. */
+/**
+ * The detail pages of records whose ids come from the data.
+ * @param {import('./types.js').CompanyData} data
+ */
 function recordPages(data) {
   const grants = data.ledger.filter((entry) => entry.type === 'grant');
   return [
@@ -114,6 +121,7 @@ function recordPages(data) {
   ];
 }
 
+/** @type {(prefix: string, pages: string[]) => void} */
 const visit = (prefix, pages) => {
   for (const page of pages) {
     restartRandom();
@@ -130,9 +138,10 @@ async function printed() {
     for (const [, attributes] of html.matchAll(
       /<button([^>]*data-act="(?:doc|rp-gen|rp-print|cs-print|slip-open|slip-all|rounds-csv|f3921-csv|upd-open|sh-csv|ledger-csv|csv|bld-csv-saved|pkt-doc|fr-print)"[^>]*)>/g,
     )) {
+      /** @type {Record<string, string>} */
       const dataset = {};
       for (const [, name, value] of attributes.matchAll(/data-([\w-]+)="([^"]*)"/g)) {
-        dataset[name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())] = value;
+        dataset[name.replace(/-(\w)/g, (_, /** @type {string} */ letter) => letter.toUpperCase())] = value;
       }
       const key = JSON.stringify(dataset);
       if (seen.has(key)) continue;
@@ -147,7 +156,10 @@ async function printed() {
   }
 }
 
-/** Every act and form name written by the pages. */
+/**
+ * Every act and form name written by the pages.
+ * @param {string} attribute
+ */
 function namesOnScreen(attribute) {
   const names = new Set();
   for (const html of rendered) {
@@ -165,9 +177,15 @@ function appSource() {
     .join('\n');
 }
 
-/** Names that no click handler compares against and no registration lists. */
+/**
+ * Names that no click handler compares against and no registration lists.
+ * @param {string[]} names
+ * @param {string} source
+ * @param {{ exact: RegExp[], prefix: RegExp[] }} patterns
+ */
 function unhandled(names, source, patterns) {
   const exact = new Set();
+  /** @type {string[]} */
   const prefixes = [];
   for (const pattern of patterns.exact) for (const [, name] of source.matchAll(pattern)) exact.add(name);
   for (const pattern of patterns.prefix) for (const [, name] of source.matchAll(pattern)) prefixes.push(name);
@@ -216,6 +234,7 @@ app.load(null);
 localStorage.removeItem('el_data_ada@example.test');
 visit('onboarding', ['dashboard']);
 
+/** @type {(text: string) => string} */
 const digest = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16) + ' ' + text.length;
 const summary = Object.fromEntries(Object.entries(frozen).map(([key, text]) => [key, digest(text)]));
 if (process.env.DUMP_PAGES) {

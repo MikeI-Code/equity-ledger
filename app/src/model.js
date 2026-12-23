@@ -2,8 +2,17 @@
 // Pure functions only (no DOM), so they can be tested on their own.
 
 import { normalizeOcrText } from './ocrText.js';
+/**
+ * @param {string} [p]
+ * @returns {string}
+ */
 export const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 10);
 
+/**
+ * @param {import('./types.js').Day} a
+ * @param {import('./types.js').Day} b
+ * @returns {number}
+ */
 export function monthsBetween(a, b) {
   const d1 = new Date(a), d2 = new Date(b);
   let m = (d2.getUTCFullYear() - d1.getUTCFullYear()) * 12 + (d2.getUTCMonth() - d1.getUTCMonth());
@@ -12,6 +21,11 @@ export function monthsBetween(a, b) {
 }
 
 // UTC arithmetic throughout: date-only strings parse as UTC, so local-time methods shift days in some time zones.
+/**
+ * @param {import('./types.js').Day} date
+ * @param {number} n
+ * @returns {import('./types.js').Day}
+ */
 export function addMonths(date, n) {
   const d = new Date(date);
   const day = d.getUTCDate();
@@ -23,10 +37,19 @@ export function addMonths(date, n) {
 }
 
 // Today's date on the person's own calendar (not UTC, which is already tomorrow in the US evening).
+/**
+ * @param {Date} [now]
+ * @returns {import('./types.js').Day}
+ */
 export function todayLocal(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 // Add days to a 'YYYY-MM-DD' date in UTC, so daylight-saving changes never move it.
+/**
+ * @param {import('./types.js').Day} date
+ * @param {number} n
+ * @returns {import('./types.js').Day}
+ */
 export function addDays(date, n) {
   const x = new Date(String(date).slice(0, 10) + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n);
   return x.toISOString().slice(0, 10);
@@ -67,6 +90,10 @@ function baseVested(grant, asOf) {
 //  - Whatever accelPct leaves unvested keeps vesting on the normal schedule (until termination).
 export const TERMINATION_REASONS = { without_cause: 'Without cause', good_reason: 'Good reason', for_cause: 'For cause', resignation: 'Resignation', other: 'Other' };
 export const QUALIFYING_REASONS = ['without_cause', 'good_reason'];
+/**
+ * @param {string | undefined} r
+ * @returns {import('./types.js').TerminationReason}
+ */
 export const terminationReasonOf = (r) => (TERMINATION_REASONS[r] ? r : 'other');
 const cocList = (data) => (data.ledger || []).filter(e => e.type === 'change_of_control').sort((a, b) => a.date.localeCompare(b.date));
 
@@ -110,12 +137,23 @@ export function accelLimboUntil(grant, asOf, cocs) {
   return until >= asOf ? until : '';
 }
 
+/**
+ * @param {Record<string, any>} grant
+ * @param {import('./types.js').Day} asOf
+ * @param {import('./types.js').ChangeOfControlEntry[]} [cocs]
+ * @returns {number}
+ */
 export function vestedShares(grant, asOf, cocs) {
   const base = baseVested(grant, asOf);
   if (!cocs || !cocs.length || base >= grant.shares) return base;
   return Math.min(grant.shares, base + accelerationAmount(grant, asOf, cocs).amount);
 }
 
+/**
+ * @param {import('./types.js').Grant | import('./types.js').GrantEntry} grant
+ * @param {import('./types.js').ChangeOfControlEntry[]} [cocs]
+ * @returns {import('./types.js').VestingRow[]}
+ */
 export function vestingSchedule(grant, cocs) {
   const rows = [];
   let prev = 0;
@@ -147,6 +185,10 @@ export function vestingSchedule(grant, cocs) {
 // optionType (ISO, NSO or RSU), so the type falls back to that, and then to ISO.
 export const AWARD_TYPES = ['ISO', 'NSO', 'RSU', 'RSA', 'SAR', 'WARRANT'];
 export const AWARD_LABELS = { ISO: 'Incentive stock options (ISO)', NSO: 'Non-qualified stock options (NSO)', RSU: 'Restricted stock units (RSU)', RSA: 'Restricted stock awards (RSA)', SAR: 'Stock appreciation rights (SAR)', WARRANT: 'Warrants' };
+/**
+ * @param {{ awardType?: string, optionType?: string }} g
+ * @returns {import('./types.js').AwardType}
+ */
 export const awardTypeOf = (g) => { const t = String(g.awardType || g.optionType || 'ISO').toUpperCase(); return AWARD_TYPES.includes(t) ? t : 'ISO'; };
 
 // Units vested as of a date, after any units given up before they vested (taken from the end of
@@ -185,6 +227,10 @@ const amendAccelSource = (a) => {
 };
 
 // Plain-English summary of acceleration terms (a grant, a restricted block, or a packet using `acceleration` / `accel`), for screens and documents.
+/**
+ * @param {import('./types.js').AccelerationTerms} t
+ * @returns {string}
+ */
 export function describeAcceleration(t) {
   const x = t || {};
   const mode = x.acceleration || x.accel || 'none';
@@ -201,6 +247,11 @@ export function describeAcceleration(t) {
 }
 
 // ---------- Ledger → current state ----------
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').Day} [asOf]
+ * @returns {import('./types.js').DerivedState}
+ */
 export function deriveState(data, asOf = todayLocal()) {
   const certs = [];      // share certificates
   const grants = [];     // option, RSU, SAR and warrant grants
@@ -423,6 +474,11 @@ export function deriveState(data, asOf = todayLocal()) {
 }
 
 // ---------- Cap table ----------
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @returns {import('./types.js').CapTable}
+ */
 export function capTable(data, state) {
   const rows = {};
   const row = (id) => rows[id] || (rows[id] = { holderId: id, byClass: {}, options: 0, shares: 0, cash: 0 });
@@ -455,12 +511,23 @@ export function capTable(data, state) {
 // company capitalisation leaves out this round's pool top-up (as the YC post-money SAFE defines it).
 // SAFEs and convertible notes live in one list; a note (kind 'note') converts its
 // principal plus simple interest accrued up to the conversion date.
+/**
+ * @param {import('./types.js').Safe | import('./types.js').SafeEntry} s
+ * @param {import('./types.js').Day} onDate
+ * @returns {number}
+ */
 export function convertibleAmount(s, onDate) {
   if (s.kind !== 'note' || !s.rate) return s.amount;
   const days = Math.max(0, (new Date(onDate) - new Date(s.date)) / 86400000);
   return s.amount * (1 + s.rate * days / 365);
 }
 
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {import('./types.js').RoundInput} input
+ * @returns {import('./types.js').RoundModel}
+ */
 export function modelRound(data, state, { preMoney, investment, targetPoolPct, includeSafes = true, extraSafes = [], onDate }) {
   const ct = capTable(data, state);
   const F = ct.fullyDiluted;
@@ -618,6 +685,12 @@ export function proFormaByClass(data, state, r, newClassName) {
 // liquidity capitalisation, is everything outstanding as converted, outstanding options and the
 // converting SAFEs and notes themselves (not the unissued pool). An uncapped SAFE gets its cash-out.
 const NOTE_SENIORITY = 1e9;
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {number} exitValue
+ * @returns {import('./types.js').Waterfall}
+ */
 export function waterfall(data, state, exitValue) {
   const prefs = data.classes.filter(c => c.kind === 'preferred');
   const commonIds = data.classes.filter(c => c.kind === 'common').map(c => c.id);
@@ -753,6 +826,11 @@ export function milestoneDates(data) {
 
 // ---------- Data health checks ----------
 // Things that are probably wrong in the records, so they can be fixed before reports go out.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @returns {import('./types.js').HealthIssue[]}
+ */
 export function healthChecks(data, state) {
   const issues = [];
   const issued = {};
@@ -798,6 +876,11 @@ export function valuationRefreshMonths(data) {
   return s && s.ipoApproaching && REFRESH_INTERVALS.includes(+s.refreshMonths) ? +s.refreshMonths : 12;
 }
 export const fmvExpiry = (f, data) => (f.type === 'independent' && f.reportDate ? addMonths(f.reportDate, 12) : addMonths(f.date, f.type === 'independent' ? 12 : valuationRefreshMonths(data)));
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').Day} date
+ * @returns {(import('./types.js').Fmv & { expires: import('./types.js').Day, expired: boolean, roundAfter: import('./types.js').Day | null, valid: boolean }) | null}
+ */
 export function fmvAt(data, date) {
   const list = (data.fmvs || []).filter(f => f.date <= date).sort((a, b) => b.date.localeCompare(a.date));
   const f = list[0]; if (!f) return null;
@@ -855,6 +938,12 @@ export function blackScholesCall(S, K, T, r, sigma) {
 // Stock-based compensation expense: each grant's fair value at grant (Black-Scholes with the
 // "simplified" expected term = (vesting years + 10-year contract) / 2), recognised straight-line
 // over the vesting months. On termination, expense stops and unvested expense is reversed.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {{ volatility?: number, riskFree?: number }} [assumptions]
+ * @returns {import('./types.js').SbcExpense}
+ */
 export function sbcExpense(data, state, { volatility = 0.6, riskFree = 0.04 } = {}) {
   const byYear = {};
   const grants = state.grants.map(g => {
@@ -884,6 +973,11 @@ export function sbcExpense(data, state, { volatility = 0.6, riskFree = 0.04 } = 
 
 // ISO $100K rule: per person, ISOs first becoming exercisable in one calendar year are ISOs only
 // up to $100,000 of value (shares × fair value at grant), taken in grant order; the rest is NSO.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @returns {import('./types.js').IsoSplitRow[]}
+ */
 export function isoSplit(data, state) {
   const used = {}; // holderId|year -> dollars used
   const out = [];
@@ -903,6 +997,11 @@ export function isoSplit(data, state) {
 }
 
 // Form 3921: one record per ISO exercise in a calendar year.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {number | string} year
+ * @returns {import('./types.js').Form3921Row[]}
+ */
 export function form3921(data, year) {
   const grants = Object.fromEntries(data.ledger.filter(t => t.type === 'grant').map(t => [t.id, t]));
   return data.ledger.filter(t => t.type === 'exercise' && t.date.startsWith(String(year)) && grants[t.grantId] && awardTypeOf(grants[t.grantId]) === 'ISO')
@@ -913,6 +1012,12 @@ export function form3921(data, year) {
 // Shares issued after 2025-07-04: 50% excluded after 3 years, 75% after 4, 100% after 5, cap $15M;
 // earlier shares: 100% after 5 years, cap $10M. The cap is the larger of that and 10× basis.
 // Company-level tests (C-corp, gross assets, active business) are inputs, not derived.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {{ grossAssets?: number, cCorp?: boolean }} [facts]
+ * @returns {import('./types.js').QsbsRow[]}
+ */
 export function qsbsStatus(data, state, { grossAssets = 0, cCorp = true } = {}) {
   const newRules = (d) => d > '2025-07-04';
   const assetLimit = (d) => newRules(d) ? 75000000 : 50000000;
@@ -985,6 +1090,12 @@ export function mergeStakeholders(data, keepId, dropId) {
 // Rule 701: compensatory equity sold in any 12 months must stay under the greatest of $1M,
 // 15% of total assets, or 15% of the outstanding class; over $10M needs extra disclosure.
 // Options count at their aggregate exercise price on the grant date.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {{ totalAssets?: number }} [facts]
+ * @returns {import('./types.js').Rule701}
+ */
 export function rule701(data, state, { totalAssets = 0 } = {}) {
   const since = addMonths(state.asOf, -12);
   const grants = state.grants.filter(g => g.date > since && g.date <= state.asOf);
@@ -999,6 +1110,12 @@ export function rule701(data, state, { totalAssets = 0 } = {}) {
 
 // Delaware franchise tax: the state bills by the authorized-shares method unless the company
 // asks for the assumed-par-value method, which uses gross assets and is usually far lower.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {{ grossAssets?: number }} [facts]
+ * @returns {import('./types.js').FranchiseTax}
+ */
 export function delawareFranchiseTax(data, state, { grossAssets = 0 } = {}) {
   const authorized = data.classes.reduce((a, c) => a + (+c.authorized || 0), 0);
   const issued = state.certs.reduce((a, c) => a + c.shares, 0);
@@ -1015,6 +1132,12 @@ export function delawareFranchiseTax(data, state, { grossAssets = 0 } = {}) {
 // ---------- Deadlines calendar ----------
 // Due dates worked out from the records (filings, tax forms, 409A renewals, note maturities,
 // exercise windows, cliffs), plus the company's own tasks in data.tasks [{id,date,title,done}].
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {{ from?: import('./types.js').Day, months?: number, lookBackDays?: number }} [window]
+ * @returns {import('./types.js').Deadline[]}
+ */
 export function deadlines(data, state, { from = state.asOf, months = 12, lookBackDays = 60 } = {}) {
   const out = [];
   const startStr = addDays(from, -lookBackDays), end = addMonths(from, months);
@@ -1478,6 +1601,9 @@ export function setupProgress(data) {
 }
 
 // ---------- Sample company ----------
+/**
+ * @returns {import('./types.js').CompanyData}
+ */
 export function sampleCompany() {
   const s = (name, relationship, type = 'individual', title = '') => ({ id: uid('sh'), name, relationship, type, email: '', title });
   const f1 = s('Alex Rivera', 'founder', 'individual', 'Chief Executive Officer'), f2 = s('Sam Chen', 'founder', 'individual', 'Chief Technology Officer'), e1 = s('Jordan Lee', 'employee', 'individual', 'Robotics Engineer'), e2 = s('Priya Patel', 'employee', 'individual', 'Product Designer'), a1 = s('Morgan Diaz', 'advisor');
@@ -1510,6 +1636,10 @@ export function sampleCompany() {
   });
 }
 
+/**
+ * @param {string} name
+ * @returns {import('./types.js').CompanyData}
+ */
 export function emptyCompany(name) {
   const common = { id: uid('cls'), name: 'Common', kind: 'common', prefix: 'CS', authorized: 10000000, issuePrice: 0.0001, liqPref: 0, participating: false, seniority: 0, conversionRatio: 1 };
   return normalizeData({ company: { name, state: 'Delaware', incorporated: todayLocal() }, stakeholders: [], classes: [common], pools: [{ id: uid('pool'), name: 'Equity Incentive Plan', classId: common.id }], ledger: [] });
@@ -1519,6 +1649,10 @@ export function emptyCompany(name) {
 // One row per financing: the founding common issuance, each priced (preferred) round and each
 // SAFE or note. Post-money for a priced round is its price times the fully diluted count on its
 // last closing day; a SAFE's is its post-money cap (when it has one).
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @returns {import('./types.js').FundingRound[]}
+ */
 export function fundingRounds(data) {
   const byDate = (a, b) => a.date.localeCompare(b.date);
   const out = [];
@@ -1613,6 +1747,11 @@ export function safeTermsMix(data, { benchmarks } = {}) {
 // A waterfall scenario: sale price, debt repaid first (not convertible), and the projected exit
 // date, which decides what has been issued by then. A finance-round scenario: a priced round
 // on a date. Both are recomputed from the ledger whenever they're opened.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').Scenario} s
+ * @returns {import('./types.js').ScenarioRunRound | import('./types.js').ScenarioRunSale}
+ */
 export function runScenario(data, s) {
   const date = s.date || todayLocal();
   const state = deriveState(data, date);
@@ -1636,6 +1775,13 @@ export function runScenario(data, s) {
 // unvested and exercisable options, the next vesting date, what it would cost to exercise,
 // what it's worth at the latest 409A value and at the last preferred price, and what it would
 // pay at a few company sale prices (run through the exit payout, so preferences count).
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {string} holderId
+ * @param {{ exitValues?: number[] }} [options]
+ * @returns {import('./types.js').EquityStatement}
+ */
 export function equityStatement(data, state, holderId, { exitValues = [] } = {}) {
   const certs = state.certs.filter(c => c.holderId === holderId);
   const byClass = {};
@@ -1674,6 +1820,12 @@ export function consentVoters(data, state, c) {
   }
   return Object.entries(by).map(([holderId, weight]) => ({ holderId, weight })).sort((a, b) => b.weight - a.weight);
 }
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {import('./types.js').Consent} c
+ * @returns {import('./types.js').ConsentTally}
+ */
 export function consentTally(data, state, c) {
   const voters = consentVoters(data, state, c);
   const total = voters.reduce((a, v) => a + v.weight, 0);
@@ -1781,6 +1933,10 @@ export const DEFAULT_VESTING_TEMPLATES = [
   { id: 'vt_2y', name: '2 years, monthly, no cliff', months: 24, cliffMonths: 0, every: 1, acceleration: 'none' },
   { id: 'vt_4y_quarterly', name: '4 years, 1-year cliff, quarterly', months: 48, cliffMonths: 12, every: 3, acceleration: 'none' },
 ];
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @returns {import('./types.js').VestingTemplate[]}
+ */
 export function vestingTemplates(data) {
   return Array.isArray(data.vestingTemplates) ? data.vestingTemplates : DEFAULT_VESTING_TEMPLATES.map(t => ({ ...t }));
 }
@@ -1799,6 +1955,10 @@ export function checkVestingTemplate(t) {
 }
 
 // Older saved data won't have the newer fields: give them defaults so every screen can rely on them.
+/**
+ * @param {any} data
+ * @returns {import('./types.js').CompanyData}
+ */
 export function normalizeData(data) {
   if (!data) return data;
   if (!Array.isArray(data.vestingTemplates)) data.vestingTemplates = DEFAULT_VESTING_TEMPLATES.map(t => ({ ...t }));
@@ -1839,6 +1999,12 @@ export function migrateDataRooms(data) {
 // within 30 days of the purchase. One row per such issuance; the record of what was mailed lives in
 // data.elections83b = [{ id, txId, filedOn, tracking, proofSaved, notNeeded }] (a record can also be added
 // by hand for any issuance), or in the co-founder packet that issued the shares.
+/**
+ * @param {import('./types.js').CompanyData} data
+ * @param {import('./types.js').DerivedState} state
+ * @param {import('./types.js').Day} [asOf]
+ * @returns {import('./types.js').Election83b[]}
+ */
 export function elections83b(data, state, asOf = state.asOf) {
   const recs = data.elections83b || [];
   const packets = data.packets || [];
