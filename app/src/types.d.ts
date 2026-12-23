@@ -780,6 +780,18 @@ export interface Scenario {
   includeSafes?: boolean;
 }
 
+/** A saved pro forma: which SAFEs and notes convert and which awards are exercised, and at what terms. */
+export interface ProForma {
+  id: string;
+  name: string;
+  date: Day;
+  created?: Instant;
+  /** Assumed price per share; 0 or absent when none. */
+  price?: number;
+  convert: Record<string, { price?: number }>;
+  exercise: Record<string, { units?: number; net?: boolean }>;
+}
+
 /** A customised ready-made report (base and opts) or a report-builder definition (source and columns). */
 export interface SavedReport {
   id: string;
@@ -877,6 +889,7 @@ export interface CompanyData {
   consents?: Consent[];
   consentSetup?: ConsentSetup;
   scenarios?: Scenario[];
+  proFormas?: ProForma[];
   customReports?: SavedReport[];
   documents?: SavedDocument[];
   tasks?: Task[];

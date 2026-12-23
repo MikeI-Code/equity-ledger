@@ -65,6 +65,8 @@ const PAGES = [
   'waterfall',
   'sale',
   'scenarios',
+  'proforma',
+  'proforma/pf_1',
   'scenarios?type=round',
   'scenarios?compare=scn_1,scn_2',
   'valuation',

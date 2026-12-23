@@ -86,6 +86,7 @@ export function richCompany() {
       created,
     },
   ];
+  data.proFormas = [{ id: 'pf_1', name: 'Convert all', date: '2026-12-01', created, convert: {}, exercise: {} }];
   data.customReports = [
     { id: 'rep_1', base: 'captable-summary', name: 'People', opts: { from: '', to: '', months: 12, columns: [] } },
     {

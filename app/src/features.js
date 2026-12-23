@@ -12,6 +12,7 @@ import { governanceFeature } from './governancePages.js';
 import { grantFeature } from './grantPages.js';
 import { personFeature } from './personPages.js';
 import { planFeature } from './planPages.js';
+import { proFormaFeature } from './proFormaPages.js';
 import { reportFeature } from './reportPages.js';
 import { scenarioFeature } from './scenarioPages.js';
 import { statementsFeature } from './statementPages.js';
@@ -37,5 +38,6 @@ export function appFeatures(context) {
     personFeature(context),
     tagFeature(context),
     antiDilutionFeature(context),
+    proFormaFeature(context),
   ];
 }
