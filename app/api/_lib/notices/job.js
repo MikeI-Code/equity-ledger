@@ -9,6 +9,7 @@ import { createStore } from '../portal/store.js';
 import { reminderState } from '../reminders.js';
 import { membersWith, sharedNotifier } from '../notify.js';
 import { onEvent } from '../events.js';
+import { keepNotices } from '../portal/outbox.js';
 import { dueItems, offerNow } from './due.js';
 import { normalizeSettings, kindOf, MAILS } from './kinds.js';
 import { noticeStore } from './store.js';
@@ -87,6 +88,27 @@ export async function queueEvent({ accounts, now = Date.now() }, event) {
   await records.put(companyId, 'event', `${event.kind}.${subject}`,
     { kind: event.kind, holderId, subject, stage, expiresOn, at: now });
   return true;
+}
+
+/**
+ * Queues the notices still on portal rows: a change was written and the server stopped before anybody was told.
+ * @param {Job} job
+ */
+async function collectLeft({ accounts, portal, companyId, log = console.error }) {
+  for (const { value: row } of await portal.list('requests')) {
+    if (!row.outbox?.length || (companyId && row.companyId !== companyId)) continue;
+    const left = [];
+    for (const pending of row.outbox) {
+      const { at, ...event } = pending;
+      try {
+        await queueEvent({ accounts, now: at }, event);
+      } catch (e) {
+        log('[notices]', row.companyId, 'left over event not queued:', why(e));
+        left.push(pending);
+      }
+    }
+    await keepNotices(portal, row, left);
+  }
 }
 
 /** Sends one queued event. -> whether it is finished with */
@@ -223,6 +245,7 @@ export async function runNotices(job) {
     ...job, state, records: noticeStore(accounts), fallback,
     clock: () => now + (Date.now() - started), // claim times move on during a long check
   };
+  await collectLeft(job).catch((e) => log('[notices] rows not looked through:', why(e)));
   for (const company of await state.companies()) {
     if (job.stopped?.()) return;
     if (job.companyId && company.id !== job.companyId) continue;

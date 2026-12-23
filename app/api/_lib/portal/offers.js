@@ -11,6 +11,7 @@ import { sameHolder } from '../../../src/corrections.js';
 import { emitEvent } from '../events.js';
 import { companyDocuments } from './companyDocuments.js';
 import { sha256 } from './crypto.js';
+import { tellNotices, withNotices, withoutNotices } from './outbox.js';
 import { canMove, requestKind } from './requestStates.js';
 import { actor } from './requests.js';
 import { PortalError, inScope } from './service.js';
@@ -165,6 +166,8 @@ async function saveAnswer(/** @type {OfferContext} */ ctx, /** @type {Row} */ ro
   // an answer that could not be recorded, or that a correction took back out, may be given again; still only once
   if (before && before.status !== 'pending'
     && await ctx.store.replaceIf('requests', row.id, before, row, { holderId: row.holderId })) return;
+  // the first try may have been cut off before the company was told
+  if (before) await tellNotices(ctx, before);
   throw new PortalError(409, 'already_answered', 'You have already answered this offer.');
 }
 
@@ -203,9 +206,12 @@ export async function answerOffer(ctx, session, grantId, body) {
     email: session.email, answeredAt: new Date(ctx.now).toISOString(), answeredOn: todayOf(ctx), createdAt: ctx.now,
     terms, termsHash: hashOf(terms), ...how,
   };
-  await saveAnswer(ctx, row);
-  await tell(ctx, response === 'accept' ? 'offer.accepted' : 'offer.declined', g.holderId, g.id,
-    { answeredOn: row.answeredOn });
+  const answered = withNotices(row, [{
+    kind: response === 'accept' ? 'offer.accepted' : 'offer.declined', companyId: ctx.companyId, holderId: g.holderId,
+    subject: g.id, data: { answeredOn: row.answeredOn }, at: ctx.now,
+  }]);
+  await saveAnswer(ctx, answered);
+  await tellNotices(ctx, answered);
   return /** @type {Row} */ (publicAnswer(row));
 }
 
@@ -232,13 +238,14 @@ export async function adminOffers(ctx) {
   await sweepExpiredOffers(ctx);
   const awards = offerableAwards(stateOf(ctx));
   const waiting = [];
-  for (const row of await answers(ctx)) {
+  for (const kept of await answers(ctx)) {
+    const row = await tellNotices(ctx, kept);
     if (row.status !== 'pending') continue;
     const status = settled(ctx, awards.find((g) => g.id === row.grantId), row);
     if (status && canMove(row.status, status)) {
       await ctx.store.replaceIf('requests', row.id, row, { ...row, status, decidedAt: ctx.now },
         { holderId: row.holderId });
-    } else waiting.push({ ...row, entryId: answerEntryId(row) });
+    } else waiting.push({ ...withoutNotices(row), entryId: answerEntryId(row) });
   }
   return { signing: ctx.signingOn, answers: waiting };
 }
@@ -316,8 +323,12 @@ export async function sweepExpiredOffers(ctx) {
       id, kind: 'offer_expiry', status: 'expired', companyId: ctx.companyId, holderId: g.holderId, grantId: g.id,
       createdAt: ctx.now,
     };
-    if (!await ctx.store.putIfAbsent('requests', id, row, { holderId: g.holderId })) continue;
-    await tell(ctx, 'offer.expired', g.holderId, g.id, { expiresOn: g.offer.expiresOn });
+    const marked = withNotices(row, [{
+      kind: 'offer.expired', companyId: ctx.companyId, holderId: g.holderId, subject: g.id,
+      data: { expiresOn: g.offer.expiresOn }, at: ctx.now,
+    }]);
+    if (!await ctx.store.putIfAbsent('requests', id, marked, { holderId: g.holderId })) continue;
+    await tellNotices(ctx, marked);
     count += 1;
   }
   return count;

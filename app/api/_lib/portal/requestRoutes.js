@@ -7,6 +7,7 @@ import { loadKeys } from '../accounts/datakey.js';
 import { offerContext } from './offerRoutes.js';
 import { withCompanyLock } from '../companyLock.js';
 import { createStore } from './store.js';
+import { withoutNotices } from './outbox.js';
 import {
   adminCancel, complete, confirmPayment, createRequest, decide, holderCancel, holderExercise,
   quoteRequest, reopen,
@@ -16,7 +17,7 @@ import { PortalError } from './service.js';
 
 /** A row as its holder is answered: without who decided it, or the confirmations and reports that were set aside. */
 const forHolder = (/** @type {Row} */ row) => Object.fromEntries(
-  Object.entries(row).filter(([key]) => key !== 'undone' && key !== 'decidedBy'));
+  Object.entries(row).filter(([key]) => !['undone', 'decidedBy', 'outbox'].includes(key)));
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('./offerRoutes.js').Server} Server */
@@ -81,9 +82,12 @@ export async function adminRequestRoute(server, path, method, body, by) {
   const [, id, action] = match;
   return locked(server, async () => {
     const context = await required(server);
-    if (action === 'confirm') return confirmPayment(context, id, body, by);
+    if (action === 'confirm') {
+      const { request, entry } = await confirmPayment(context, id, body, by);
+      return { request: withoutNotices(request), entry };
+    }
     const run = action === 'complete' ? complete : action === 'reopen' ? reopen : adminCancel;
-    return { request: await run(context, id, body, by) };
+    return { request: withoutNotices(await run(context, id, body, by)) };
   });
 }
 
@@ -100,8 +104,8 @@ const isTracked = async (/** @type {Server} */ server, /** @type {string} */ id)
  * @param {string} by who is asking
  */
 export async function decideTracked(server, id, body, by) {
-  return await isTracked(server, id) ? locked(server, async () => decide(await required(server), id, body, by))
-    : null;
+  if (!await isTracked(server, id)) return null;
+  return locked(server, async () => withoutNotices(await decide(await required(server), id, body, by)));
 }
 
 /**

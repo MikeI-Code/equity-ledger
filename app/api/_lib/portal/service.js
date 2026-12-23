@@ -10,7 +10,7 @@ import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { multiplyMoney } from '../../../src/money.js';
 import { windowShut } from '../../../src/exerciseWindow.js';
 import { canMove, requestKind } from './requestStates.js';
-import { emitEvent } from '../events.js';
+import { tellNotices, withNotices, withoutNotices } from './outbox.js';
 import { outdatedPage } from './identity.js';
 
 export class PortalError extends Error {
@@ -74,10 +74,11 @@ export async function revokeHolder(store, holderId, scope) {
     const v = r.value;
     if (requestKind(v) === 'offer' || !unpaid(v)) continue;
     // only the row that was read: a payment reported in the meantime is kept
-    const next = { ...v, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked', ...(v.tracked ? { rev: (v.rev || 0) + 1, reason: 'access' } : {}) };
-    if (!(await store.replaceIf('requests', r.key, v, next, { holderId }))) continue;
+    const cancelled = { ...v, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked', ...(v.tracked ? { rev: (v.rev || 0) + 1, reason: 'access' } : {}) };
     const kind = requestKind(v) === 'cashout' ? 'cashout.decided' : 'exercise.cancelled';
-    await emitEvent({}, { kind, companyId: v.companyId || scope?.companyId || '', holderId, subject: v.id, data: { grantId: v.grantId, status: 'cancelled' } });
+    const next = withNotices(cancelled, [{ kind, companyId: v.companyId || scope?.companyId || '', holderId, subject: v.id, data: { grantId: v.grantId, status: 'cancelled' }, at: cancelled.decidedAt }]);
+    if (!(await store.replaceIf('requests', r.key, v, next, { holderId }))) continue;
+    await tellNotices({ store }, next);
   }
   return { revoked: n > 0 };
 }
@@ -318,7 +319,7 @@ export async function cancelExerciseRequest(store, session, id, now = Date.now()
 
 // admin side
 export async function listRequests(store, { status } = {}, scope) {
-  return (await store.list('requests')).map(r => r.value).filter(r => ['exercise', 'cashout'].includes(requestKind(r)) && inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt);
+  return (await store.list('requests')).map(r => r.value).filter(r => ['exercise', 'cashout'].includes(requestKind(r)) && inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt).map(withoutNotices);
 }
 export async function decideRequest(store, id, { decision, note, ledgerEntryId }, now = Date.now(), scope) {
   if (!['approved', 'declined'].includes(decision)) throw bad('decision must be approved or declined.');
