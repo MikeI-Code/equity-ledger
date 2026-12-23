@@ -9,20 +9,7 @@ import { isDay } from './ledgerRules.js';
 import { roundPrice, multiplyMoney } from './money.js';
 
 /** @typedef {Record<string, any>} Row */
-/**
- * @typedef {object} Offer
- * @property {string} id
- * @property {string} name
- * @property {string} classId
- * @property {number} price per share, in the reporting currency
- * @property {string} buyer 'company', or the stakeholder id of the buyer
- * @property {string} opensOn
- * @property {string} closesOn the last day elections are taken
- * @property {number} maxShares the most the buyer takes in all
- * @property {number} perHolderLimit the most one holder may offer; 0 for no limit
- * @property {string[]} holderIds who may take part; empty for everyone holding the class
- * @property {boolean} [cancelled]
- */
+/** @typedef {import('./types.js').TenderOffer} Offer */
 
 export const BUYER_COMPANY = 'company';
 
@@ -162,6 +149,16 @@ function entriesFor(/** @type {Offer} */ offer, /** @type {Row[]} */ certs, /** 
   return out;
 }
 
+/** Elections added up per holder, as records merged since they answered are now one holder. */
+function byKeptHolder(/** @type {Row} */ data, /** @type {{holderId: string, shares: number}[]} */ elections) {
+  const sums = new Map();
+  for (const e of elections) {
+    const holder = keptHolder(data, e.holderId);
+    sums.set(holder, (sums.get(holder) || 0) + e.shares);
+  }
+  return [...sums].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
 /** Why a closed offer cannot be settled, or ''. */
 function settlementProblem(/** @type {Row} */ data, /** @type {Offer} */ offer, /** @type {string} */ today) {
   const state = offerState(data, offer, today);
@@ -184,13 +181,11 @@ function settlementProblem(/** @type {Row} */ data, /** @type {Offer} */ offer, 
 export function settlement(data, offer, elections, { today = todayLocal(), newId }) {
   const problem = settlementProblem(data, offer, today);
   if (problem) return { problem, rows: [], entries: [] };
-  const rows = [...elections]
-    .sort((a, b) => a.holderId.localeCompare(b.holderId))
-    .map((e) => {
-      const certs = sellableCertificates(data, offer, e.holderId, today);
-      const eligible = Math.min(e.shares, sellingLimit(data, offer, e.holderId, today));
-      return { holderId: keptHolder(data, e.holderId), elected: e.shares, eligible, certs };
-    });
+  const rows = byKeptHolder(data, elections).map(([holderId, elected]) => {
+    const certs = sellableCertificates(data, offer, holderId, today);
+    const eligible = Math.min(elected, sellingLimit(data, offer, holderId, today));
+    return { holderId, elected, eligible, certs };
+  });
   const taken = prorate(rows.map((r) => r.eligible), offer.maxShares);
   const entries = rows.flatMap((r, i) => entriesFor(offer, r.certs, taken[i], newId, today));
   const shown = rows.map((r, i) => ({

@@ -7,6 +7,7 @@
 import { deriveState } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { fxProblem, currencyProblems } from './currency.js';
+import { tenderProblems } from './tenderCheck.js';
 import { numberedFrom } from './certNumbers.js';
 import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledgerRules.js';
 import { limitProblems, recordDays } from './ledgerLimits.js';
@@ -381,7 +382,9 @@ function ruleProblems(previous, next) {
   // only what the replay could not see for itself, so that one departure is not refused twice
   const reopened = clipped.some((p) => p.code === 'terminate_again')
     ? [] : reopenedProblems(previous, next, { before: before.state, after: after.state });
-  return [...references, ...clipped, ...reopened, ...limitProblems(before, after)];
+  const classOf = new Map(after.state.allCerts.map((c) => [c.id, c.classId]));
+  return [...references, ...clipped, ...reopened, ...limitProblems(before, after),
+    ...tenderProblems(previous, next, classOf)];
 }
 
 /** The last day an award can be exercised, as far as its departure and expiry say. */

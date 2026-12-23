@@ -19,7 +19,7 @@ for (let cap = 1; cap < 40; cap += 1) {
     'parts add to the cap and none is above what was offered: ' + cap);
 }
 
-const data = company({
+const bare = company({
   stakeholders: [{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }, { id: 'fund', name: 'Acme Fund' }],
   classes: [{ id: 'common', name: 'Common', kind: 'common', authorized: 100000, issuePrice: 0.1 }],
   ledger: [
@@ -32,10 +32,12 @@ const data = company({
     }),
   ],
 });
-const offer = {
+const offerFields = {
   id: 'to1', name: '2026 offer', classId: 'common', price: 5, buyer: 'company', opensOn: '2026-11-01',
   closesOn: '2026-11-30', maxShares: 200, perHolderLimit: 250, holderIds: [],
 };
+const offer = offerFields;
+const data = /** @type {any} */ ({ ...bare, tenderOffers: [offer] });
 
 check(offerProblem(data, offer) === '', 'a good offer');
 check(!!offerProblem(data, { ...offer, price: 0 }), 'a price is needed');
@@ -52,12 +54,13 @@ const newId = () => 'tn' + (n += 1);
 const elections = [{ holderId: 'ada', shares: 120 }, { holderId: 'bo', shares: 280 }];
 check(!!settlement(data, offer, elections, { today: '2026-11-30', newId }).problem, 'not before it closes');
 for (const buyer of ['company', 'fund']) {
-  const made = settlement(data, { ...offer, buyer }, elections, { today: '2026-12-01', newId });
+  const held0 = { ...data, tenderOffers: [{ ...offer, buyer }] };
+  const made = settlement(held0, { ...offer, buyer }, elections, { today: '2026-12-01', newId });
   check(made.problem === '', 'settles: ' + made.problem);
   check(made.rows.map((r) => r.accepted).join() === '65,135', 'cut back in proportion to what was eligible: '
     + made.rows.map((r) => r.accepted));
-  const next = { ...data, ledger: [...data.ledger, ...made.entries] };
-  const problems = checkSave(data, next);
+  const next = { ...held0, ledger: [...data.ledger, ...made.entries] };
+  const problems = checkSave(held0, next);
   check(!problems.length, 'the ledger takes it: ' + problems.map((p) => p.message));
   const state = deriveState(/** @type {any} */ (next), '2026-12-02');
   const table = capTable(/** @type {any} */ (next), state);
@@ -74,6 +77,28 @@ const plain = tx('r1', 'repurchase', '2026-12-01', { certId: 'a1', shares: 10, p
 check(checkSave(data, { ...data, ledger: [...data.ledger, plain] }).length > 0, 'vested shares need the offer');
 const unvested = tx('r2', 'repurchase', '2026-12-01', { certId: 'b2', shares: 400, price: 5, tenderId: 'to1' });
 check(checkSave(data, { ...data, ledger: [...data.ledger, unvested] }).length > 0, 'an offer cannot take unvested');
+
+// a tender entry must fit its offer
+const good = settlement(data, offer, elections, { today: '2026-12-01', newId }).entries;
+const refusedFor = (/** @type {object} */ change, /** @type {object} */ offers = {}) => {
+  const from = { ...data, tenderOffers: [{ ...offer, ...offers }] };
+  return checkSave(from, { ...from, ledger: [...from.ledger, { ...good[0], ...change }] })
+    .some((p) => p.code === 'bad_tender');
+};
+check(!refusedFor({}), 'as made');
+check(refusedFor({ tenderId: 'nothing' }), 'the offer must exist');
+check(refusedFor({ price: 50 }), 'at the offer price');
+check(refusedFor({ date: '2026-11-30' }), 'after the last day');
+check(refusedFor({}, { cancelled: true }), 'not cancelled');
+check(refusedFor({}, { classId: 'other' }), 'of the offered class');
+check(refusedFor({}, { buyer: 'fund' }), 'by the buyer named');
+
+// two records merged after both answered are one holder
+const merged = { ...data, ledger: [...data.ledger,
+  tx('m', 'holder_merge', '2026-11-20', { fromId: 'ada', toId: 'bo', fromName: 'Ada', toName: 'Bo' })] };
+const one = settlement(merged, offer, elections, { today: '2026-12-01', newId });
+check(one.rows.length === 1 && one.rows[0].accepted === 200, 'one row: ' + JSON.stringify(one.rows));
+check(!checkSave(merged, { ...merged, ledger: [...merged.ledger, ...one.entries] }).length, 'and it saves');
 
 const split = tx('s', 'split', '2026-11-15', { classId: 'all', numerator: 2, denominator: 1, rounding: 'down' });
 check(/split/.test(settlement({ ...data, ledger: [...data.ledger, split] }, offer, elections,

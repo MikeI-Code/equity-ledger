@@ -136,7 +136,10 @@ async function workOut(/** @type {string} */ offerId) {
   const { elections } = /** @type {{elections: any[]}} */ (await tenderElections(offerId));
   const offer = offers().find((o) => o.id === offerId);
   if (!offer) return null;
-  return { offerId, elections, made: settlement(data(), offer, elections, { today: ctx.today(), newId }) };
+  const made = settlement(data(), offer, elections, { today: ctx.today(), newId });
+  // the server takes new entries only in the name of who saves them, with the time
+  const stamp = { by: ctx.user.email, recorded: new Date().toISOString() };
+  return { offerId, elections, made: { ...made, entries: made.entries.map((e) => ({ ...e, ...stamp })) } };
 }
 
 async function onPreview(/** @type {HTMLElement} */ button) {

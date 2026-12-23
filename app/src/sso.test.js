@@ -22,6 +22,7 @@ const keys = [jwk(rsa, { kid: 'r1', alg: 'RS256' }), jwk(ec, { kid: 'e1', alg: '
 
 /** What the provider will say next. */
 const next = {
+  drop: false,
   claims: /** @type {Record<string, any>} */ ({}), alg: 'RS256', tamper: false,
   seen: /** @type {URLSearchParams | null} */ (null), authorization: '',
 };
@@ -56,6 +57,7 @@ const provider = http.createServer((req, res) => {
   let text = '';
   req.on('data', (c) => { text += c; });
   req.on('end', () => {
+    if (next.drop) return res.destroy();
     next.seen = new URLSearchParams(text);
     next.authorization = String(req.headers.authorization || '');
     reply({ id_token: idToken(), access_token: 'unused', token_type: 'Bearer' });
@@ -156,6 +158,9 @@ for (const [name, claims, how] of [
   const out = await signIn({ ...ada, .../** @type {object} */ (claims) }, /** @type {object} */ (how));
   check(refused(out.done, 'sso-failed'), 'refused: ' + name);
 }
+next.drop = true;
+check(refused((await signIn(ada)).done, 'sso-failed'), 'a provider that drops the connection sends the browser back');
+next.drop = false;
 check(refused((await signIn(ada, { state: 'forged' })).done, 'sso-expired'), 'a forged state is refused');
 check(refused((await signIn(ada, { noCookie: true })).done, 'sso-expired'), 'another browser is refused');
 

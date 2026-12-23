@@ -44,10 +44,15 @@ export function safeAddress(address, config) {
 
 async function readJson(/** @type {string} */ address, /** @type {OidcConfig} */ config,
   /** @type {RequestInit} */ init = {}) {
-  const response = await fetch(safeAddress(address, config), {
-    ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  const text = await response.text();
+  const url = safeAddress(address, config);
+  let response;
+  let text;
+  try {
+    response = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    text = await response.text();
+  } catch (e) {
+    throw refuse('the provider could not be reached: ' + /** @type {Error} */ (e).message);
+  }
   if (!response.ok) throw refuse('the provider answered ' + response.status);
   if (text.length > MAX_REPLY) throw refuse('the provider answer is too large');
   try {
@@ -127,11 +132,15 @@ const decodePart = (/** @type {string} */ part) => {
 const KEY_TYPES = /** @type {Record<string, string>} */ ({ RS256: 'RSA', ES256: 'EC' });
 
 function signatureOk(/** @type {string} */ alg, /** @type {Row} */ jwk, /** @type {string[]} */ parts) {
-  const key = createPublicKey({ key: jwk, format: 'jwk' });
-  const data = Buffer.from(parts[0] + '.' + parts[1]);
-  const signature = Buffer.from(parts[2], 'base64url');
-  if (alg === 'ES256') return verify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, signature);
-  return verify('sha256', data, key, signature);
+  try {
+    const key = createPublicKey({ key: jwk, format: 'jwk' });
+    const data = Buffer.from(parts[0] + '.' + parts[1]);
+    const signature = Buffer.from(parts[2], 'base64url');
+    if (alg === 'ES256') return verify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, signature);
+    return verify('sha256', data, key, signature);
+  } catch {
+    throw refuse('the provider key cannot be used');
+  }
 }
 
 async function signingKey(/** @type {OidcConfig} */ config, /** @type {Row} */ provider, /** @type {Row} */ head) {

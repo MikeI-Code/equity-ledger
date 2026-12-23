@@ -268,6 +268,9 @@ optionally who may take part.
 - After the last day, **Work out settlement** reads the answers, cuts everyone back in the same proportion if too much
   was offered (whole shares; leftovers go to the largest remainders), and on confirmation records ledger entries
   dated that day: a buyback by the company, or a transfer to the buyer. Holdings are read again at that moment.
+- The server refuses a new ledger entry that names an offer unless the offer is recorded and not cancelled, its last
+  day has passed, and the entry has the offer's class, price and buyer.
+- Answers from two records that were merged count as one holder's.
 - A stock split dated on or after the opening day stops settlement: cancel the offer and make a new one.
 - Elections are stored in `portal_elections` (migration 018).
 

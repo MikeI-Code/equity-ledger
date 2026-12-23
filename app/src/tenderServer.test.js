@@ -8,6 +8,7 @@ import { handlePortal, _resetLimiter } from '../api/_lib/portal.js';
 import { MemoryStore } from '../api/_lib/portal/store.js';
 import { holderRoute } from '../server/public-portal.mjs';
 import { company, tx, asserter } from './testCompany.js';
+import { settlement } from './tender.js';
 import { accountClient, ORIGIN } from './testAccounts.js';
 
 const check = asserter();
@@ -103,5 +104,15 @@ const later = await portal('/login', { body: { email: 'ada@example.test', passwo
   now: AFTER });
 const late = await portal(path, { cookie: later.cookie, body: { shares: 5 }, now: AFTER });
 check(late.status === 409, 'closed by date: ' + JSON.stringify(late));
+// the whole way: the elections the owner reads become entries the server accepts
+const answers = (await portal('/admin/tenders/to1', { cookie: ownerCookie, headers: adminHeaders })).body.elections;
+const stored = (await owner.get(`/companies/${companyId}/data`)).body;
+let n = 0;
+const made = settlement(stored.data, offer, answers, { today: '2026-12-01', newId: () => `tn${n += 1}` });
+const stamp = { by: 'owner@example.test', recorded: new Date().toISOString() };
+const settled = { ...stored.data, ledger: [...stored.data.ledger, ...made.entries.map((e) => ({ ...e, ...stamp }))] };
+const put = await owner.put(`/companies/${companyId}/data`, { data: settled },
+  { 'if-match': String(stored.version) });
+check(!made.problem && put.status === 200, 'the settlement saves: ' + made.problem + JSON.stringify(put.body));
 check(holderRoute('POST', path) && !holderRoute('GET', '/admin/tenders/to1'), 'the public portal allows only this');
 console.log('Tender elections: all checks passed');
