@@ -31,6 +31,8 @@ async function call(path, init = {}) {
 const post = (path, body) => call(path, { method: 'POST', body: JSON.stringify(body || {}) });
 // How many shares each holder would sell in a tender offer (tenderPages.js). -> {elections}
 export const tenderElections = (offerId) => call('/admin/tenders/' + encodeURIComponent(offerId));
+// for the other admin pages of the portal: a GET without a body, a POST with one
+export const portalCall = (path, body) => (body === undefined ? call(path) : post(path, body));
 
 // ---------- server calls ----------
 // Publish holder snapshots. Default: everyone who has been invited. -> {published}
@@ -85,7 +87,8 @@ export async function approveRequest(data, req, { date = today(), note = '', cur
       + 'the departure and give a later last day to exercise.');
   }
   if (req.shares > g.exercisable) throw new Error(`Only ${num(g.exercisable)} can be exercised on ${date}. Decline the request or ask the holder for a smaller number.`);
-  const tx = { id: uid('tx'), recorded: new Date().toISOString(), by: by || 'holder portal', type: 'exercise', date, grantId: g.id, shares: req.shares, note: 'Requested by the holder in the portal' };
+  // one id per request, so that approving again after a failed save writes the same entry and never a second one
+  const tx = { id: req.ledgerEntryId || `tx_${req.id}`, recorded: new Date().toISOString(), by: by || 'holder portal', type: 'exercise', date, grantId: g.id, shares: req.shares, note: 'Requested by the holder in the portal' };
   // the value used is kept on the entry, so that editing the value list later cannot change what was issued
   if (g.awardType === 'SAR') { const value = fmvAt(data, date)?.value; if (value > 0) tx.fmv = value; }
   // checked before the holder is told: the ledger only ever gains an entry the server will accept
@@ -96,9 +99,11 @@ export async function approveRequest(data, req, { date = today(), note = '', cur
   if (globalThis.EQUITY_COMPANY_ID !== company) {
     throw new Error('Approved, but another company is open now. Record the exercise on the company it belongs to.');
   }
-  current().ledger.push(tx);
+  if (!current().ledger.some((e) => e.id === tx.id)) current().ledger.push(tx);
   return tx;
 }
+// approved on the server, but the save that should have followed never happened
+export const isUnrecorded = (data, r) => r.status === 'approved' && !r.tracked && !!r.ledgerEntryId && !data.ledger.some((e) => e.id === r.ledgerEntryId);
 export const declineRequest = (req, note = '') => post(`/requests/${encodeURIComponent(req.id)}/decide`, { decision: 'declined', note });
 
 // ---------- files sent in through the portal ----------
@@ -130,8 +135,12 @@ const tag = (t) => `<span class="tag ${t === 'approved' ? 'ok' : t === 'declined
 export function portalAdminHtml(data, loaded = {}, { asOf = today() } = {}) {
   const st = deriveState(data, asOf);
   const byId = new Map((loaded.holders || []).map(h => [h.holderId, h]));
-  const pending = (loaded.requests || []).filter(r => r.status === 'pending');
-  const recent = (loaded.requests || []).filter(r => r.status !== 'pending').slice(0, 10);
+  // requests checked by the server have their own page; these are the simple ones
+  const simple = (loaded.requests || []).filter(r => !r.tracked);
+  const unrecorded = simple.filter(r => isUnrecorded(data, r));
+  const pending = simple.filter(r => r.status === 'pending');
+  const recent = simple.filter(r => r.status !== 'pending' && !isUnrecorded(data, r)).slice(0, 10);
+  const checked = (loaded.requests || []).filter(r => r.tracked && ['pending', 'approved', 'awaiting_payment', 'payment_reported'].includes(r.status)).length;
   const holders = data.stakeholders.map(s => ({ s, a: accessStatus(data, st, s), h: byId.get(s.id) })).filter(x => x.a.code !== 'none');
   const status = (x) => {
     const h = x.h;
@@ -147,6 +156,8 @@ export function portalAdminHtml(data, loaded = {}, { asOf = today() } = {}) {
   <section class="card"><div class="head"><h2>Exercise requests</h2><button class="btn small" data-portal-act="refresh">Refresh</button></div>
     ${pending.length ? `<table><thead><tr><th>Holder</th><th>Award</th><th class="r">Units</th><th class="r">Cost</th><th>Asked</th><th></th></tr></thead><tbody>${pending.map(r => reqRow(r, true)).join('')}</tbody></table>
     <p class="muted">Approving records the exercise on the ledger (today's date) and issues the shares. Check that you have received payment first.</p>` : '<p class="muted">No requests waiting.</p>'}
+    ${unrecorded.length ? `<h2>Approved, but not on the ledger</h2><p class="muted">The approval was taken and the entry was never saved.</p><table><tbody>${unrecorded.map(r => `<tr><td>${esc(r.holderName)}</td><td>${esc(r.grantLabel)}</td><td class="r">${num(r.shares)}</td><td><button class="btn small primary" data-portal-act="record" data-id="${esc(r.id)}">Record the exercise</button></td></tr>`).join('')}</tbody></table>` : ''}
+    ${checked ? `<p><a href="#/exercises">${checked} open request${checked === 1 ? '' : 's'} on Exercises &amp; cash-outs</a></p>` : ''}
     ${recent.length ? `<h2>Recently decided</h2><table><tbody>${recent.map(r => reqRow(r, false)).join('')}</tbody></table>` : ''}</section>
   <section class="card"><div class="head"><h2>Holder access</h2><div class="row"><button class="btn small" data-portal-act="publish">Publish latest numbers to all invited holders</button></div></div>
     <p class="muted">Each holder sees only their own holdings, and can send you documents to review on the Documents page. After you record anything new, publish again so they see it.</p>
@@ -186,6 +197,12 @@ export async function handlePortalAction(data, el, { asOf = today(), loaded, cur
       const note = await promptDialog(`Decline "${u.filename}"?`, { text: 'The file is deleted.', label: 'Reason (the sender will see it)', confirmLabel: 'Decline and delete', danger: true });
       if (note === null) return { message: '', changed: false };
       await post(path + '/decide', { decision: 'declined', note }); return { message: 'Declined.', changed: false, reload: true };
+    }
+    if (act === 'record') {
+      const req = (loaded?.requests || []).find(r => r.id === id);
+      if (!req || !isUnrecorded(current(), req)) return { message: 'Refresh and try again.', changed: false, reload: true };
+      await approveRequest(current(), req, { current, by });
+      return { message: 'Recorded on the ledger.', changed: true, reload: true };
     }
     if (act === 'approve' || act === 'decline') {
       const req = (loaded?.requests || []).find(r => r.id === id);

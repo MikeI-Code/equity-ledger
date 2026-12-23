@@ -52,7 +52,8 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
       ...(g.offerStatus ? { offer: { status: g.offerStatus, expiresOn: g.offer.expiresOn || '' } } : {}),
       date: g.date, vestStart: g.vestStart, vestEnd: addMonths(g.vestStart, g.months || 0), months: g.months || 0, cliffMonths: g.cliffMonths || 0,
       next, schedule: sched, expires, terminatedOn: g.terminatedOn || '', windowCloses, lapsed: g.windowLapsed || 0, status,
-      canRequestExercise: EXERCISABLE_TYPES.includes(type) && exercisable > 0 && !g.expired,
+      canRequestExercise: EXERCISABLE_TYPES.includes(type) && exercisable > 0 && !g.expired
+        && ['', 'accepted'].includes(g.offerStatus || ''),
     };
   });
 

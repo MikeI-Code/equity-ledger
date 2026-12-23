@@ -13,6 +13,7 @@ import { handlePortal } from '../api/_lib/portal.js';
 import { handleAccount, assertAccountConfig } from '../api/_lib/accounts.js';
 import { sharedNotifier } from '../api/_lib/notify.js';
 import { startReminders } from '../api/_lib/reminders.js';
+import { startDeadlineSweep } from '../api/_lib/portal/requestRoutes.js';
 import { handleMcp } from '../api/_lib/mcp.js';
 import { handleApi } from '../api/_lib/publicApi.js';
 import { handlePackagePublic } from '../api/_lib/packagesPublic.js';
@@ -71,6 +72,8 @@ if (publicPortal) createPublicPortal({ root, env: process.env, origin: publicPor
 
 // Daily reminder emails (PORTAL.md, "Reminders"). Does nothing while email is off.
 const reminders = startReminders(process.env);
+// Cancels exercise requests whose payment deadline has passed (PORTAL.md, "Exercise and payment").
+startDeadlineSweep(process.env);
 
 // Send any notification still being held, and let a reminder being sent finish, before a restart ends the process.
 for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => {

@@ -47,8 +47,9 @@ export function nextOffer(entry, g) {
     ...g.offer, status: entry.status,
     ...(entry.expiresOn ? { expiresOn: entry.expiresOn } : {}),
     ...(entry.envelopeId ? { envelopeId: entry.envelopeId } : {}),
-    ...(entry.status === 'accepted' ? { acceptedAt: entry.recorded || entry.date } : {}),
-    ...(entry.status === 'declined' ? { decidedOn: entry.date } : {}),
+    // an answer given in the portal is recorded later than it was given, and the 83(b) clock starts when it was
+    ...(entry.status === 'accepted' ? { acceptedAt: entry.answeredAt || entry.recorded || entry.date } : {}),
+    ...(entry.status === 'offered' ? {} : { decidedOn: entry.date }),
   };
 }
 

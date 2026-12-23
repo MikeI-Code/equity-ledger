@@ -16,7 +16,9 @@ const ID = '[A-Za-z0-9_-]{1,80}';
 const ROUTES = [
   ['GET', /^\/me$/],
   ['POST', /^\/(login|logout|invite\/inspect|invite\/accept|password\/forgot|password\/reset|2fa\/email\/start|2fa\/email\/enable|2fa\/start|2fa\/enable|2fa\/disable|requests)$/],
-  ['POST', new RegExp(`^/requests/${ID}/cancel$`)],
+  ['POST', new RegExp(`^/requests/${ID}/(cancel|payment)$`)],
+  ['POST', /^\/requests\/quote$/],
+  ['POST', new RegExp(`^/offers/${ID}$`)],
   ['POST', new RegExp(`^/sign/envelopes/${ID}/embed-link$`)],
   ['GET', new RegExp(`^/sign/envelopes/${ID}/files/(signed|certificate)$`)],
 ];

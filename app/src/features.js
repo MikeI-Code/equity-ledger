@@ -4,6 +4,7 @@
 
 import { accessFeature } from './accessPages.js';
 import { apiKeyFeature } from './apiKeyPages.js';
+import { approvalFeature } from './approvalPages.js';
 import { awardFeature } from './awardPages.js';
 import { complianceFeature } from './compliancePages.js';
 import { currencyFeature } from './currencyPages.js';
@@ -11,8 +12,10 @@ import { tenderFeature } from './tenderPages.js';
 import { departureFeature } from './departurePages.js';
 import { documentFeature } from './documentPages.js';
 import { equityEventFeature } from './equityEventPages.js';
+import { exerciseFeature } from './exercisePages.js';
 import { governanceFeature } from './governancePages.js';
 import { grantFeature } from './grantPages.js';
+import { offerFeature } from './offerPages.js';
 import { personFeature } from './personPages.js';
 import { planFeature } from './planPages.js';
 import { reportFeature } from './reportPages.js';
@@ -30,6 +33,9 @@ export function appFeatures(context) {
     statementsFeature(context),
     complianceFeature(context),
     governanceFeature(context),
+    offerFeature(context),
+    approvalFeature(context),
+    exerciseFeature(context),
     scenarioFeature(context),
     reportFeature(context),
     departureFeature(context),

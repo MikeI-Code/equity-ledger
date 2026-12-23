@@ -57,6 +57,8 @@ import { tagList, tagPanel } from './tagPages.js';
 import { personDetails } from './awardViews.js';
 import { awardForms, awardLinks, exerciseForm } from './awardPages.js';
 import { consentSetup } from './governancePages.js';
+import { draftBoardCard } from './approvalPages.js';
+import { withApproval } from './approvals.js';
 import { comp } from './compliancePages.js';
 
 const app = document.getElementById('app');
@@ -939,7 +941,7 @@ function captable() {
 
 // Issue equity: issuances are prepared as named draft sets, checked as a batch, approved,
 // then written to the ledger together. Drafts don't touch the cap table until issued.
-const DRAFT_STATUS = { draft: 'Draft', approved: 'Approved', issued: 'Issued' };
+const DRAFT_STATUS = { draft: 'Draft', awaiting: 'Waiting for the board', approved: 'Approved', issued: 'Issued' };
 function drafts() { return data.drafts || (data.drafts = []); }
 function issueEquity() {
   const list = [...drafts()].sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
@@ -1028,6 +1030,7 @@ function draftSet(id) {
   </tbody></table></section>
   ${s.status !== 'issued' ? `<section class="card"><h2>Checks</h2>${problems.length ? `<ul class="issues">${problems.map(p => `<li class="error"><b>error</b> ${esc(p)}</li>`).join('')}</ul>` : '<p>Everything in this set checks out against authorized shares and plan availability.</p>'}</section>` : ''}
   ${impact ? `<section class="card scroll"><h2>Ownership impact (fully diluted)</h2><table><thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">After</th></tr></thead><tbody>${impact.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td class="r">${pct(h.before)}</td><td class="r">${pct(h.after)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Fully diluted shares</td><td class="r">${num(impact.fdBefore)}</td><td class="r">${num(impact.fdAfter)}</td></tr></tfoot></table></section>` : ''}
+  ${draftBoardCard(context, s)}
   <section class="card row">
     ${editable ? `<button class="btn primary" data-act="dr-approve" data-id="${s.id}" ${problems.length ? 'disabled' : ''}>Approve set</button><button class="btn danger" data-act="dr-delete" data-id="${s.id}">Delete draft</button>` : ''}
     ${s.status === 'approved' ? `<form class="row" data-form="dr-issue" data-id="${s.id}"><label class="asof">Issue date <input name="date" type="date" value="${today()}" required></label>${s.kind === 'options' ? '<label>Override reason <span class="muted">(only if an exercise price is below the fair market value in effect)</span><input name="fmvOverride" autocomplete="off"></label>' : ''}<button class="btn primary" ${problems.length ? 'disabled' : ''}>Issue to ledger</button></form><button class="btn" data-act="dr-reopen" data-id="${s.id}">Reopen for changes</button>` : ''}
@@ -2218,7 +2221,7 @@ app.addEventListener('submit', async (ev) => {
       const blocked = fmvChecks.find(c => !c.ok); if (blocked) { app.querySelector('[name="fmvOverride"]')?.focus(); return alert(blocked.message); }
       if (!await sure(`Issue ${s.rows.length} row${s.rows.length === 1 ? '' : 's'} to the ledger on ${d.date}?`)) return;
       const issuedIds = [];
-      draftSetEntries(data, s, d.date).forEach((e, i) => data.ledger.push({ id: (issuedIds[i] = uid('tx')), recorded: new Date().toISOString(), by: user.email, ...e, ...(fmvChecks[i]?.override ? { fmvOverride: { ...fmvChecks[i].override, by: user.email, at: new Date().toISOString() } } : {}) }));
+      draftSetEntries(data, s, d.date).map((e) => withApproval(data, s, e, today())).forEach((e, i) => data.ledger.push({ id: (issuedIds[i] = uid('tx')), recorded: new Date().toISOString(), by: user.email, ...e, ...(fmvChecks[i]?.override ? { fmvOverride: { ...fmvChecks[i].override, by: user.email, at: new Date().toISOString() } } : {}) }));
       s.status = 'issued'; s.issuedOn = d.date; s.updated = new Date().toISOString();
       recordDecision(data, { actor: actorOf(user), action: 'issued', source: 'draft-set', summary: `Issued ${s.name}: ${s.rows.length} row${s.rows.length === 1 ? '' : 's'} to the ledger on ${d.date}`, ledgerIds: issuedIds, docIds: [s.id] });
       save(); break;

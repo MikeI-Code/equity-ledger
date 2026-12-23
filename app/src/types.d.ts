@@ -464,6 +464,17 @@ export interface OfferEntry extends EntryBase {
   status: 'offered' | 'accepted' | 'declined';
   expiresOn?: Day;
   envelopeId?: string;
+  /** When an answer given in the portal was given: it is recorded later. */
+  answeredAt?: Instant;
+  /** What a holder who answered in the portal was shown, and how they answered. */
+  acceptance?: {
+    email: string;
+    name: string;
+    method: 'typed' | 'signature' | 'decline';
+    at: Instant;
+    termsHash: string;
+    terms: Record<string, unknown>;
+  };
 }
 
 /** The approval of a grant made earlier. */
@@ -478,6 +489,9 @@ export interface ApprovalEntry extends EntryBase {
 /** contract: vested units cancelled for a recorded payout. */
 export interface CashOutEntry extends EntryBase {
   type: 'cash_out';
+  /** Set by the request and payment workflow; the replay does not read them. */
+  requestId?: string;
+  payment?: Record<string, unknown>;
   grantId: string;
   units: number;
   pricePerUnit: number;
@@ -742,7 +756,10 @@ export interface DraftSet {
   id: string;
   name: string;
   kind: 'options' | 'shares';
-  status: 'draft' | 'approved' | 'issued';
+  /** 'awaiting' is a set sent to the board and not yet marked approved. */
+  status: 'draft' | 'awaiting' | 'approved' | 'issued';
+  /** The board consent the set was sent as. */
+  consentId?: string;
   rows: DraftRow[];
   created: Instant;
   updated: Instant;
@@ -780,6 +797,9 @@ export interface Consent {
   created: Instant;
   circulated?: Day;
   withdrawn?: Day;
+  /** The draft set this consent approves, and what the set held when it was sent. */
+  draftSetId?: string;
+  setFingerprint?: string;
 }
 
 export interface ConsentTemplate {
@@ -889,6 +909,8 @@ export interface Election83bRecord {
 /** One company's whole file. Lists added over time are optional: normalizeData fills the ones it must. */
 export interface CompanyData {
   company: Company;
+  /** Bank instructions, payment days, net exercise, tax estimate rates and the cash-out window (exerciseTerms.js). */
+  exerciseSettings?: Record<string, unknown>;
   /** How many ledger entries are numbered by date; later ones in the order recorded (certNumbers.js). */
   numberedFrom?: number;
   stakeholders: Stakeholder[];

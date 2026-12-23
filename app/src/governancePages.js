@@ -585,7 +585,7 @@ function onDraftSetPick(ctx, event) {
  * @param {import('./types.js').DraftSet} s
  * @returns {string} the resolution approving everything in a draft issuance set
  */
-function setResolution(ctx, s) {
+export function setResolution(ctx, s) {
   const { data, num, price } = ctx;
   const total = s.rows.reduce((a, r) => a + r.shares, 0);
   const holder = (/** @type {string} */ id) => data.stakeholders.find((h) => h.id === id)?.name || 'Unknown';

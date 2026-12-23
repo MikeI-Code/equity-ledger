@@ -6,7 +6,9 @@ import { displayPrefix, setDisplayCurrency } from './currency.js';
 import './style.css';
 import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml, roomsHtml } from './portalView.js';
 import { openEmbeddedDrawer } from './signing.js';
-import { installUi, afterRender, themeToggleHtml, toast } from './ui.js';
+import { offersHtml } from './offerPortalView.js';
+import { closeQuote, currentQuote, submitExerciseForm } from './exercisePortal.js';
+import { installUi, afterRender, themeToggleHtml, toast, confirmDialog } from './ui.js';
 import { vizDefs, installViz } from './viz.js';
 installViz();
 
@@ -27,7 +29,9 @@ async function api(path, body) {
 async function sendFile(file, note) {
   if (file.size > 20 * 1024 * 1024) throw new Error('Files may be at most 20 MB.');
   const res = await fetch(API + '/uploads', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name), 'x-file-note': encodeURIComponent(note || '') }, body: file });
-  if (!res.ok) { const out = await res.json().catch(() => ({})); throw Object.assign(new Error(out?.error?.message || `The upload failed (${res.status}).`), { status: res.status }); }
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(out?.error?.message || `The upload failed (${res.status}).`), { status: res.status });
+  return out.upload;
 }
 
 function showAuth(mode, opts) { app.innerHTML = `<div class="auth-page"><div class="auth-tools">${themeToggleHtml()}</div><main class="auth">${authHtml(mode, opts)}</main><p class="foot">Your account is private to you. The company cannot see your password.</p></div>`; }
@@ -39,7 +43,7 @@ function showDashboard() {
   <header class="top"><div class="brand"><span class="logo"></span><span class="brand-name">Equity Ledger</span></div>
     <div class="company">${s ? `<span class="co-chip" title="${esc(s.company.name)}"><span class="co-avatar" aria-hidden="true">${esc(initials(s.company.name))}</span>${esc(s.company.name)}</span>` : ''}</div>
     <div class="ctx">${themeToggleHtml()}<span class="who-name">${esc(who)}</span><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><button type="button" class="btn ghost small" data-portal-act="logout">Sign out</button></div></header>${vizDefs()}
-  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : roomsHtml(view) + (view.guest ? '' : dashboardHtml(view) + tendersHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
+  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : roomsHtml(view) + (view.guest ? '' : offersHtml(view) + dashboardHtml(view, currentQuote()) + tendersHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
   <footer class="foot">${view.guest ? 'You see only what you send and what the company shares with you.' : 'Your holdings are private to you.'} The company cannot see your password.</footer></div>`;
   afterRender(app, null);
   if (notice) toast(notice, 'info', 8000);
@@ -96,10 +100,16 @@ document.addEventListener('submit', async (ev) => {
       if (r.needsCode) await askCode(d.email, d.password, r); else await load();
     } else if (kind === 'login-code') {
       try { await api('/login', { ...pendingLogin, code: d.code }); pendingLogin = null; await load(); } catch (e) { if (e.status === 429) pendingLogin = null; throw e; }
+    } else if (kind.startsWith('exercise-')) {
+      const said = await submitExerciseForm({ api, sendFile }, kind, f.dataset, d);
+      if (kind === 'exercise-quote') showDashboard(); else { notice = said || ''; await refresh(); }
     } else if (kind === 'exercise') {
       await api('/requests', { grantId: f.dataset.grant, shares: Number(d.shares), note: d.note }); notice = 'Request sent. The company will review it.'; await refresh();
     } else if (kind === 'tender') {
       notice = await sendElection(api, f); await refresh();
+    } else if (kind === 'offer-accept') {
+      await answerOffer(f.dataset.grant, { response: 'accept', name: d.name, termsHash: f.dataset.hash });
+      notice = 'Accepted. The company will add it to its records.'; await refresh();
     } else if (kind === 'upload') {
       const files = [...f.elements.files.files], btn = f.querySelector('button'), say = f.querySelector('[data-up-status]'); let sent = 0;
       f.querySelector('.error').textContent = ''; btn.disabled = true;
@@ -119,6 +129,8 @@ document.addEventListener('submit', async (ev) => {
   } catch (e) { if (e.status === 401 && kind !== 'login' && kind !== 'login-code' && kind !== '2fa-disable') showAuth('login', { error: 'Please sign in again.' }); else fail(e); }
 });
 
+const answerOffer = (grantId, body) => api(`/offers/${encodeURIComponent(grantId)}`, body);
+
 async function refresh() { try { await fetchView(); showDashboard(); } catch (e) { if (e.status === 401) showAuth('login', { error: 'Please sign in again.' }); else { notice = e.message; showDashboard(); } } }
 
 document.addEventListener('input', (ev) => { // live cost while typing the number of units
@@ -131,8 +143,14 @@ document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   const act = b.dataset.portalAct;
   try {
-    if (act === 'logout') { await api('/logout', {}); view = null; setup = null; codes = null; showAuth('login'); }
+    if (act === 'logout') { await api('/logout', {}); closeQuote(); view = null; setup = null; codes = null; showAuth('login'); }
     else if (act === 'cancel') { await api(`/requests/${encodeURIComponent(b.dataset.id)}/cancel`, {}); await refresh(); }
+    else if (act === 'quote-close') { closeQuote(); showDashboard(); }
+    else if (act === 'offer-decline') {
+      if (!await confirmDialog('Decline this award?', { text: 'You cannot take this back.', confirmLabel: 'Decline', danger: true })) return;
+      await answerOffer(b.dataset.grant, { response: 'decline', termsHash: b.dataset.hash });
+      notice = 'Declined. The company will add it to its records.'; await refresh();
+    }
     else if (act === 'withdraw') { b.disabled = true; await api(`/uploads/${encodeURIComponent(b.dataset.id)}/withdraw`, {}); notice = 'Withdrawn. The file was deleted.'; await refresh(); }
     else if (act === 'room-file') {
       b.disabled = true;
