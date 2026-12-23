@@ -9,10 +9,15 @@ export const MAX_COLUMNS = 200;
 const PLAIN_NUMBER = /^[+-]?\d+(\.\d+)?$/;
 const FORMULA = /^[=+\-@\t\r]/;
 
+/** Text a spreadsheet would run as a formula gets a leading apostrophe; numbers stay as they are. */
+export function defuseFormula(/** @type {unknown} */ value) {
+  const text = value === null || value === undefined ? '' : String(value);
+  return typeof value === 'string' && FORMULA.test(text) && !PLAIN_NUMBER.test(text) ? `'${text}` : text;
+}
+
 /** @type {(value: unknown) => string} */
 export function csvCell(value) {
-  let text = value === null || value === undefined ? '' : String(value);
-  if (typeof value === 'string' && FORMULA.test(text) && !PLAIN_NUMBER.test(text)) text = `'${text}`;
+  const text = defuseFormula(value);
   return /[",\r\n;\t]|^\s|\s$/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

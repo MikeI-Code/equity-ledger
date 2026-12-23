@@ -11,7 +11,7 @@ import { MAX_ROWS, MAX_COLUMNS } from './csv.js';
 /**
  * @typedef {object} Column
  * @property {string} header
- * @property {'text' | 'number' | 'whole' | 'money' | 'date'} [type] text when left out
+ * @property {'text' | 'number' | 'whole' | 'money' | 'date' | 'percent'} [type] text when left out
  * @property {number} [width] in characters
  */
 /** @typedef {{ name: string, columns: Column[], rows: unknown[][] }} SheetToWrite */
@@ -147,18 +147,19 @@ const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const RELS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PACKAGE = 'http://schemas.openxmlformats.org/package/2006';
-/** Cell styles, by place in STYLES: plain, heading, whole, money, date, number, text that looks like a formula. */
-const STYLE = { text: 0, header: 1, whole: 2, money: 3, date: 4, number: 5, quoted: 6 };
+/** Cell styles, by their place in STYLES. */
+const STYLE = { text: 0, header: 1, whole: 2, money: 3, date: 4, number: 5, quoted: 6, percent: 7 };
 const XF = (/** @type {number} */ format, /** @type {string} */ more = '') =>
   `<xf numFmtId="${format}" fontId="0" fillId="0" borderId="0" xfId="0" ${more}/>`;
 const STYLES = `${HEAD}<styleSheet xmlns="${MAIN}"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/>`
   + '<numFmt numFmtId="165" formatCode="#,##0.00####"/></numFmts><fonts count="2"><font><sz val="11"/>'
   + '<name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2">'
   + '<fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
-  + '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="7">'
+  + '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="8">'
   + XF(0) + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
   + XF(3, 'applyNumberFormat="1"') + XF(165, 'applyNumberFormat="1"') + XF(164, 'applyNumberFormat="1"')
-  + XF(0) + XF(49, 'quotePrefix="1"') + '</cellXfs></styleSheet>';
+  + XF(0) + XF(49, 'quotePrefix="1"') + XF(10, 'applyNumberFormat="1"')
+  + '</cellXfs></styleSheet>';
 
 /** @type {(column: number) => string} */
 function letters(column) {
@@ -174,7 +175,7 @@ function cellXml(ref, value, type) {
     if (serial !== null) return `<c r="${ref}" s="${STYLE.date}"><v>${serial}</v></c>`;
   }
   if (typeof value === 'number' && Number.isFinite(value)) {
-    const style = type === 'money' ? STYLE.money : type === 'whole' ? STYLE.whole : STYLE.number;
+    const style = STYLE[/** @type {'money' | 'whole' | 'percent'} */ (type)] ?? STYLE.number;
     return `<c r="${ref}" s="${style}"><v>${value}</v></c>`;
   }
   if (typeof value === 'boolean') return `<c r="${ref}" t="b"><v>${value ? 1 : 0}</v></c>`;

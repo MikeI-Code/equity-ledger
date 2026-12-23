@@ -19,6 +19,7 @@ import { openFillFromDocument } from './fillFromDoc.js';
 import { openFormationImport, openFormationReview } from './formationImportUi.js';
 import { holdersOfDoc } from './formationImport.js';
 import { createDocStore } from './docStore.js';
+import { defuseFormula } from './csv.js';
 import { createSignedStore } from './signedStore.js';
 import { openSignedImport, openSignedReview, signedImportsSection, handleSignedAct } from './signedImportUi.js';
 import { linksFor } from './signedImport.js';
@@ -2296,7 +2297,8 @@ function pkgCtx() {
 }
 function packagesView() { return packagesPage(pkgCtx()); }
 function downloadRows(name, head, rows) {
-  download(name, [head, ...rows].map(l => l.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
+  const cell = (v) => `"${defuseFormula(v).replace(/"/g, '""')}"`; // user text must never run as a formula
+  download(name, [head, ...rows].map(l => l.map(cell).join(',')).join('\n'), 'text/csv');
 }
 function plain(html) { const d = document.createElement('div'); d.innerHTML = html; return d.textContent; }
 async function mergeInto(keepId, dropId) {

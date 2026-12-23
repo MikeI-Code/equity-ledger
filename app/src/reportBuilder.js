@@ -4,6 +4,7 @@
 // the older "customised library report" entries ({id, base, name, opts}) have `base` instead,
 // so use isBuilderDef() to tell them apart.
 import { todayLocal, deriveState, capTable } from './model.js';
+import { defuseFormula } from './csv.js';
 import { effectiveLedger } from './corrections.js';
 import { multiplyMoney } from './money.js';
 import { personDetails } from './awardViews.js';
@@ -103,7 +104,7 @@ export function runCustom(data, def) {
   return { columns, rows, total: rows.length, source: src };
 }
 
-const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const csvCell = (v) => `"${defuseFormula(v).replace(/"/g, '""')}"`;
 // columns: [[key,label]] (as returned by runCustom); rows: [object]
 export function toCSV(columns, rows) {
   return [columns.map(c => csvCell(c[1])), ...rows.map(r => columns.map(([k]) => csvCell(r[k])))].map(l => l.join(',')).join('\n');
@@ -156,7 +157,7 @@ export function renderBuilder(data, def, fmt) {
   return `<section class="card"><div class="grid-form">${sourcePicker(def)}</div></section>
   <section class="card"><h2>Columns</h2>${columnChecklist(def)}</section>
   <section class="card"><h2>Filters and sort</h2>${filterRows(def)}</section>
-  <section class="card">${saveForm(def)}<button type="button" class="btn small" data-bld="csv">Download (CSV)</button></section>
+  <section class="card">${saveForm(def)}<button type="button" class="btn small" data-bld="csv">Download (CSV)</button> <button type="button" class="btn small" data-bld="xlsx">Download (Excel)</button></section>
   <section class="card scroll">${previewTable(data, def, fmt)}</section>`;
 }
 
