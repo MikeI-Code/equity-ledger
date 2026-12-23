@@ -220,7 +220,8 @@ function form3921Card(ctx) {
     (r) =>
       `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.grantDate}</td>` +
       `<td>${r.exerciseDate}</td>${cell(price(r.exercisePrice))}` +
-      `${cell(r.fmvOnExercise == null ? 'Missing' : price(r.fmvOnExercise))}${cell(num(r.shares))}</tr>`,
+      `${cell((r.fmvOnExercise == null ? 'Missing' : price(r.fmvOnExercise))
+        + (r.fmvNote ? `<div class="muted">${esc(r.fmvNote)}</div>` : ''))}${cell(num(r.shares))}</tr>`,
   );
   return (
     '<section class="card scroll"><h2>Form 3921 data</h2>\n    <form class="row" data-form="comp-input">' +
@@ -228,7 +229,8 @@ function form3921Card(ctx) {
     `value="${comp.year}"></label></form>\n    <p class="muted">One record per ISO exercise in the year, with ` +
     'what the form asks for. Employees must receive theirs by January 31.</p>\n    <table><thead><tr>' +
     '<th>Employee</th><th>Grant</th><th>Grant date</th><th>Exercise date</th><th class="r">Exercise price</th>' +
-    '<th class="r">409A value on exercise</th><th class="r">Shares</th></tr></thead>' +
+    `<th class="r">${rows.length && form3921(data, comp.year).some((r) => r.fmvNote) ? 'Value used' : '409A value'} `
+    + 'on exercise</th><th class="r">Shares</th></tr></thead>' +
     `<tbody>${rows.join('') || emptyRow(7, `No ISO exercises in ${comp.year}.`)}</tbody></table>` +
     `${form3921Gaps(ctx)}</section>`
   );

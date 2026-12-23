@@ -83,7 +83,8 @@ const EVENTS = {
   },
   accelerate(lots, e) {
     const sped = (/** @type {Row} */ lot) => Object.assign(lot, { vests: e.date, met: true, done: 'sped', gone: '' });
-    const left = latest(lots, e.units, unvestedAt(e.date), sped);
+    // units waiting on a performance condition vest by its outcome, never by acceleration
+    const left = latest(lots, e.units, (l) => unvestedAt(e.date)(l) && !l.condition, sped);
     // a second trigger after a departure brings back what the departure had removed
     latest(lots, left, (l) => l.gone === 'forfeited' && !l.condition && l.vests > e.date, sped);
   },

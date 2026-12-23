@@ -4,9 +4,11 @@
 // is recorded as ordinary ledger entries: a buyback by the company, or a transfer to the buyer. Shared by the
 // server, which checks every election, and the app, which settles.
 import { deriveState, todayLocal } from './model.js';
-import { effectiveLedger } from './corrections.js';
+import { effectiveLedger, keptHolder } from './corrections.js';
 import { isDay } from './ledgerRules.js';
 import { roundPrice, multiplyMoney } from './money.js';
+
+export { keptHolder };
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('./types.js').TenderOffer} Offer */
@@ -41,7 +43,9 @@ const whole = (/** @type {unknown} */ n) => Number.isSafeInteger(n) && Number(n)
  * @param {Offer} offer
  */
 export function offerProblem(data, offer) {
-  const known = (/** @type {string} */ id) => list(data, 'stakeholders').some((s) => s.id === id);
+  // an offer keeps the ids it was made with, so a holder merged since is looked up as the record kept
+  const known = (/** @type {string} */ id) => list(data, 'stakeholders')
+    .some((s) => s.id === keptHolder(data, id));
   const checks = /** @type {[boolean, string][]} */ ([
     [!!offer.name?.trim(), 'Give the offer a name.'],
     [list(data, 'classes').some((c) => c.id === offer.classId), 'Choose a share class.'],
@@ -57,23 +61,6 @@ export function offerProblem(data, offer) {
 }
 
 /**
- * The stakeholder a record is now, following merges.
- * @param {Row} data
- * @param {string} holderId
- */
-export function keptHolder(data, holderId) {
-  let id = holderId;
-  const seen = new Set();
-  const merges = list(data, 'ledger').filter((e) => e.type === 'holder_merge');
-  for (let next = merges.find((m) => m.fromId === id); next && !seen.has(id);
-    next = merges.find((m) => m.fromId === id)) {
-    seen.add(id);
-    id = next.toId;
-  }
-  return id;
-}
-
-/**
  * The certificates a holder could sell from: the offer's class, with nothing left unvested, oldest first.
  * @param {Row} data
  * @param {Offer} offer
@@ -84,7 +71,7 @@ export function keptHolder(data, holderId) {
 export function sellableCertificates(data, offer, holderId, asOf) {
   const holder = keptHolder(data, holderId);
   const invited = !offer.holderIds.length || offer.holderIds.some((id) => keptHolder(data, id) === holder);
-  if (!invited || holder === offer.buyer) return [];
+  if (!invited || holder === keptHolder(data, offer.buyer)) return [];
   const { certs } = deriveState(/** @type {any} */ (data), asOf);
   return /** @type {Row[]} */ (certs)
     .filter((c) => c.holderId === holder && c.classId === offer.classId && c.status === 'outstanding'
@@ -131,7 +118,7 @@ export function prorate(offered, cap) {
 
 /** The entries that take one holder's accepted shares from their certificates. */
 function entriesFor(/** @type {Offer} */ offer, /** @type {Row[]} */ certs, /** @type {number} */ accepted,
-  /** @type {() => string} */ newId, /** @type {string} */ date) {
+  /** @type {() => string} */ newId, /** @type {string} */ date, /** @type {string} */ buyer) {
   const out = [];
   let left = accepted;
   for (const cert of certs) {
@@ -142,7 +129,7 @@ function entriesFor(/** @type {Offer} */ offer, /** @type {Row[]} */ certs, /** 
     out.push(offer.buyer === BUYER_COMPANY
       ? { ...common, type: 'repurchase', price: roundPrice(offer.price), reason: 'Tender offer: ' + offer.name }
       : {
-        ...common, type: 'transfer', toHolderId: offer.buyer, pricePerShare: roundPrice(offer.price),
+        ...common, type: 'transfer', toHolderId: buyer, pricePerShare: roundPrice(offer.price),
         note: 'Tender offer: ' + offer.name,
       });
   }
@@ -187,7 +174,8 @@ export function settlement(data, offer, elections, { today = todayLocal(), newId
     return { holderId, elected, eligible, certs };
   });
   const taken = prorate(rows.map((r) => r.eligible), offer.maxShares);
-  const entries = rows.flatMap((r, i) => entriesFor(offer, r.certs, taken[i], newId, today));
+  const buyer = keptHolder(data, offer.buyer);
+  const entries = rows.flatMap((r, i) => entriesFor(offer, r.certs, taken[i], newId, today, buyer));
   const shown = rows.map((r, i) => ({
     holderId: r.holderId, elected: r.elected, eligible: r.eligible, accepted: taken[i],
     amount: multiplyMoney(taken[i], offer.price),

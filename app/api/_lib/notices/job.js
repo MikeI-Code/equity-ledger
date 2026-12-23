@@ -12,7 +12,8 @@ import { onEvent } from '../events.js';
 import { dueItems, offerNow } from './due.js';
 import { normalizeSettings, kindOf, MAILS } from './kinds.js';
 import { noticeStore } from './store.js';
-import { portalHolders, toHolder, toMembers } from './deliver.js';
+import { keptHolder } from '../../../src/corrections.js';
+import { portalHolders, toHolder, toMembers, withAliases } from './deliver.js';
 import { listAnnouncements, EMAIL_FOR_MS } from './announcements.js';
 import { makeStatements } from './statements.js';
 import { runSchedules } from './schedules.js';
@@ -96,7 +97,8 @@ async function sendEvent(
   const parts = [{ subject: event.subject, stage: event.stage }];
   if (kindOf(MAILS[mail].kind)?.to === 'team') {
     const admins = c.people.filter((m) => m.role === 'owner' || m.role === 'admin');
-    const who = c.data.stakeholders?.find((/** @type {Row} */ s) => s.id === event.holderId)?.name || '';
+    const asker = keptHolder(c.data, event.holderId);
+    const who = c.data.stakeholders?.find((/** @type {Row} */ s) => s.id === asker)?.name || '';
     const results = await toMembers(d, /** @type {any} */ (admins), { mail, parts, about: { who } });
     return !results.some((r) => r.outcome === 'failed' || r.outcome === 'busy');
   }
@@ -191,6 +193,7 @@ async function runCompany(job, company) {
   const data = decryptJson(keys, company.id, record) || {};
   data.stakeholders ||= [];
   data.ledger ||= [];
+  Object.assign(d, withAliases(data, d.holders, d.optedOut));
   const c = {
     keys, now, today: todayLocal(new Date(now)), data: normalizeData(data) || data,
     people: await membersWith(accounts, company.id, ['owner', 'admin', 'viewer']),

@@ -21,6 +21,7 @@ import { expensedAwards, unvalued, reversedUnits } from './expense.js';
 import {
   OFFER_LABELS, offerLabel, awardChecks, awardDates, cashSettledFor, paymentMismatches,
 } from './awardViews.js';
+import { earlyRule } from './exerciseTerms.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
 const roundDiff = (price) => roundTo(price, 10);
@@ -435,6 +436,15 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const grantClass = (g) => { const pool = pools.find(x => x.id === g.poolId); return clsById[g.classId] || clsById[pool ? pool.classId : commonCls.id] || commonCls; };
   // Restricted stock keeps its schedule when it is split by a transfer.
   const scaled = (c, n, rest) => (c.restricted ? restrictedPart(c.restricted, n, c.shares, rest) : undefined);
+  // one holder's departure from one award: the window is fixed and what has not vested goes back to the plan
+  const leaveGrant = (g, e) => {
+    endService(g, e, pools.find(x => x.id === g.poolId), note);
+    const outst = g.shares - g.exercised - g.cancelled;
+    if (accelLimboUntil(g, e.date, cocs)) { limbo.push(g); return; }
+    const unvested = Math.max(0, outst - Math.max(0, vestedNet(g, e.date, cocs) - g.exercised));
+    g.cancelled += unvested;
+    const p = poolFor(pools, g); if (p) p.returned += unvested;
+  };
   const entries = [...effectiveLedger(data)].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let day = ''; // for opts.onDay, which sees the totals at the end of each day that has entries
   const known = new WeakMap(); // closed windows already worked out, for those totals
@@ -491,7 +501,14 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         if (!c || !c.restricted) { note(e, 'repurchase_over', e.shares || 1); break; }
         // a termination recorded with the repurchase (e.terminationReason) counts for acceleration; a qualifying
         // double-trigger departure with no CoC yet cannot be repurchased until the pre-CoC period has passed
-        const rc = e.terminated ? { ...c, restricted: { ...c.restricted, terminatedOn: e.date, terminationReason: terminationReasonOf(e.terminationReason) } } : c;
+        // shares bought early: leaving ends the option they came from too, unless that is already recorded
+        const source = e.terminated && c.earlyFrom ? grants.find(g => g.id === c.earlyFrom) : null;
+        if (source && !source.terminatedOn) {
+          const departure = { ...e, reason: e.terminationReason };
+          leaveGrant(source, departure);
+          for (const other of certs) if (other !== c && other.earlyFrom === source.id) endRestriction(other, e.date, terminationReasonOf(e.terminationReason), rsaAwards);
+        }
+        const rc = e.terminated && !c.restricted.terminatedOn ? { ...c, restricted: { ...c.restricted, terminatedOn: e.date, terminationReason: terminationReasonOf(e.terminationReason) } } : c;
         if (accelLimboUntil(restrictedAsGrant(rc.restricted), e.date, cocs) > e.date) {
           if (e.terminated) c.restricted = rc.restricted; else note(e, 'repurchase_held', e.shares || 1);
           break;
@@ -499,7 +516,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         const unvested = c.shares - restrictedVested(rc, e.date, cocs);
         const n = Math.min(e.shares == null ? unvested : e.shares, unvested);
         const award = e.terminated && rsaAwards.find((a) => a.id === c.awardId);
-        if (award) award.terminatedOn = e.date;
+        if (award) award.terminatedOn = rc.restricted.terminatedOn;
         if (!e.terminated) note(e, 'repurchase_over', (e.shares ?? Math.max(1, unvested)) - Math.max(0, n));
         if (!(n > 0)) { if (e.terminated) c.restricted = rc.restricted; break; } // nothing to buy back (all vested, e.g. accelerated), but the departure still counts
         const px = e.price != null ? +e.price : c.price;
@@ -507,7 +524,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         repurchases.push({ id: e.id, certId: c.id, certLabel: c.label, holderId: c.holderId, classId: c.classId, shares: n, price: px, amount: n * px, date: e.date, reason: e.reason || '' });
         const p = pools.find(x => x.id === c.poolId); if (p) p.returned += n;
         if (c.shares > n) {
-          const r = { ...c.restricted }; if (e.terminated) { r.terminatedOn = e.date; r.terminationReason = terminationReasonOf(e.terminationReason); }
+          const r = { ...rc.restricted };
           certs.push({ ...c, id: e.id + '_r', label: nextCert(clsById[c.classId], e.id + '_r'), shares: c.shares - n, status: 'outstanding', source: 'balance of ' + c.label + ' after repurchase', restricted: r });
         }
         break;
@@ -687,14 +704,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         // e.reason: without_cause | good_reason | for_cause | resignation | other (default; old entries have none).
         const reason = terminationReasonOf(e.reason);
         const gs = e.grantId ? grants.filter(x => x.id === e.grantId) : e.holderId && !e.certId ? grants.filter(x => x.holderId === e.holderId && !x.terminatedOn) : [];
-        for (const g of gs) {
-          endService(g, e, pools.find(x => x.id === g.poolId), note);
-          const outst = g.shares - g.exercised - g.cancelled;
-          if (accelLimboUntil(g, e.date, cocs)) { limbo.push(g); continue; }
-          const unvested = Math.max(0, outst - Math.max(0, vestedNet(g, e.date, cocs) - g.exercised));
-          g.cancelled += unvested;
-          const p = poolFor(pools, g); if (p) p.returned += unvested;
-        }
+        for (const g of gs) leaveGrant(g, e);
         const cs = e.certId ? certs.filter(x => x.id === e.certId) : e.holderId && !e.grantId ? certs.filter(x => x.holderId === e.holderId) : [];
         // shares bought early stop vesting with the grant they came from
         for (const c of certs) if (gs.some((g) => g.id === c.earlyFrom)) cs.push(c);
@@ -1397,6 +1407,13 @@ export function sbcExpense(data, state, { volatility = 0.6, riskFree = 0.04 } = 
   };
 }
 
+/** When the units of an option first become exercisable: all on the first day when it may be exercised early. */
+function firstExercisable(g, plan) {
+  // leaving later does not take back that the units could be exercised from the start
+  if (!earlyRule({ ...g, terminatedOn: null }, plan)) return vestingSchedule(g);
+  return [{ date: g.offer?.acceptedAt?.slice(0, 10) || g.date, shares: g.shares }];
+}
+
 // ISO $100K rule: per person, ISOs first becoming exercisable in one calendar year are ISOs only
 // up to $100,000 of value (shares × fair value at grant), taken in grant order; the rest is NSO.
 /**
@@ -1411,7 +1428,7 @@ export function isoSplit(data, state) {
   for (const g of isos) {
     const f = fmvAt(data, g.date, state.asOf); const value = f ? f.value : g.strike;
     let iso = 0, nso = 0; const years = {};
-    for (const r of vestingSchedule(g)) years[r.date.slice(0, 4)] = (years[r.date.slice(0, 4)] || 0) + r.shares;
+    for (const r of firstExercisable(g, state.pools.find(p => p.id === g.poolId))) years[r.date.slice(0, 4)] = (years[r.date.slice(0, 4)] || 0) + r.shares;
     for (const [y, shares] of Object.entries(years)) {
       const key = g.holderId + '|' + y; const left = Math.max(0, 100000 - (used[key] || 0));
       const fit = value > 0 ? Math.min(shares, Math.floor(left / value)) : shares;
@@ -1420,6 +1437,21 @@ export function isoSplit(data, state) {
     out.push({ grantId: g.id, label: g.label, holderId: g.holderId, valuePerShare: value, isoShares: iso, nsoShares: nso });
   }
   return out;
+}
+
+/**
+ * The value per share on the day of an exercise: the one recorded on it, which the exercise was worked out at, else the
+ * 409A record. Where the two differ the note says so.
+ * @param {import('./types.js').CompanyData} data
+ * @param {{ date: string, fmv?: number | string }} entry
+ * @returns {{ value: number | null, note: string }}
+ */
+export function valueOnExercise(data, entry) {
+  const record = fmvAt(data, entry.date)?.value ?? null;
+  const recorded = Number(entry.fmv) > 0 ? Number(entry.fmv) : null;
+  if (recorded === null) return { value: record, note: '' };
+  const differs = record !== null && Number(record) !== recorded;
+  return { value: recorded, note: differs ? `The exercise used ${recorded}; the 409A record says ${record}.` : '' };
 }
 
 // Form 3921: one record per ISO exercise in a calendar year.
@@ -1432,8 +1464,8 @@ export function form3921(data, year) {
   const grants = Object.fromEntries(effectiveLedger(data).filter(t => t.type === 'grant').map(t => [t.id, t]));
   const made = new Map(deriveState(data, '9999-12-31').exercises.map(x => [x.id, x]));
   return effectiveLedger(data).filter(t => t.type === 'exercise' && t.date.startsWith(String(year)) && grants[t.grantId] && awardTypeOf(grants[t.grantId]) === 'ISO')
-    .map(t => { const g = grants[t.grantId]; const f = fmvAt(data, t.date); return { holderId: g.holderId, grantLabel: g.label, grantDate: g.date, exerciseDate: t.date, exercisePrice: made.get(t.id)?.strike ?? g.strike, fmvOnExercise: f ? f.value : null,
-      shares: made.get(t.id)?.issued ?? t.shares }; });
+    .map(t => { const g = grants[t.grantId]; const { value, note } = valueOnExercise(data, t); return { holderId: g.holderId, grantLabel: g.label, grantDate: g.date, exerciseDate: t.date, exercisePrice: made.get(t.id)?.strike ?? g.strike, fmvOnExercise: value,
+      shares: made.get(t.id)?.issued ?? t.shares, ...(note ? { fmvNote: note } : {}) }; });
 }
 
 // QSBS (Section 1202) holding-period estimate for shares bought directly from the company.

@@ -4,6 +4,7 @@
 // counts only. The company and the person always come from the session.
 
 import { decryptBytes, encryptBytes } from '../accounts/datakey.js';
+import { keptHolder, sameHolder } from '../../../src/corrections.js';
 import { PortalError } from './service.js';
 
 export const MAX_BENEFICIARIES = 20;
@@ -11,7 +12,10 @@ const SSN = /\b\d{3}[- ]\d{2}[- ]\d{4}\b/;
 
 /** @typedef {Record<string, any>} Store an account store (accounts/store.js) */
 /** @typedef {{ name: string, relationship: string, contact: string, percent: number }} Beneficiary */
-/** @typedef {{ accounts: Store, keys: any, companyId: string }} Context */
+/**
+ * @typedef {{ accounts: Store, keys: any, companyId: string, data?: Record<string, any> | null }} Context
+ * data: the company's record, for who is one person
+ */
 
 const scope = (/** @type {string} */ holderId) => 'beneficiaries:' + holderId;
 const refuse = (/** @type {string} */ message) => new PortalError(400, 'invalid_request', message);
@@ -62,6 +66,18 @@ function open({ keys, companyId }, row) {
   return JSON.parse(decryptBytes(keys, companyId, row.rec, scope(row.holderId)).toString('utf8'));
 }
 
+const newest = (/** @type {any[]} */ rows) => [...rows].sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+
+/** One row a person: the latest saved under any of their records. */
+function onePerPerson(/** @type {Context} */ context, /** @type {any[]} */ rows) {
+  const people = new Map();
+  for (const row of rows) {
+    const kept = keptHolder(context.data || {}, row.holderId);
+    people.set(kept, newest([row, people.get(kept)].filter(Boolean)));
+  }
+  return [...people.values()];
+}
+
 /**
  * @param {Context} context
  * @param {{ holderId: string }} session
@@ -69,7 +85,10 @@ function open({ keys, companyId }, row) {
  */
 export async function readOwn(context, session, now) {
   const { accounts, companyId } = context;
-  const row = await accounts.getBeneficiaries(companyId, session.holderId);
+  // one person has one list: the latest one saved under any of their records. Each stays where it was written.
+  const ids = [...sameHolder(context.data || {}, session.holderId)];
+  const rows = await Promise.all(ids.map((id) => accounts.getBeneficiaries(companyId, id)));
+  const row = newest(rows.filter(Boolean));
   const beneficiaries = row ? open(context, /** @type {any} */ (row)).beneficiaries : [];
   await accounts.addAudit({ companyId, userId: null, action: 'portal.beneficiaries_read',
     detail: { personId: session.holderId, by: 'holder', entries: beneficiaries.length }, at: now });
@@ -109,7 +128,8 @@ const cell = (/** @type {unknown} */ value) => {
  */
 export async function exportAll(context, userId, now) {
   const { accounts, companyId } = context;
-  const rows = (await accounts.listBeneficiaries(companyId)).filter((/** @type {any} */ r) => r.entries > 0);
+  const rows = onePerPerson(context, await accounts.listBeneficiaries(companyId))
+    .filter((/** @type {any} */ r) => r.entries > 0);
   const lines = [['Holder', 'Holder ID', 'Beneficiary', 'Relationship', 'Share %', 'Contact', 'Updated']];
   for (const row of rows) {
     const record = open(context, row);

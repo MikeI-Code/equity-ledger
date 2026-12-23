@@ -50,7 +50,10 @@ export function form3921Export(data, year) {
     row.missing = NEEDED.filter(([field]) => empty(row[field])).map(([, label]) => label).join('; ');
     return row;
   });
-  const head = COLUMNS.map(([title]) => title);
-  const cells = rows.map((row) => COLUMNS.map(([, field]) => row[field]));
+  // the check column appears only when a recorded value and the 409A record differ
+  const columns = rows.some((row) => row.fmvNote)
+    ? [...COLUMNS, /** @type {[string, string]} */ (['Check box 4', 'fmvNote'])] : COLUMNS;
+  const head = columns.map(([title]) => title);
+  const cells = rows.map((row) => columns.map(([, field]) => row[field] ?? ''));
   return { rows, head, cells, csv: toCsv(head, cells) };
 }

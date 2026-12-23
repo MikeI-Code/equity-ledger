@@ -9,7 +9,7 @@ import { limited } from '../portal.js';
 import { reminderState } from '../reminders.js';
 import { KINDS, MAILS, compose, normalizeSettings, changedSettings } from './kinds.js';
 import { noticeStore } from './store.js';
-import { portalHolders } from './deliver.js';
+import { portalHolders, withAliases } from './deliver.js';
 import {
   listAnnouncements, getAnnouncement, saveDraft, publish, withdraw, removeDraft, recipientList, audienceIds,
 } from './announcements.js';
@@ -120,8 +120,9 @@ async function announcementRecipients(r, /** @type {string} */ id) {
   const listed = a.status === 'draft' ? { ...a, recipients: audienceIds(data, a.audience), email: true } : a;
   return {
     recipients: await recipientList({
-      where: r.where, a: listed, data, holders: await portalHolders(await r.portal(), r.companyId, fallback),
-      optedOut: new Map(prefs.map((p) => [p.holderId, p.off])), state: reminderState(r.accounts),
+      where: r.where, a: listed, data, state: reminderState(r.accounts),
+      ...withAliases(data, await portalHolders(await r.portal(), r.companyId, fallback),
+        new Map(prefs.map((p) => [p.holderId, p.off]))),
     }),
   };
 }

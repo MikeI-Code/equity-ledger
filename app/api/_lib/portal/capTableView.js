@@ -10,7 +10,7 @@
 
 import { capTable, classOwnership, deriveState, normalizeData, todayLocal } from '../../../src/model.js';
 import { scrubEins } from '../../../src/docSensitive.js';
-import { decryptJson, loadKeys } from '../accounts/datakey.js';
+import { holderIdentity, outdatedPage } from './identity.js';
 
 export const CAP_TABLE_LEVELS = ['none', 'own', 'summary', 'full'];
 export const DEFAULT_LEVEL = 'own';
@@ -69,6 +69,22 @@ export async function holderCompany(accounts, session, env) {
 }
 
 /**
+ * The level that applies to a person who may be more than one record: the one set on the kept record, else the
+ * narrowest set on any record merged into it.
+ * @param {Store} store
+ * @param {string} companyId
+ * @param {import('./identity.js').Identity} who
+ * @returns {Promise<string>}
+ */
+export async function levelOf(store, companyId, who) {
+  const own = await store.getCapTableLevel(companyId, who.kept);
+  if (own) return own;
+  const others = await Promise.all([...who.ids].map((id) => store.getCapTableLevel(companyId, id)));
+  const set = others.filter(Boolean).sort((a, b) => CAP_TABLE_LEVELS.indexOf(a) - CAP_TABLE_LEVELS.indexOf(b));
+  return set[0] || DEFAULT_LEVEL;
+}
+
+/**
  * Adds `capTable` to the holder's view, or takes the company totals out, according to their level. When the level
  * cannot be read, the holder is shown the least, never the most.
  * @param {any} view what /me is about to send
@@ -79,25 +95,31 @@ export async function withCapTableLevel(view, { accounts, session, env, now }) {
   let level = DEFAULT_LEVEL;
   /** @type {Store | null} */
   let store = null;
-  let companyId = '';
+  /** @type {import('./identity.js').Identity} */
+  let who = { data: null, kept: session.holderId, ids: new Set([session.holderId]) };
+  let known = false;
   try {
     store = await accounts();
-    companyId = await holderCompany(store, session, env);
-    if (companyId) level = (await store.getCapTableLevel(companyId, session.holderId)) || DEFAULT_LEVEL;
+    const companyId = await holderCompany(store, session, env);
+    if (companyId) {
+      who = await holderIdentity(store, env, companyId, session.holderId);
+      level = await levelOf(store, companyId, who);
+    }
+    known = true;
     if (!CAP_TABLE_LEVELS.includes(level)) level = 'none';
   } catch (e) {
     console.error('[portal] cap table level not read:', /** @type {Error} */ (e).message);
     level = 'none';
   }
-  const snapshot = view.snapshot && level === 'none' ? ownHoldingsOnly(view.snapshot) : view.snapshot;
+  const current = outdatedPage(view.snapshot, known ? who.ids : []) ? null : view.snapshot;
+  const snapshot = current && level === 'none' ? ownHoldingsOnly(current) : current;
   const out = { ...view, snapshot, capTableLevel: level };
   if (!store || (level !== 'summary' && level !== 'full')) return out;
   try {
-    const record = await store.getData(companyId);
-    if (!record) return out;
-    const data = normalizeData(decryptJson(loadKeys(env), companyId, record));
+    if (!who.data) return out;
+    const data = normalizeData(/** @type {any} */ (who.data));
     // a company that does not know this person is not theirs to look at
-    if (!data?.stakeholders?.some((/** @type {any} */ s) => s.id === session.holderId)) return out;
+    if (!data?.stakeholders?.some((/** @type {any} */ s) => s.id === who.kept)) return out;
     const table = capTableAt(data, todayLocal(new Date(now)), /** @type {'summary' | 'full'} */ (level));
     return { ...out, capTable: scrubEins(table) };
   } catch (e) {
