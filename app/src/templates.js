@@ -4,6 +4,7 @@ import { priceDigits } from './fmt.js';
 // for this app; every draft should be reviewed by a lawyer before anyone signs it.
 import { page } from './docs.js';
 import { SERIES_SEED_TEMPLATES } from './forms/seriesSeed.js';
+import { multiplyMoney } from './money.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const usd = (x) => '$' + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: priceDigits(x) });
@@ -61,7 +62,7 @@ export const TEMPLATES = [
     blurb: 'A founder buys common stock; unvested shares can be bought back if they leave. Includes an 83(b) reminder.',
     fields: [{ name: 'party', label: 'Founder', type: 'party' }, { name: 'shares', label: 'Shares', type: 'number', value: 4000000 }, { name: 'price', label: 'Price per share', type: 'number', value: 0.0001 }, { name: 'months', label: 'Vesting months', type: 'number', value: 48 }, { name: 'cliff', label: 'Cliff months', type: 'number', value: 12 }, { name: 'date', label: 'Purchase date', type: 'date' }],
     render: ({ co, v, party }) => `<h1>Common Stock Purchase Agreement</h1><p class="sub">${esc(co.name)} and ${esc(party)} · ${esc(v.date)}</p>
-    <h2>1. Purchase</h2><p>${esc(party)} buys ${n(v.shares)} shares of common stock at ${usd(v.price)} per share, ${usd(v.shares * v.price)} in total, paid in cash or by assignment of technology.</p>
+    <h2>1. Purchase</h2><p>${esc(party)} buys ${n(v.shares)} shares of common stock at ${usd(v.price)} per share, ${usd(multiplyMoney(v.shares, v.price))} in total, paid in cash or by assignment of technology.</p>
     <h2>2. Vesting and repurchase right</h2><p>The shares vest over ${n(v.months)} months: ${v.cliff ? `${Math.round(v.cliff / v.months * 100)}% after ${n(v.cliff)} months, then` : ''} monthly instalments, while the founder keeps working with the company. If service ends, the company may buy back unvested shares at the original price within 90 days.</p>
     <h2>3. Transfer limits</h2><p>Unvested shares can't be sold or transferred. Vested shares remain subject to the company's bylaws and any right of first refusal.</p>
     <h2>4. Taxes</h2><p>The founder should consider filing a Section 83(b) election with the IRS <b>within 30 days of ${esc(v.date)}</b>, so that tax is based on today's value rather than the value when shares vest. The company doesn't give tax advice.</p>${sig(esc(co.name), esc(party))}`,
@@ -127,7 +128,7 @@ export const TEMPLATES = [
     fields: [{ name: 'party', label: 'Taxpayer', type: 'party' }, { name: 'address', label: 'Taxpayer address', type: 'text', value: '________________' }, { name: 'tin', label: 'Taxpayer ID (leave as placeholder; fill in by hand)', type: 'text', value: '_____-____-_______' }, { name: 'shares', label: 'Shares', type: 'number', value: 4000000 }, { name: 'cls', label: 'Class', type: 'class' }, { name: 'date', label: 'Date shares were transferred', type: 'date' }, { name: 'year', label: 'Tax year', type: 'text', value: String(new Date().getFullYear()) }, { name: 'restrictions', label: 'Restrictions', type: 'text', value: 'the shares vest over 48 months with a 12-month cliff, and the company may buy back unvested shares at the original price if service ends' }, { name: 'fmv', label: 'Fair market value per share', type: 'number', value: 0.0001 }, { name: 'price', label: 'Amount paid per share', type: 'number', value: 0.0001 }, { name: 'irs', label: 'IRS office address (for your state)', type: 'text', value: '________________' }],
     render: ({ co, v, party, cls: name }) => {
       const cls = /stock|share/i.test(name) ? name : name + ' stock';
-      const total = v.shares * v.fmv, paid = v.shares * v.price, inc = Math.max(0, total - paid);
+      const total = multiplyMoney(v.shares, v.fmv), paid = multiplyMoney(v.shares, v.price), inc = Math.max(0, total - paid);
       // Election text: sample language from IRS Rev. Proc. 2012-29, section 6.02 (public domain); only the blanks are filled.
       return `<h1>Section 83(b) Election</h1>
     <p>The undersigned taxpayer hereby elects, pursuant to § 83(b) of the Internal Revenue Code of 1986, as amended, to include in gross income as compensation for services the excess (if any) of the fair market value of the shares described below over the amount paid for those shares.</p>

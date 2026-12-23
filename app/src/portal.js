@@ -4,11 +4,11 @@
 // Admin-only (it imports model.js); the holder page never loads this file, it only gets the snapshot.
 import { scrubEins } from './docSensitive.js';
 import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTypeOf, AWARD_LABELS, elections83b, fmvAt } from './model.js';
+import { multiplyMoney } from './money.js';
 
 export const SNAPSHOT_VERSION = 1;
 const plusDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
-const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 const EXERCISABLE_TYPES = ['ISO', 'NSO', 'WARRANT'];
 const OPEN = new Set(['sent', 'draft']);
 
@@ -30,7 +30,7 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
   const tasks = [];
 
   const certificates = state.certs.filter(c => c.holderId === holderId).map(c => ({
-    id: c.id, label: c.label, class: clsName(c.classId), shares: c.shares, price: c.price || 0, paid: round(c.shares * (c.price || 0)), date: c.date, source: c.source || '',
+    id: c.id, label: c.label, class: clsName(c.classId), shares: c.shares, price: c.price || 0, paid: multiplyMoney(c.shares, c.price || 0), date: c.date, source: c.source || '',
     ...(c.restricted ? { restricted: { vested: c.vested ?? c.shares, unvested: c.unvested ?? 0, vestStart: c.restricted.vestStart, months: c.restricted.months } } : {}),
   }));
 
@@ -46,7 +46,7 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
     else if (exercisable > 0 && expires && expires >= asOf && daysBetween(asOf, expires) <= 90) tasks.push({ id: 'expiry-' + g.id, kind: 'exercise', date: expires, title: `${g.label}: expires soon`, detail: `${exercisable} vested units can be exercised until ${expires}.` });
     return {
       id: g.id, label: g.label, type, typeLabel: AWARD_LABELS[type], granted: g.shares, vested: g.vested, exercised: g.exercised, cancelled: g.cancelled || 0, outstanding: g.outstanding,
-      exercisable, unvested: Math.max(0, g.outstanding - exercisable), strike: g.strike || 0, costToExercise: round(exercisable * (g.strike || 0)),
+      exercisable, unvested: Math.max(0, g.outstanding - exercisable), strike: g.strike || 0, costToExercise: multiplyMoney(exercisable, g.strike || 0),
       date: g.date, vestStart: g.vestStart, vestEnd: addMonths(g.vestStart, g.months || 0), months: g.months || 0, cliffMonths: g.cliffMonths || 0,
       next, schedule: sched, expires, terminatedOn: g.terminatedOn || '', windowCloses, status,
       canRequestExercise: EXERCISABLE_TYPES.includes(type) && exercisable > 0 && !g.expired,
@@ -83,7 +83,7 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
     version: SNAPSHOT_VERSION, asOf,
     company: { name: data.company?.name || '' },
     holder: { id: holder.id, name: holder.name, email: holder.email || '', relationship: holder.relationship || '' },
-    ownership: { shares, options, pctOutstanding: row ? row.pctOutstanding : 0, pctFullyDiluted: row ? row.pctFD : 0, fmv, fmvDate: f ? f.date : null, sharesValueAtFmv: round(shares * fmv) },
+    ownership: { shares, options, pctOutstanding: row ? row.pctOutstanding : 0, pctFullyDiluted: row ? row.pctFD : 0, fmv, fmvDate: f ? f.date : null, sharesValueAtFmv: multiplyMoney(shares, fmv) },
     certificates, awards, safes, elections83b: elections, signatures, documents, tasks,
   };
 }

@@ -2,6 +2,7 @@
 // a short description, its columns and a rows() function. Options: asOf (a date), from/to
 // (a period for transaction reports) and months (for the vesting distribution).
 import { todayLocal, deriveState, capTable, vestingSchedule, vestedShares, addMonths, fmvAt } from './model.js';
+import { multiplyMoney, roundTo, sumMoney } from './money.js';
 
 const byDate = (a, b) => (a.date || '').localeCompare(b.date || '');
 const inPeriod = (d, o) => (!o.from || d >= o.from) && (!o.to || d <= o.to);
@@ -40,7 +41,7 @@ export const REPORTS = [
         const c = t.certId ? h.cert(t.certId) : null; const g = t.grantId ? h.grant(t.grantId) : null;
         const holder = t.holderId || t.toHolderId || c?.holderId || g?.holderId;
         const security = t.classId ? h.cls(t.classId) : c ? c.label : g ? g.label : t.poolId ? h.pool(t.poolId) : t.safeId ? (data.ledger.find(x => x.id === t.safeId)?.label || '') : t.label || '';
-        return { date: t.date, event: EVENT[t.type] || t.type, holder: holder ? h.name(holder) : '', security, shares: t.shares || '', amount: t.amount || (t.shares && t.price ? t.shares * t.price : ''), note: t.note || t.source || '' };
+        return { date: t.date, event: EVENT[t.type] || t.type, holder: holder ? h.name(holder) : '', security, shares: t.shares || '', amount: t.amount || (t.shares && t.price ? multiplyMoney(t.shares, t.price) : ''), note: t.note || t.source || '' };
       });
     },
   },
@@ -71,7 +72,7 @@ export const REPORTS = [
       for (const g of st.grants) {
         const r = by[g.holderId] || (by[g.holderId] = { holder: name(g.holderId), grants: 0, granted: 0, vested: 0, exercised: 0, cancelled: 0, outstanding: 0, exercisable: 0, costToExercise: 0 });
         r.grants++; r.granted += g.shares; r.vested += g.vested; r.exercised += g.exercised; r.cancelled += g.cancelled; r.outstanding += g.outstanding;
-        const ex = Math.min(g.outstanding, g.exercisable); r.exercisable += ex; r.costToExercise += ex * g.strike;
+        const ex = Math.min(g.outstanding, g.exercisable); r.exercisable += ex; r.costToExercise = sumMoney([r.costToExercise, multiplyMoney(ex, g.strike)]);
       }
       return Object.values(by).sort((a, b) => b.granted - a.granted);
     },
@@ -110,7 +111,7 @@ export const REPORTS = [
       const h = helpers(data);
       return data.ledger.filter(t => t.type === 'exercise' && inPeriod(t.date, o)).sort(byDate).map(t => {
         const g = h.grant(t.grantId); const c = h.cert(t.id); const n = c ? c.shares : t.shares; const f = fmvAt(data, t.date);
-        return { date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike: g?.strike || 0, paid: n * (g?.strike || 0), fmv: f ? f.value : '', spread: f ? Math.max(0, f.value - (g?.strike || 0)) * n : '', certificate: c?.label || '' };
+        return { date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike: g?.strike || 0, paid: multiplyMoney(n, g?.strike || 0), fmv: f ? f.value : '', spread: f ? multiplyMoney(n, roundTo(Math.max(0, f.value - (g?.strike || 0)), 10)) : '', certificate: c?.label || '' };
       });
     },
   },
@@ -129,7 +130,7 @@ export const REPORTS = [
     columns: () => [['date', 'Date'], ['certificate', 'Certificate'], ['holder', 'Stakeholder'], ['class', 'Class'], ['shares', 'Shares'], ['price', 'Price per share'], ['amount', 'Amount'], ['source', 'Source']],
     rows(data, o) {
       const h = helpers(data);
-      return h.all.allCerts.filter(c => inPeriod(c.date, o) && !/^(transfer from|balance of)/.test(c.source)).sort(byDate).map(c => ({ date: c.date, certificate: c.label, holder: h.name(c.holderId), class: h.cls(c.classId), shares: c.shares, price: c.price, amount: c.shares * c.price, source: c.source }));
+      return h.all.allCerts.filter(c => inPeriod(c.date, o) && !/^(transfer from|balance of)/.test(c.source)).sort(byDate).map(c => ({ date: c.date, certificate: c.label, holder: h.name(c.holderId), class: h.cls(c.classId), shares: c.shares, price: c.price, amount: multiplyMoney(c.shares, c.price), source: c.source }));
     },
   },
   {

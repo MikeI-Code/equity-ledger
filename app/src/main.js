@@ -38,6 +38,7 @@ import { packagesPage, handlePackagesAct, handlePackagesForm, onPackagesChange, 
 import { buildCatalog, resolveItems } from './packageSources.js';
 import { valuationReportHtml } from './valuationReport.js';
 import { checkGrantStrike, valuationAlerts, fmvTypeLabel, fmvDetail, recordFmv, FMV_TYPES } from './valuation.js';
+import { multiplyMoney, roundPrice, sumMoney } from './money.js';
 
 const app = document.getElementById('app');
 installUi();
@@ -520,7 +521,7 @@ function strataData() {
 function dashboard() {
   const st = deriveState(data, ui.asOf); const ct = capTable(data, st);
   const raised = st.certs.filter(c => data.classes.find(x => x.id === c.classId).kind === 'preferred').reduce((a, c) => a + c.shares * c.price, 0)
-    + st.safes.reduce((a, s) => a + s.amount, 0);
+    + st.safes.reduce((a, s) => sumMoney([a, s.amount]), 0);
   const lastPref = [...data.classes].filter(c => c.kind === 'preferred').sort((a, b) => (b.seniority || 0) - (a.seniority || 0))[0];
   const kinds = classKinds();
   const ns = nextSteps(data, st, { twoStepOn: twoStepStatus(user.email).enabled });
@@ -1040,7 +1041,7 @@ function capCols() {
 function holderItems(st, id) {
   const cls = (cid) => data.classes.find(c => c.id === cid);
   return [
-    ...st.certs.filter(c => c.holderId === id).map(c => ({ date: c.date, label: c.label, cls: cls(c.classId)?.name || '', short: cls(c.classId)?.prefix || cls(c.classId)?.name || '', shares: c.shares, fd: c.shares, cash: c.shares * c.price })),
+    ...st.certs.filter(c => c.holderId === id).map(c => ({ date: c.date, label: c.label, cls: cls(c.classId)?.name || '', short: cls(c.classId)?.prefix || cls(c.classId)?.name || '', shares: c.shares, fd: c.shares, cash: multiplyMoney(c.shares, c.price) })),
     ...st.grants.filter(g => g.holderId === id && g.outstanding > 0).map(g => ({ date: g.date, label: g.label, cls: `Options (${g.optionType})`, short: 'Options', shares: 0, fd: g.outstanding, cash: 0 })),
     ...st.safes.filter(s => s.holderId === id && s.status === 'outstanding').map(s => ({ date: s.date, label: s.label, cls: s.kind === 'note' ? 'Convertible note (not in fully diluted)' : 'SAFE (not in fully diluted)', short: s.kind === 'note' ? 'Note' : 'SAFE', shares: 0, fd: 0, cash: s.amount })),
   ].sort((a, b) => a.date.localeCompare(b.date));
@@ -1095,12 +1096,12 @@ function captable() {
     return `${tools}</div><section class="card scroll"><table><thead><tr><th class="exp"><button class="btn ghost small" data-act="expandall" aria-expanded="${!!(t.list.every(r => ui.expanded.has(r.holderId)) && t.list.length)}" aria-label="Expand or collapse all rows">${ICON.chev}</button></th>${sortHead(base, 'name', `Stakeholder (${ct.rows.length})`, t.ordering, '')}<th class="scale" title="Where each holding sits between 0 and 100% of fully diluted shares">Scale</th>${heads}</tr></thead><tbody>
     ${body}
     <tr class="pool-row" data-holder="__pool"><td></td><td>Available in option pool</td><td class="scale">${positionBar(startOf.__pool, ct.poolAvailable / (ct.fullyDiluted || 1), 'pool')}</td>${cells({ txs: '', classes: '', shares: null, pctOutstanding: null, fd: ct.poolAvailable, pctFD: ct.poolAvailable / (ct.fullyDiluted || 1), cash: '' })}</tr>
-    </tbody><tfoot><tr><td></td><td>Total for the company</td><td></td>${cells({ txs: totalTx, classes: '', shares: ct.outstanding, pctOutstanding: 1, fd: ct.fullyDiluted, pctFD: 1, cash: ct.rows.reduce((a, r) => a + r.cash, 0) })}</tr></tfoot></table>${pager}</section>`;
+    </tbody><tfoot><tr><td></td><td>Total for the company</td><td></td>${cells({ txs: totalTx, classes: '', shares: ct.outstanding, pctOutstanding: 1, fd: ct.fullyDiluted, pctFD: 1, cash: sumMoney(ct.rows.map(r => r.cash)) })}</tr></tfoot></table>${pager}</section>`;
   })()}
   ${view === 'class' ? `<section class="card"><h2>By share class</h2>` : '<section class="card hidden-print" hidden><h2>By share class</h2>'}<table><thead><tr><th>Class</th><th class="r">Authorized</th><th class="r">Issued</th><th class="r">Remaining</th><th class="r">Original issue price</th><th>Preference</th></tr></thead><tbody>
   ${classes.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${num(c.authorized)}</td><td class="r">${num(ct.classTotals[c.id] || 0)}</td><td class="r">${num(c.authorized - (ct.classTotals[c.id] || 0))}</td><td class="r">${price(c.issuePrice)}</td><td>${c.kind === 'preferred' ? `${c.liqPref}x, ${c.participating ? 'participating' + (c.participationCap ? ` (cap ${c.participationCap}x)` : '') : 'non-participating'}, seniority ${c.seniority}` : '—'}</td></tr>`).join('')}
   </tbody></table>${st.safes.filter(s => s.status === 'outstanding').length ? `<p class="muted">Outstanding SAFEs are not counted in fully diluted shares until they convert. See <a href="#/safes">SAFEs</a>.</p>` : ''}</section>
-  ${view === 'class' ? `<section class="card"><h2>Convertibles</h2>${st.safes.filter(s => s.status === 'outstanding').length ? safeTable(st.safes.filter(s => s.status === 'outstanding')) + `<p class="muted">Total outstanding: ${money(st.safes.filter(s => s.status === 'outstanding').reduce((a, s) => a + s.amount, 0))}</p>` : '<p class="muted">No outstanding convertibles as of this date.</p>'}</section>` : ''}`;
+  ${view === 'class' ? `<section class="card"><h2>Convertibles</h2>${st.safes.filter(s => s.status === 'outstanding').length ? safeTable(st.safes.filter(s => s.status === 'outstanding')) + `<p class="muted">Total outstanding: ${money(sumMoney(st.safes.filter(s => s.status === 'outstanding').map(s => s.amount)))}</p>` : '<p class="muted">No outstanding convertibles as of this date.</p>'}</section>` : ''}`;
 }
 
 // Issue equity: issuances are prepared as named draft sets, checked as a batch, approved,
@@ -1190,7 +1191,7 @@ function draftSet(id) {
   <p class="muted"><a href="#/issue">‹ All draft sets</a> · ${opt ? 'Options' : 'Shares'} · ${s.rows.length} row${s.rows.length === 1 ? '' : 's'}${s.issuedOn ? ' · issued ' + s.issuedOn : ''}</p>
   ${rowForm}
   <section class="card scroll"><h2>Securities in this set</h2><table><thead><tr><th>Stakeholder</th><th>${opt ? 'Plan' : 'Class'}</th><th class="r">Quantity</th><th class="r">${opt ? 'Exercise price' : 'Price'}</th>${opt ? '<th>Vesting</th>' : '<th class="r">Cash paid</th>'}<th></th></tr></thead><tbody>
-  ${s.rows.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(opt ? data.pools.find(p => p.id === r.poolId)?.name || '?' : clsName(r.classId))}${r.restricted ? `<div class="muted">vests over ${r.restricted.months} months, ${r.restricted.cliffMonths}-month cliff, from ${esc(r.restricted.vestStart)}</div>` : ''}</td><td class="r">${num(r.shares)}</td><td class="r">${price(opt ? r.strike : r.price)}</td>${opt ? `<td>${r.optionType}, ${r.months} months, ${r.cliffMonths}-month cliff, from ${r.vestStart}</td>` : `<td class="r">${money(r.shares * r.price, 2)}</td>`}<td>${editable ? `<button class="btn ghost small" data-act="dr-delrow" data-id="${s.id}" data-i="${i}" aria-label="Remove row ${i + 1}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No rows yet.</td></tr>'}
+  ${s.rows.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(opt ? data.pools.find(p => p.id === r.poolId)?.name || '?' : clsName(r.classId))}${r.restricted ? `<div class="muted">vests over ${r.restricted.months} months, ${r.restricted.cliffMonths}-month cliff, from ${esc(r.restricted.vestStart)}</div>` : ''}</td><td class="r">${num(r.shares)}</td><td class="r">${price(opt ? r.strike : r.price)}</td>${opt ? `<td>${r.optionType}, ${r.months} months, ${r.cliffMonths}-month cliff, from ${r.vestStart}</td>` : `<td class="r">${money(multiplyMoney(r.shares, r.price), 2)}</td>`}<td>${editable ? `<button class="btn ghost small" data-act="dr-delrow" data-id="${s.id}" data-i="${i}" aria-label="Remove row ${i + 1}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No rows yet.</td></tr>'}
   </tbody></table></section>
   ${s.status !== 'issued' ? `<section class="card"><h2>Checks</h2>${problems.length ? `<ul class="issues">${problems.map(p => `<li class="error"><b>error</b> ${esc(p)}</li>`).join('')}</ul>` : '<p>Everything in this set checks out against authorized shares and plan availability.</p>'}</section>` : ''}
   ${impact ? `<section class="card scroll"><h2>Ownership impact (fully diluted)</h2><table><thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">After</th></tr></thead><tbody>${impact.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td class="r">${pct(h.before)}</td><td class="r">${pct(h.after)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Fully diluted shares</td><td class="r">${num(impact.fdBefore)}</td><td class="r">${num(impact.fdAfter)}</td></tr></tfoot></table></section>` : ''}
@@ -1295,7 +1296,7 @@ function certVesting(c) {
 function certTable(certs) {
   if (!certs.length) return '<p class="muted">None.</p>';
   return `<div class="scroll"><table><thead><tr><th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Cost</th><th>Issued</th><th>Source</th><th>Vesting</th><th></th></tr></thead><tbody>
-  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(c.shares * c.price, 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && data.ledger.some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
+  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(multiplyMoney(c.shares, c.price), 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && data.ledger.some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function certificates() {
@@ -1418,7 +1419,7 @@ function grant(id) {
   const doneLabel = rsu ? 'Settled' : sar ? 'Paid out' : 'Exercised';
   return `<div class="head"><h1>Grant ${esc(g.label)}</h1>${asOfBar()}</div><p class="muted">${holderName(g.holderId)} · ${esc(AWARD_LABELS[t])} · ${num(g.shares)} ${AWARD_NOUN[t]}${rsu ? '' : ' at ' + price(g.strike)} · ${terms}${g.expiresOn ? ' · expires ' + esc(g.expiresOn) : ''}</p>
   ${g.accelerated ? `<p class="note">${num(g.accelerated)} ${AWARD_NOUN[t]} vested early on ${esc(g.accelDate || '')} (${{ single_trigger: 'single trigger: sale of the company', double_trigger: 'double trigger: sale plus qualifying termination', not_assumed: 'buyer did not take over the award' }[g.accelReason] || 'acceleration'}).</p>` : ''}${g.pendingUntil ? `<p class="note">Unvested ${AWARD_NOUN[t]} are held until ${esc(g.pendingUntil)}: they vest if the company is sold before then, otherwise they return to the plan.</p>` : ''}
-  <div class="kpis">${kpi('Vested', num(g.vested))}${kpi(doneLabel, num(g.exercised))}${kpi(rsu ? 'Ready to settle' : 'Exercisable now', num(g.exercisable))}${rsu ? kpi('Given up', num(g.forfeited)) : sar ? kpi('Paid in cash', money(g.cashPaid, 2)) : kpi('Cost to exercise all', money(g.exercisable * g.strike, 2))}</div>
+  <div class="kpis">${kpi('Vested', num(g.vested))}${kpi(doneLabel, num(g.exercised))}${kpi(rsu ? 'Ready to settle' : 'Exercisable now', num(g.exercisable))}${rsu ? kpi('Given up', num(g.forfeited)) : sar ? kpi('Paid in cash', money(g.cashPaid, 2)) : kpi('Cost to exercise all', money(multiplyMoney(g.exercisable, g.strike), 2))}</div>
   <div class="grid2"><section class="card"><h2>${rsu ? 'Settle into shares' : sar ? 'Exercise and pay out' : 'Exercise'}</h2>
   ${rsu ? `<form class="stack" data-form="settle" data-id="${g.id}"><p class="muted">Vested units turn into shares at no cost to the holder.</p><label>Units to settle<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label><button class="btn primary" ${g.exercisable ? '' : 'disabled'}>Settle</button></form>`
     : `<form class="stack" data-form="exercise" data-id="${g.id}"><label>${sar ? 'Units to pay out' : 'Options to exercise'}<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label>
@@ -1773,13 +1774,13 @@ function financing() {
     if (!iss.length) return null;
     const close = iss[iss.length - 1].date;
     const ct = capTable(data, deriveState(data, close));
-    const cash = iss.filter(t => t.source !== 'SAFE conversion').reduce((a, t) => a + t.shares * t.price, 0);
+    const cash = sumMoney(iss.filter(t => t.source !== 'SAFE conversion').map(t => multiplyMoney(t.shares, t.price)));
     const converted = iss.filter(t => t.source === 'SAFE conversion').reduce((a, t) => a + t.shares, 0);
     return { name: c.name, date: iss[0].date, close, shares: iss.reduce((a, t) => a + t.shares, 0), converted, cash, price: c.issuePrice, investors: new Set(iss.map(t => t.holderId)).size, post: ct.fullyDiluted * c.issuePrice, fd: ct.fullyDiluted };
   }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
   const safesAll = data.ledger.filter(t => t.type === 'safe').sort((a, b) => a.date.localeCompare(b.date));
   const st = deriveState(data, '9999-12-31');
-  const total = rounds.reduce((a, r) => a + r.cash, 0) + safesAll.reduce((a, s) => a + s.amount, 0);
+  const total = sumMoney([...rounds.map(r => r.cash), ...safesAll.map(s => s.amount)]);
   return `<div class="head"><h1>Financing history</h1></div>
   <div class="kpis">${kpi('Total raised', money(total))}${kpi('Priced rounds', rounds.length)}${kpi('SAFEs', safesAll.length)}${kpi('Latest post-money', rounds.length ? money(rounds[rounds.length - 1].post) : '—')}</div>
   <section class="card scroll"><h2>Priced rounds</h2>${rounds.length ? `<table><thead><tr><th>Round</th><th>First closing</th><th>Last closing</th><th class="r">Price / share</th><th class="r">Shares issued</th><th class="r">From SAFEs</th><th class="r">Cash raised</th><th class="r">Investors</th><th class="r">Post-money (fully diluted)</th></tr></thead><tbody>
@@ -2760,20 +2761,20 @@ async function applyRound() {
   if (!await sure(`Close the round at ${price(r.price)} per share?`)) return;
   const sen = Math.max(0, ...data.classes.map(c => c.seniority || 0)) + 1;
   const shares = r.newShares + r.safes.reduce((a, s) => a + s.shares, 0);
-  const cls = { id: uid('cls'), name: f.className, kind: 'preferred', authorized: shares, issuePrice: +r.price.toFixed(6), liqPref: 1, participating: false, participationCap: 0, seniority: sen, conversionRatio: 1 };
+  const cls = { id: uid('cls'), name: f.className, kind: 'preferred', authorized: shares, issuePrice: roundPrice(r.price), liqPref: 1, participating: false, participationCap: 0, seniority: sen, conversionRatio: 1 };
   data.classes.push(cls);
   let inv = data.stakeholders.find(s => s.name === f.investor);
   if (!inv) { inv = { id: uid('sh'), name: f.investor, type: 'entity', relationship: 'investor', email: '' }; data.stakeholders.push(inv); }
   const date = today();
   if (r.poolAdd > 0) addTx({ type: 'pool', date, poolId: data.pools[0].id, shares: r.poolAdd, note: f.className + ' pool top-up' });
   for (const s of r.safes) {
-    addTx({ type: 'issue', date, holderId: s.safe.holderId, classId: cls.id, shares: s.shares, price: +s.price.toFixed(6), source: 'SAFE conversion' });
+    addTx({ type: 'issue', date, holderId: s.safe.holderId, classId: cls.id, shares: s.shares, price: roundPrice(s.price), source: 'SAFE conversion' });
     addTx({ type: 'safe_convert', date, safeId: s.safe.id, shares: s.shares });
   }
   const pr = proRataRights(data, st, r);
   const take = f.proRataTake && pr.rows.length;
-  if (take) for (const x of pr.rows) if (x.maxShares > 0) addTx({ type: 'issue', date, holderId: x.holderId, classId: cls.id, shares: x.maxShares, price: +r.price.toFixed(6), note: f.className + ' (pro-rata)' });
-  addTx({ type: 'issue', date, holderId: inv.id, classId: cls.id, shares: take ? pr.leadShares : r.newShares, price: +r.price.toFixed(6), note: f.className });
+  if (take) for (const x of pr.rows) if (x.maxShares > 0) addTx({ type: 'issue', date, holderId: x.holderId, classId: cls.id, shares: x.maxShares, price: roundPrice(r.price), note: f.className + ' (pro-rata)' });
+  addTx({ type: 'issue', date, holderId: inv.id, classId: cls.id, shares: take ? pr.leadShares : r.newShares, price: roundPrice(r.price), note: f.className });
   ui.asOf = today();
   go('captable');
 }
@@ -2862,7 +2863,7 @@ function genHtml(kind, id) {
   else if (kind === 'safe') { const s = st.safes.find(x => x.id === id); if (s) return pack(convertibleDoc(data, s), s.label); }
   else if (kind === 'consent') {
     const s = drafts().find(x => x.id === id); if (!s) return;
-    const describe = (r) => s.kind === 'options' ? `${r.optionType}, ${r.months} months vesting${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}, from ${r.vestStart}; ${data.pools.find(p => p.id === r.poolId)?.name || ''}` : `${data.classes.find(c => c.id === r.classId)?.name || ''}, ${money(r.shares * r.price, 2)} paid`;
+    const describe = (r) => s.kind === 'options' ? `${r.optionType}, ${r.months} months vesting${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}, from ${r.vestStart}; ${data.pools.find(p => p.id === r.poolId)?.name || ''}` : `${data.classes.find(c => c.id === r.classId)?.name || ''}, ${money(multiplyMoney(r.shares, r.price), 2)} paid`;
     return pack(boardConsentDoc(data, s, describe), s.name);
   }
   else if (kind === '3921') { const r = form3921(data, comp.year)[+id]; if (r) return pack(form3921Doc(data, r, data.stakeholders.find(s => s.id === r.holderId)), 'form-3921'); }

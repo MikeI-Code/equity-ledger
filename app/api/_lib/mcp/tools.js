@@ -11,6 +11,7 @@ import { decryptJson } from '../accounts/datakey.js';
 import { stagePending } from '../accounts/mcp.js';
 import { parseFormationRecord, proposeFormation, proposalCounts, recordSummary, DROPPED_FIELDS, FormationError } from '../../../src/formationImport.js';
 import { blankData } from '../accounts/formationImport.js';
+import { sumMoney } from '../../../src/money.js';
 
 export class ToolError extends Error {}
 
@@ -97,7 +98,7 @@ export const TOOLS = [
       const { data } = await load(ctx); const asOf = asOfOf(ctx, args), by = args.by || 'holder';
       const st = deriveState(data, asOf), ct = capTable(data, st), nm = names(data), cn = new Map(data.classes.map(c => [c.id, c.name]));
       const safes = st.safes.filter(s => s.status === 'outstanding');
-      const totals = { outstandingShares: ct.outstanding, optionsAndAwardsOutstanding: ct.optionsOut, unusedPlanReserve: ct.poolAvailable, fullyDiluted: ct.fullyDiluted, outstandingSafesAndNotes: { count: safes.length, amount: safes.reduce((a, s) => a + s.amount, 0) } };
+      const totals = { outstandingShares: ct.outstanding, optionsAndAwardsOutstanding: ct.optionsOut, unusedPlanReserve: ct.poolAvailable, fullyDiluted: ct.fullyDiluted, outstandingSafesAndNotes: { count: safes.length, amount: sumMoney(safes.map(s => s.amount)) } };
       if (by === 'class') {
         const rows = data.classes.map(c => ({ classId: c.id, name: c.name, kind: c.kind, authorized: c.authorized, issued: ct.classTotals[c.id] || 0, pctOutstanding: ct.outstanding ? (ct.classTotals[c.id] || 0) / ct.outstanding : 0 }));
         return { summary: `Cap table by class as of ${asOf}: ${fmt(ct.outstanding)} shares outstanding in ${rows.filter(r => r.issued).length} class(es); ${fmt(ct.fullyDiluted)} fully diluted.`, data: { asOf, by, classes: rows, totals } };
