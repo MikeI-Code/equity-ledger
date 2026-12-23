@@ -147,7 +147,7 @@ export const asIssued = (/** @type {Record<string, any>} */ c) => (c.issued?.id 
 /**
  * The OCF transactions for a split, a class conversion or a repricing; [] for any other entry.
  * @param {Record<string, any>} e ledger entry
- * @param {{ certs: Record<string, any>, classes: { id: string }[] }} held the certificates by id
+ * @param {{ certs: Record<string, any>, classes: { id: string, issuePrice?: number }[] }} held the certificates by id
  * @returns {Record<string, unknown>[]}
  */
 export function eventTransactions(e, { certs, classes }) {
@@ -167,6 +167,18 @@ export function eventTransactions(e, { certs, classes }) {
       ...base, object_type: 'TX_STOCK_CLASS_SPLIT', id: `tx_${e.id}_${c.id}`, stock_class_id: c.id,
       split_ratio: { numerator: String(e.numerator), denominator: String(e.denominator) },
     }));
+  }
+  if (e.type === 'anti_dilution') {
+    const cls = classes.find((c) => c.id === e.classId);
+    if (!cls) return [];
+    // the class's ratio after the change: the issue price over the new conversion price
+    return [{
+      ...base, object_type: 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', stock_class_id: e.classId,
+      new_ratio_conversion_mechanism: {
+        type: 'RATIO_CONVERSION', ratio: { numerator: String(cls.issuePrice), denominator: String(e.priceAfter) },
+        conversion_price: { amount: String(e.priceAfter), currency: 'USD' }, rounding_type: 'FLOOR',
+      },
+    }];
   }
   if (e.type === 'reprice') {
     return [{

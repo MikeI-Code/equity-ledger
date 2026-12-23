@@ -5,6 +5,7 @@
 import { accessFeature } from './accessPages.js';
 import { apiKeyFeature } from './apiKeyPages.js';
 import { approvalFeature } from './approvalPages.js';
+import { antiDilutionFeature } from './antiDilutionPages.js';
 import { awardFeature } from './awardPages.js';
 import { capTableExportFeature } from './capTableExport.js';
 import { complianceFeature } from './compliancePages.js';
@@ -19,7 +20,9 @@ import { grantFeature } from './grantPages.js';
 import { offerFeature } from './offerPages.js';
 import { holderAccessFeature } from './holderAccessPages.js';
 import { personFeature } from './personPages.js';
+import { expenseFeature } from './expensePages.js';
 import { planFeature } from './planPages.js';
+import { proFormaFeature } from './proFormaPages.js';
 import { reportFeature } from './reportPages.js';
 import { scenarioFeature } from './scenarioPages.js';
 import { statementsFeature } from './statementPages.js';
@@ -57,5 +60,8 @@ export function appFeatures(context) {
     sheetImportFeature(context),
     capTableExportFeature(context),
     holderAccessFeature(context),
+    antiDilutionFeature(context),
+    proFormaFeature(context),
+    expenseFeature(context),
   ];
 }

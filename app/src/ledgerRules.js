@@ -54,6 +54,12 @@ export const ENTRY_RULES = {
   },
   convert_class: { fields: { certId: 'cert', shares: 'count', toClassId: 'class', ratio: 'paid?' } },
   reprice: { fields: { grantId: 'grant', strike: 'money', reason: 'text', approvalRef: 'text?' } },
+  anti_dilution: {
+    fields: {
+      classId: 'class', priceBefore: 'paid', priceAfter: 'paid', basis: 'text?', newIssuePrice: 'money?',
+      reason: 'text?',
+    },
+  },
   settle: { fields: { grantId: 'grant', shares: 'count?' } },
   forfeit: { fields: { grantId: 'grant', shares: 'count?' } },
   terminate: {
@@ -88,6 +94,8 @@ export const FIELD_NAMES = {
   approval: 'approval record', consentId: 'consent', approvedOn: 'approval date', ref: 'approval reference',
   withheldShares: 'shares withheld', withheldToPool: 'return of withheld shares', early: 'early exercise',
   allowEarlyExercise: 'early exercise permission', envelopeId: 'signature envelope', tags: 'tags',
+  priceBefore: 'old conversion price', priceAfter: 'new conversion price', basis: 'anti-dilution term',
+  newIssuePrice: 'price of the new round',
   targetId: 'entry being corrected', tenderId: 'tender offer',
   fromId: 'merged record', toId: 'kept record', fromName: 'merged name',
 };

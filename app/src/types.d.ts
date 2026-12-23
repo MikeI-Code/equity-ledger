@@ -78,6 +78,8 @@ export interface ShareClass {
   participationCap?: number;
   seniority?: number;
   conversionRatio?: number;
+  /** Price protection; absent means none. */
+  antiDilution?: 'none' | 'broad' | 'narrow' | 'ratchet';
   proRata?: boolean;
   infoRights?: boolean;
   majorInvestorMin?: number;
@@ -424,6 +426,21 @@ export interface ReplayOptions {
   onDay?: (date: Day, certs: Certificate[], pools: PoolState[], classes: ShareClass[]) => void;
 }
 
+/**
+ * A preferred class's conversion price lowered by its anti-dilution terms. Liquidation preference is unchanged.
+ */
+export interface AntiDilutionEntry extends EntryBase {
+  type: 'anti_dilution';
+  classId: string;
+  priceBefore: number;
+  priceAfter: number;
+  /** 'broad' | 'narrow' | 'ratchet', or words for one recorded by hand. */
+  basis?: string;
+  /** The price of the round that triggered it. */
+  newIssuePrice?: number;
+  reason?: string;
+}
+
 /** contract: a stock split of one class or of all of them. */
 export interface SplitEntry extends EntryBase {
   type: 'split';
@@ -514,6 +531,7 @@ export type LedgerEntry =
   | GrantEntry
   | ExerciseEntry
   | SettleEntry
+  | AntiDilutionEntry
   | ForfeitEntry
   | RepurchaseEntry
   | TerminateEntry
@@ -716,6 +734,8 @@ export interface DerivedState {
   }[];
   /** Each split applied, with the fractions of a share it dropped (for cash in lieu). */
   splits: { id: string; date: Day; dropped: DroppedFraction[] }[];
+  /** Anti-dilution adjustments applied by the date. */
+  adjustments: { id: string; date: Day; classId: string }[];
   /** Share classes with their terms as of the date, after any split. */
   classes: ShareClass[];
   asOf: Day;
@@ -822,6 +842,97 @@ export interface Scenario {
   preMoney?: number;
   poolPct?: number;
   includeSafes?: boolean;
+}
+
+/** A saved pro forma: which SAFEs and notes convert and which awards are exercised, and at what terms. */
+export interface ProForma {
+  id: string;
+  name: string;
+  date: Day;
+  created?: Instant;
+  /** Assumed price per share; 0 or absent when none. */
+  price?: number;
+  convert: Record<string, { price?: number }>;
+  exercise: Record<string, { units?: number; net?: boolean }>;
+}
+
+/** The inputs behind one award's fair value, kept with the report. Rates are percentages. */
+export interface ExpenseAssumption {
+  method: 'black_scholes' | 'intrinsic' | 'entered';
+  /** Value per share on the grant date, in the shares of that day. */
+  price: number | null;
+  volatility: number;
+  riskFree: number;
+  dividendYield: number;
+  /** Expected term in years. */
+  term: number;
+  /** Fair value per unit when the method is 'entered'. */
+  fairValue?: number | null;
+  /** Fair value per unit of the part that vests on a market condition. */
+  marketValue?: number | null;
+  /** Where the value came from. */
+  source: string;
+  reviewed: boolean;
+  /** A warrant issued for services. */
+  include?: boolean;
+}
+
+/** An award as the expense reports read it, in the units of its grant day. */
+export interface ExpenseAward {
+  id: string;
+  label: string;
+  holderId: string;
+  type: AwardType;
+  date: Day;
+  start: Day;
+  shares: number;
+  strike: number;
+  expires: Day;
+  classId?: string;
+  excluded: '' | 'cash_settled' | 'warrant';
+  tranches: { date: Day; units: number }[];
+  conditions: { id: string; name: string; kind: PerformanceCondition['kind']; due: Day; units: number }[];
+  events: Record<string, any>[];
+  /** How many units of a later day one unit of the grant day has become. */
+  factor: (date: Day) => number;
+}
+
+export interface ExpenseLock {
+  id: string;
+  through: Day;
+  lockedOn: Day;
+  by: string;
+  periods: { key: string; from: Day; to: Day;
+    rows: { id: string; costCentre: string; amount: number; prior: number }[] }[];
+  awards: Record<string, { label: string; holderId: string; type: AwardType; costCentre: string; cumulative: number }>;
+  /** Cost before the report's first day, kept by the first lock. */
+  opening: Record<string, number>;
+  policy: Record<string, unknown>;
+  assumptions: Record<string, ExpenseAssumption>;
+}
+
+export interface ExpenseReport {
+  id: string;
+  name: string;
+  standard: 'asc718' | 'ifrs2';
+  from: Day;
+  to: Day;
+  granularity: 'month' | 'quarter' | 'year';
+  attribution: 'straight' | 'graded';
+  forfeiture: 'actual' | 'estimate';
+  /** Yearly, as a percentage. */
+  forfeitureRate: number;
+  volatility: number;
+  riskFree: number;
+  dividendYield: number;
+  assumptions?: Record<string, ExpenseAssumption>;
+  /** Performance assessments by 'grantId:conditionId'. */
+  probability?: Record<string, { date: Day; probable: boolean; pct: number }[]>;
+  /** How a forfeit entry is treated; 'cancellation' when absent. */
+  treatments?: Record<string, 'forfeiture' | 'cancellation'>;
+  locks?: ExpenseLock[];
+  created?: Instant;
+  by?: string;
 }
 
 /** A customised ready-made report (base and opts) or a report-builder definition (source and columns). */
@@ -963,6 +1074,8 @@ export interface CompanyData {
   consents?: Consent[];
   consentSetup?: ConsentSetup;
   scenarios?: Scenario[];
+  proFormas?: ProForma[];
+  expenseReports?: ExpenseReport[];
   customReports?: SavedReport[];
   documents?: SavedDocument[];
   wordTemplates?: WordTemplate[];
@@ -1012,6 +1125,8 @@ export interface RoundInput {
   includeSafes?: boolean;
   extraSafes?: Partial<Safe>[];
   onDate?: Day;
+  /** Default true: the anti-dilution shares are counted in the pre-money. */
+  antiDilutionInPreMoney?: boolean;
 }
 
 export interface RoundModel {
@@ -1022,6 +1137,8 @@ export interface RoundModel {
   post: number;
   postMoney: number;
   safes: { safe: Safe & { converting: number }; shares: number; amount: number; price: number }[];
+  /** Present when a preferred class has price protection. */
+  antiDilution?: import('./antiDilution.js').Adjustment & { inPreMoney: boolean; infeasible: boolean };
 }
 
 export interface Waterfall {

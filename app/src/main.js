@@ -1396,7 +1396,7 @@ function safes() {
 
 const TX = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended', vesting_amend: 'Vesting terms recorded', change_of_control: 'Change of control',
   correction: 'Entry corrected', holder_merge: 'Stakeholders merged', split: 'Stock split',
-  convert_class: 'Shares converted', reprice: 'Options repriced', cash_out: 'Vested units cashed out',
+  convert_class: 'Shares converted', reprice: 'Options repriced', anti_dilution: 'Conversion price adjusted', cash_out: 'Vested units cashed out',
   performance: 'Performance result', offer: 'Award offer updated', approval: 'Grant approved' };
 /** The number authorized today, which a split may have changed from what the class record says. */
 const authorizedNow = cls => classesAt(data, deriveState(data)).find(c => c.id === cls.id).authorized;
@@ -1407,6 +1407,7 @@ function txDetail(t) {
     case 'split': return `${t.numerator} for ${t.denominator}, ${t.classId === 'all' ? 'all classes' : clsName(t.classId)}`;
     case 'convert_class': return `${num(t.shares)} preferred shares into ${clsName(t.toClassId)}`;
     case 'reprice': return repriceDetail(data, t, { esc, price });
+    case 'anti_dilution': return `${clsName(t.classId)}: ${price(t.priceBefore)} to ${price(t.priceAfter)}`;
     case 'cash_out': return `${num(t.units)} units of ${grantName(t)} for ${money(t.amount, 2)}`;
     case 'performance': return `${grantName(t)}: ${esc(t.pct)}% of a condition earned`;
     case 'offer': return `${grantName(t)}: ${esc(t.status)}`;

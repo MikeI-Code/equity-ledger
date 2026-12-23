@@ -160,13 +160,13 @@ function splitCert(/** @type {Row} */ c, /** @type {Row} */ split) {
 }
 
 /**
- * The company's classes with the terms a split gave them as of the replayed date; otherwise unchanged.
+ * The company's classes with the terms a split or anti-dilution adjustment gave them on the replayed date.
  * @param {CompanyData} data
- * @param {{ splits?: unknown[], classes?: Row[] }} state
+ * @param {{ splits?: unknown[], adjustments?: unknown[], classes?: Row[] }} state
  * @returns {CompanyData['classes']}
  */
 export function classesAt(data, state) {
-  if (!state.splits?.length) return data.classes;
+  if (!state.splits?.length && !state.adjustments?.length) return data.classes;
   const then = new Map((state.classes || []).map((c) => [c.id, c]));
   return data.classes.map((c) => {
     const s = then.get(c.id);

@@ -198,11 +198,12 @@ export const REPORTS = [
 /** What an event without a number of shares changed. */
 function eventNote(t) {
   if (t.type === 'split') return `${t.numerator} for ${t.denominator}`;
+  if (t.type === 'anti_dilution') return `Conversion price ${t.priceBefore} to ${t.priceAfter}`;
   if (t.type === 'reprice') return `New price ${t.strike}: ${t.reason}${t.approvalRef ? ` (approval ${t.approvalRef})` : ''}`;
   return '';
 }
 
-export const EVENT = { split: 'Stock split', convert_class: 'Preferred shares converted', reprice: 'Exercise price changed', repurchase: 'Shares bought back', settle: 'Stock units settled', forfeit: 'Award given up', change_of_control: 'Sale of the company', safe_amend: 'Convertible terms changed', vesting_amend: 'Vesting terms recorded', cash_out: 'Vested units cashed out', performance: 'Performance result', offer: 'Award offer updated', approval: 'Grant approved', correction: 'Entry corrected', holder_merge: 'Stakeholders merged', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service ended', safe: 'Convertible issued', safe_convert: 'Convertible converted' };
+export const EVENT = { anti_dilution: 'Conversion price adjusted', split: 'Stock split', convert_class: 'Preferred shares converted', reprice: 'Exercise price changed', repurchase: 'Shares bought back', settle: 'Stock units settled', forfeit: 'Award given up', change_of_control: 'Sale of the company', safe_amend: 'Convertible terms changed', vesting_amend: 'Vesting terms recorded', cash_out: 'Vested units cashed out', performance: 'Performance result', offer: 'Award offer updated', approval: 'Grant approved', correction: 'Entry corrected', holder_merge: 'Stakeholders merged', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service ended', safe: 'Convertible issued', safe_convert: 'Convertible converted' };
 function monthKeys(o) { const n = Math.max(1, Math.min(36, +o.months || 12)); const out = []; let m = o.asOf.slice(0, 7); for (let i = 0; i < n; i++) { m = nextMonth(m); out.push(m); } return out; }
 function nextMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; }
 function prevMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; }

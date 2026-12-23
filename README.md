@@ -79,9 +79,12 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   - Exit payouts with liquidation preferences by seniority, participation and caps, conversion when
     it pays more, in-the-money options, and outstanding SAFEs and notes.
   - A probability-weighted common-stock value estimate.
+  - Anti-dilution by class (broad-based, narrow-based, full ratchet; pay-to-play is not modelled) and a pro forma
+    cap table for chosen conversions and exercises. See [MODELLING-AND-EXPENSE.md](MODELLING-AND-EXPENSE.md).
 - **Compliance and tax:** 409A history and expiry, stock-comp expense (Black-Scholes), the ISO
   $100K rule, Form 3921 data, QSBS holding periods, Rule 701 limits, a Delaware franchise tax
-  estimate by both methods, and a deadlines calendar. Data health warns when a recorded exercise payment no longer matches the price
+  estimate by both methods, and a deadlines calendar. Expense reports (ASC 718 and IFRS 2) with stored
+  assumptions and locked periods, for an accountant to review. Data health warns when a recorded exercise payment no longer matches the price
   in force, for example after a repricing is corrected. Removing or correcting an entry is checked against the
   records as they are when you answer, so a change that arrived while a question was open is kept. A removal asks
   again if the payment figures changed; a correction of an entry that changed meanwhile is not saved and has to be

@@ -53,6 +53,7 @@ assert.deepEqual(groups, {
   ].join('|'),
   Modeling: [
     'safemodel=Model SAFEs',
+    'proforma=Pro forma cap table',
     'round=Model a round',
     'waterfall=Exit payout',
     'sale=Sale & acceleration',
@@ -62,6 +63,7 @@ assert.deepEqual(groups, {
   Governance: [
     'compliance=Compliance & tax',
     'deadlines=Deadlines',
+    'expense=Expense reports',
     'consents=Consents',
     'offers=Offers & approvals',
     'exercises=Exercises & cash-outs',

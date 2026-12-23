@@ -7,6 +7,7 @@ import { effectiveLedger, mergedName } from './corrections.js';
 import { keptNumbers, certPrefix, withPrefix, numberedFrom, UNNUMBERED } from './certNumbers.js';
 import { allocate, multiplyMoney, roundCents, roundTo, sumMoney } from './money.js';
 import { unusedReserve } from './reserve.js';
+import { antiDilution, applyAdjustment } from './antiDilution.js';
 import { mergeNotes } from './mergeUndo.js';
 import {
   applySplit, applyReprice, convertCertificate, splitFactor, classesAt, restrictedPart,
@@ -427,6 +428,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const classes = data.classes.map(c => ({ ...c })); // a split changes their terms from its date
   const clsById = Object.fromEntries(classes.map(c => [c.id, c]));
   const commonCls = classes.find(c => c.kind === 'common');
+  const adjustments = []; // anti-dilution adjustments applied
   const exercises = []; // as recorded on the day, whatever later changes the price or the share count
   const splits = [];
   const awardFor = (id) => grants.find((x) => x.id === id) || rsaAwards.find((x) => x.id === id);
@@ -524,6 +526,11 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         const c = certs.find(x => x.id === e.certId && x.status === 'outstanding');
         const made = convertCertificate(e, { cert: c, from: c && clsById[c.classId], to: clsById[e.toClassId], number: nextCert });
         if (!made) note(e, 'convert_unavailable', 1); else certs.push(...made);
+        break;
+      }
+      case 'anti_dilution': {
+        if (!applyAdjustment(e, clsById[e.classId])) note(e, 'adjust_unavailable', 1);
+        else adjustments.push({ id: e.id, date: e.date, classId: e.classId });
         break;
       }
       case 'pool': {
@@ -771,7 +778,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   // phantom units are kept apart, so that nothing that counts shares picks them up
   return { changesOfControl: cocs, certs: certs.filter(c => c.status === 'outstanding'), allCerts: certs,
     grants: grants.filter((g) => !isPhantom(g)), phantoms: grants.filter(isPhantom), rsaAwards, safes, pools,
-    repurchases, forfeits, payouts, cashOuts, exercises, splits, classes, asOf };
+    repurchases, forfeits, payouts, cashOuts, exercises, splits, adjustments, classes, asOf };
 }
 
 // ---------- Cap table ----------
@@ -862,38 +869,63 @@ export function convertibleAmount(s, onDate) {
  * @param {import('./types.js').RoundInput} input
  * @returns {import('./types.js').RoundModel}
  */
-export function modelRound(data, state, { preMoney, investment, targetPoolPct, includeSafes = true, extraSafes = [], onDate }) {
+export function modelRound(data, state, { preMoney, investment, targetPoolPct, includeSafes = true, extraSafes = [], onDate,
+  antiDilutionInPreMoney = true }) {
   const ct = capTable(data, state);
   const F = ct.fullyDiluted;
   const poolNow = ct.poolAvailable;
   const when = onDate || state.asOf;
   const safes = [...(includeSafes ? state.safes.filter(s => s.status === 'outstanding') : []), ...extraSafes]
     .map(s => ({ ...s, converting: convertibleAmount(s, when) }));
-  let poolAdd = 0, safeShares = safes.map(() => 0), price = preMoney / F, newShares = 0;
-  for (let i = 0; i < 500; i++) {
-    const preFD = F + poolAdd + safeShares.reduce((a, b) => a + b, 0);
-    price = preMoney / preFD;
-    newShares = investment / price;
-    const post = preFD + newShares;
-    poolAdd = Math.max(0, targetPoolPct * post - poolNow);
-    // Company capitalisation for a post-money cap (YC post-money SAFE): everything outstanding,
-    // the existing unissued pool and the converting SAFEs and notes themselves, but NOT the pool
-    // increase made for this round, so the SAFE holders are not diluted by the new money's top-up
-    // and the founders are.
-    const capBase = F + safeShares.reduce((a, b) => a + b, 0);
-    safeShares = safes.map(s => {
-      const capPrice = s.cap ? s.cap / capBase : Infinity;
-      const discPrice = price * (1 - (s.discount || 0));
-      return s.converting / Math.min(capPrice, discPrice);
-    });
-  }
+  // Protected classes get more common on conversion when the round is cheaper (antiDilution.js). By default those
+  // shares sit in the pre-money, so the price and the shares are solved together.
+  const protect = antiDilution({
+    classes: classesAt(data, state), certs: state.certs,
+    bases: { broad: ct.convertedOutstanding + ct.optionsOut, narrow: ct.convertedOutstanding },
+  });
+  const solve = (adjust, rounds) => {
+    let poolAdd = 0, safeShares = safes.map(() => 0), price = preMoney / F, newShares = 0, extra = 0;
+    for (let i = 0; i < rounds; i++) {
+      const preFD = F + poolAdd + safeShares.reduce((a, b) => a + b, 0) + (antiDilutionInPreMoney ? extra : 0);
+      price = preMoney / preFD;
+      newShares = investment / price;
+      extra = adjust && price > 0 ? adjust(price, investment).total : 0;
+      const post = preFD + newShares + (antiDilutionInPreMoney ? 0 : extra);
+      poolAdd = Math.max(0, targetPoolPct * post - poolNow);
+      // Company capitalisation for a post-money cap (YC post-money SAFE): everything outstanding,
+      // the existing unissued pool and the converting SAFEs and notes themselves, but NOT the pool
+      // increase made for this round, so the SAFE holders are not diluted by the new money's top-up
+      // and the founders are. It is read before this round's anti-dilution shares, which the round causes.
+      const capBase = F + safeShares.reduce((a, b) => a + b, 0);
+      safeShares = safes.map(s => {
+        const capPrice = s.cap ? s.cap / capBase : Infinity;
+        const discPrice = price * (1 - (s.discount || 0));
+        return s.converting / Math.min(capPrice, discPrice);
+      });
+    }
+    const settled = price > 1e-6 && Math.abs(
+      preMoney / (F + poolAdd + safeShares.reduce((a, b) => a + b, 0) + (antiDilutionInPreMoney ? extra : 0)) - price,
+    ) <= price * 1e-6;
+    return { poolAdd, safeShares, price, newShares, settled };
+  };
+  let solved = solve(protect, protect ? 3000 : 500);
+  // With a heavy ratchet and a low pre-money no price satisfies the terms: model without it and say so.
+  const infeasible = !!protect
+    && (!solved.settled || (antiDilutionInPreMoney && protect.worthAtNoPrice(investment) >= preMoney));
+  if (infeasible) solved = solve(null, 500);
+  const { price } = solved;
   const round = (x) => Math.round(x);
-  poolAdd = round(poolAdd); newShares = round(newShares); safeShares = safeShares.map(round);
-  const post = F + poolAdd + newShares + safeShares.reduce((a, b) => a + b, 0);
+  const poolAdd = round(solved.poolAdd), newShares = round(solved.newShares);
+  const safeShares = solved.safeShares.map(round);
+  const adjustment = protect && !infeasible ? protect(price, investment) : null;
+  const post = F + poolAdd + newShares + safeShares.reduce((a, b) => a + b, 0) + (adjustment ? adjustment.total : 0);
   return {
     price, preFD: F, poolAdd, newShares, post,
     postMoney: roundCents(price * post),
     safes: safes.map((s, i) => ({ safe: s, shares: safeShares[i], amount: roundCents(s.converting), price: s.converting / safeShares[i] })),
+    ...(protect ? { antiDilution: {
+      ...(adjustment || { rows: [], byHolder: {}, byClass: {}, total: 0 }), inPreMoney: antiDilutionInPreMoney, infeasible,
+    } } : {}),
   };
 }
 
@@ -915,7 +947,7 @@ export function proRataRights(data, state, r) {
   const ids = [...new Set([...r.safes.filter(s => s.safe.proRata && s.safe.holderId).map(s => s.safe.holderId), ...ct.rows.map(x => x.holderId).filter(id => classLabels(id).length)])];
   const rows = ids.map(id => {
     const conv = r.safes.filter(s => s.safe.holderId === id).reduce((a, s) => a + s.shares, 0);
-    const owned = (ct.rows.find(x => x.holderId === id)?.fd || 0) + conv;
+    const owned = (ct.rows.find(x => x.holderId === id)?.fd || 0) + conv + (r.antiDilution?.byHolder[id] || 0);
     const p = base > 0 ? owned / base : 0;
     const maxShares = Math.floor(p * r.newShares);
     return { holderId: id, labels: [...r.safes.filter(s => s.safe.holderId === id && s.safe.proRata).map(s => s.safe.label), ...classLabels(id)], owned, pct: p, maxShares, maxAmount: multiplyMoney(maxShares, r.price) };
@@ -983,7 +1015,7 @@ export function safeScenario(data, state, terms, holderId) {
     const r = modelRound(data, state, { ...terms, preMoney });
     const holder = ct.rows.find(x => x.holderId === holderId);
     const holderSafe = r.safes.filter(s => s.safe.holderId === holderId).reduce((a, s) => a + s.shares, 0);
-    const holderShares = (holder ? holder.fd : 0) + holderSafe;
+    const holderShares = (holder ? holder.fd : 0) + holderSafe + (r.antiDilution?.byHolder[holderId] || 0);
     const safeShares = r.safes.reduce((a, s) => a + s.shares, 0) - holderSafe;
     const pool = ct.poolAvailable + r.poolAdd;
     const others = r.post - holderShares - safeShares - pool - r.newShares;
@@ -1003,7 +1035,7 @@ export function safeScenario(data, state, terms, holderId) {
 // Post-round shares by class: existing classes, the new preferred class, options and pool.
 export function proFormaByClass(data, state, r, newClassName) {
   const ct = capTable(data, state);
-  const rows = classesAt(data, state).map(c => ({ name: c.name, shares: ct.convertedTotals[c.id] || 0 }));
+  const rows = classesAt(data, state).map(c => ({ name: c.name, shares: (ct.convertedTotals[c.id] || 0) + (r.antiDilution?.byClass[c.id] || 0) }));
   rows.push({ name: newClassName + ' (new money)', shares: r.newShares });
   rows.push({ name: newClassName + ' (from SAFEs)', shares: r.safes.reduce((a, s) => a + s.shares, 0) });
   rows.push({ name: 'Options outstanding', shares: ct.optionsOut });
@@ -2186,6 +2218,7 @@ export function runScenario(data, s) {
     const after = {};
     for (const row of ct.rows) after[row.holderId] = row.fd;
     for (const x of r.safes) after[x.safe.holderId] = (after[x.safe.holderId] || 0) + x.shares;
+    for (const [id, extra] of Object.entries(r.antiDilution?.byHolder || {})) after[id] = (after[id] || 0) + extra;
     const holders = Object.entries(after).map(([holderId, fd]) => ({ holderId, before: ct.rows.find(x => x.holderId === holderId)?.pctFD || 0, after: fd / r.post, value: multiplyMoney(fd, r.price) })).sort((a, b) => b.after - a.after);
     return { type: 'round', date, round: r, holders, newInvestorPct: r.newShares / r.post, poolPct: (ct.poolAvailable + r.poolAdd) / r.post };
   }

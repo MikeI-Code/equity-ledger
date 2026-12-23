@@ -13,6 +13,7 @@ import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledge
 import { limitProblems, recordDays } from './ledgerLimits.js';
 import { outsideProblems } from './ledgerOutside.js';
 import { conversionProblems } from './safePairs.js';
+import { lockProblems } from './expenseLocks.js';
 import { awardProblems } from './ledgerAwards.js';
 import { conditionsFit, isConditions } from './fieldRules.js';
 import { multiplyMoney } from './money.js';
@@ -149,6 +150,9 @@ function crossProblems(entry, label) {
   }
   const award = awardFieldProblem(entry) || fxProblem(entry);
   if (award) return bad(award);
+  if (entry.type === 'anti_dilution' && entry.priceAfter >= entry.priceBefore) {
+    return bad('an anti-dilution adjustment lowers the conversion price.');
+  }
   if (entry.type !== 'split') return [];
   const terms = [entry.authorizedAfter, entry.authorizedBefore, entry.parAfter, entry.parBefore];
   if (entry.classId === 'all' && terms.some((v) => v != null && typeof v !== 'object')) {
@@ -332,6 +336,8 @@ const CLIPPED = {
   offer_open: (n, e) => `The award acted on on ${e.date} has not been accepted.`,
   phantom_shares: (n, e) => `Phantom units are paid in cash, so the exercise dated ${e.date} cannot be recorded.`,
   approval_unavailable: (n, e) => `The approval dated ${e.date} names no award made by then.`,
+  adjust_unavailable: (n, e) => `The anti-dilution adjustment dated ${e.date} needs a preferred class with an issue `
+    + 'price.',
   safe_unavailable: (n, e) => `The SAFE or note changed on ${e.date} is not outstanding on that date.`,
 };
 
@@ -368,7 +374,7 @@ function ruleProblems(previous, next) {
   const references = [
     ...introduced(referenceProblems(previous, before?.state), referenceProblems(next, after?.state)),
     ...outsideProblems(previous, next, before?.state), ...conversionProblems(previous, next),
-    ...awardProblems(previous, next),
+    ...awardProblems(previous, next), ...lockProblems(previous, next),
   ];
   if (!after) {
     if (references.length || !before) return references;

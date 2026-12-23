@@ -3,6 +3,7 @@
 // side by side), the round modeller and the exit payout.
 import { capTable, deriveState, modelRound, proRataRights, runScenario, uid, waterfall } from './model.js';
 import { checkSave } from './ledgerCheck.js';
+import { antiDilutionCard, antiDilutionTermsCard } from './antiDilutionPages.js';
 import { closedRound, needsPlan, terms } from './roundClose.js';
 
 /**
@@ -212,7 +213,8 @@ function roundResult(ctx, r) {
       `${cell(pct(h.after - h.before))}${cell(money(h.value))}</tr>`,
   );
   return (
-    `<div class="kpis">${kpis}</div>\n    <section class="card scroll"><h2>Ownership before and after</h2><table>` +
+    `<div class="kpis">${kpis}</div>\n    ${antiDilutionCard(ctx, model)}` +
+    '<section class="card scroll"><h2>Ownership before and after</h2><table>' +
     '<thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">After</th><th class="r">Change</th>' +
     `<th class="r">Value at round price</th></tr></thead><tbody>${lines.join('')}</tbody></table>\n    ` +
     '<p><a href="#/round">Open the round modeller to record this round →</a></p></section>'
@@ -261,6 +263,7 @@ function modelled(ctx) {
     investment: Number(f.investment),
     targetPoolPct: Number(f.targetPoolPct) / 100,
     includeSafes: f.includeSafes,
+    antiDilutionInPreMoney: !f.adAfter,
   });
   return { st, f, r };
 }
@@ -279,6 +282,8 @@ function roundForm(ctx) {
       `value="${f.targetPoolPct}"></label>`,
     check('includeSafes', f.includeSafes, 'Convert outstanding SAFEs'),
     check('proRataTake', f.proRataTake, 'Pro-rata holders take their full allocation'),
+    ...(ctx.data.classes.some((c) => c.antiDilution && c.antiDilution !== 'none')
+      ? [check('adAfter', f.adAfter, 'Leave anti-dilution shares out of the pre-money')] : []),
     `<label>New class name<input name="className" value="${esc(f.className)}"></label>`,
     `<label>Lead investor name<input name="investor" value="${esc(f.investor)}"></label>`,
   ]
@@ -345,6 +350,7 @@ function beforeAndAfter(ctx, { st, f, r }, pr, take) {
   const before = ct.rows.map((x) => ({ id: x.holderId, fd: x.fd }));
   const after = Object.fromEntries(before.map((x) => [x.id, x.fd]));
   for (const s of r.safes) after[s.safe.holderId] = (after[s.safe.holderId] || 0) + s.shares;
+  for (const [id, extra] of Object.entries(r.antiDilution?.byHolder || {})) after[id] = (after[id] || 0) + extra;
   if (take) for (const x of pr.rows) after[x.holderId] = (after[x.holderId] || 0) + x.maxShares;
   const leadShares = take ? pr.leadShares : r.newShares;
   const share = (/** @type {number} */ shares) => pct(shares / ct.fullyDiluted);
@@ -388,12 +394,14 @@ function roundView(ctx) {
     roundForm(ctx),
     `<div class="kpis">${kpis}</div>`,
     r.safes.length ? conversions(ctx, r) : '',
+    antiDilutionCard(ctx, r),
     pr.rows.length ? proRataCard(ctx, pr, take) : '',
     beforeAndAfter(ctx, model, pr, take),
     protectiveNote(st, ['newRound', 'senior', 'charter', ...(r.poolAdd > 0 ? ['pool'] : [])]),
     '<section class="card"><p>Applying records the new share class, the investor\'s shares, SAFE conversions and ' +
       'the pool increase in the ledger, dated today.</p><button class="btn primary" data-act="applyround">' +
       'Close this round</button></section>',
+    antiDilutionTermsCard(ctx),
   ];
   return `<div class="head"><h1>Model a priced round</h1></div>\n  ${sections.join('\n  ')}`;
 }
@@ -438,6 +446,10 @@ function waterfallView(ctx) {
 async function onApplyRound(ctx) {
   const { alert, go, num, price, render, sure, today, ui } = ctx;
   const asked = modelled(ctx).r;
+  if (asked.antiDilution?.infeasible) {
+    alert('No price satisfies the anti-dilution terms, so the round cannot be closed. Change the figures.');
+    return;
+  }
   const agreed = terms(ctx.data, asked);
   const plan = needsPlan(ctx.data, asked)
     ? ` There is no equity plan yet, so one is created for the ${num(asked.poolAdd)}-share pool top-up.`
@@ -524,6 +536,7 @@ function onScenarioChange(ctx, event) {
     Object.assign(ctx.ui.roundForm, Object.fromEntries(d));
     ctx.ui.roundForm.includeSafes = d.has('includeSafes');
     ctx.ui.roundForm.proRataTake = d.has('proRataTake');
+    ctx.ui.roundForm.adAfter = d.has('adAfter');
     ctx.keepFocus(ctx.render);
   }
   if (form?.dataset.form === 'exitinput') {
