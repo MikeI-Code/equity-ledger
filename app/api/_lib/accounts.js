@@ -14,6 +14,9 @@ import * as pshare from './accounts/packageShares.js';
 import * as sgi from './accounts/signedImport.js';
 import * as fmi from './accounts/formationImport.js';
 import { limited } from './portal.js';
+import { handleNotices } from './notices/routes.js';
+import { createStore as createPortalStore } from './portal/store.js';
+import { sharedNotifier } from './notify.js';
 import { aiExtractEnabled, extractWithAi, AiExtractError } from './aiExtract.js';
 
 export const COOKIE = 'account_session';
@@ -60,10 +63,10 @@ const AUTH_PATHS = new Set(['/signup', '/login', '/login/verify', '/invites/insp
 /**
  * @param {Request} req
  * @param {Record<string, string | undefined>} [env]
- * @param {{ store?: object, now?: number, aiDeps?: object }} [deps]
+ * @param {{ store?: object, now?: number, aiDeps?: object, notify?: object, portalStore?: object }} [deps]
  * @returns {Promise<Response>}
  */
-export async function handleAccount(req, env = process.env, { store: given, now = Date.now(), aiDeps = {} } = {}) {
+export async function handleAccount(req, env = process.env, { store: given, now = Date.now(), aiDeps = {}, notify = sharedNotifier(env), portalStore } = {}) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/account/, '').replace(/\/+$/, '') || '/';
   const m = req.method;
@@ -140,6 +143,11 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       }
       const im = sub.match(/^\/invites\/([^/]+)$/);
       if (im && m === 'DELETE') return json(200, await svc.revokeInvite(store, auth, id, decodeURIComponent(im[1]), now));
+      // email settings, announcements and scheduled reports (NOTICES.md)
+      if (/^\/notices(\/|$)/.test(sub)) {
+        const r = await handleNotices({ method: m, path: sub.slice('/notices'.length), body, query: url.searchParams, auth, companyId: id, accounts: store, keys, portal: async () => portalStore || createPortalStore(env), env, now, notify });
+        if (r) return json(200, r);
+      }
       // AI assistant access (MCP): personal access tokens, and imports assistants staged for review
       if (sub === '/mcp-tokens' && m === 'GET') return json(200, await mcp.listTokens(store, auth, id, now));
       if (sub === '/mcp-tokens' && m === 'POST') return json(200, await mcp.createToken(store, auth, id, body, now));

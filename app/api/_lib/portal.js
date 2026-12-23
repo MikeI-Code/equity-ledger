@@ -20,6 +20,7 @@ import { createAccountStore } from './accounts/store.js';
 import { portalAdminFor } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
 import * as up from './portal/uploads.js';
+import { holderNotices, saveHolderChoices, companySettings } from './notices/holder.js';
 
 const COOKIE = 'portal_session';
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -185,8 +186,9 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (dm && m === 'POST') {
         const request = await svc.decideRequest(store, decodeURIComponent(dm[1]), data, now, scope);
         await tell(notify, async (n) => {
-          const email = await svc.holderEmail(store, request.holderId), company = scope.companyId && await (accounts || await createAccountStore(env)).getCompany(scope.companyId);
-          if (email && company) n.exerciseAnswered(company, email);
+          const acc = scope.companyId && (accounts || await createAccountStore(env));
+          const email = await svc.holderEmail(store, request.holderId), company = acc && await acc.getCompany(scope.companyId);
+          if (email && company && (await companySettings(acc, company.id)).on.exercise_answer) n.exerciseAnswered(company, email);
         });
         return json(200, { request });
       }
@@ -220,7 +222,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (path === '/me' && m === 'GET') {
       const view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env), canEmail: !!mail });
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
-      return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session) } : {}) });
+      return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session), ...await holderNotices({ ...ctx, holderId: session.holderId }).catch((e) => { console.error('[portal] notices unavailable:', e.message); return {}; }) } : {}) });
     }
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
@@ -234,6 +236,12 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (twoStepRequired(env) && session) {
       if (path === '/2fa/disable') return err(403, 'two_step_required', 'The company requires two-step sign-in, so it cannot be turned off.');
       if (!(await svc.twoStepStatus(store, session)).enabled) return err(403, 'two_step_required', 'Set up two-step sign-in first.');
+    }
+    if (path === '/notices/choices' && m === 'POST') {
+      needSession();
+      const ctx = session.guest ? null : await uploadContext(env, accounts, session);
+      if (!ctx) return err(404, 'not_found', 'No such route.');
+      return json(200, await saveHolderChoices({ ...ctx, holderId: session.holderId }, data.off));
     }
     if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password); return json(200, { ok: true }); }
     const rm = path.match(/^\/rooms\/([A-Za-z0-9_-]{1,80})\/files\/([A-Za-z0-9_-]{1,80})$/);
@@ -261,7 +269,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const request = await svc.createExerciseRequest(store, needSession(), data, now);
       await tell(notify, async (n) => {
         const ctx = await uploadContext(env, accounts, session);
-        if (ctx) n.exerciseAsked(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email });
+        if (ctx && (await companySettings(ctx.accounts, ctx.companyId)).on.exercise_asked) n.exerciseAsked(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email });
       });
       return json(200, { request });
     }

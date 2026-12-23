@@ -9,6 +9,7 @@ import { documentFeature } from './documentPages.js';
 import { equityEventFeature } from './equityEventPages.js';
 import { governanceFeature } from './governancePages.js';
 import { grantFeature } from './grantPages.js';
+import { noticeFeature } from './noticePages.js';
 import { personFeature } from './personPages.js';
 import { planFeature } from './planPages.js';
 import { reportFeature } from './reportPages.js';
@@ -35,5 +36,6 @@ export function appFeatures(context) {
     awardFeature(context),
     personFeature(context),
     tagFeature(context),
+    noticeFeature(context),
   ];
 }

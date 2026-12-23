@@ -77,6 +77,8 @@ const PAGES = [
   'board',
   'documents',
   'packages',
+  'notices',
+  'report-run',
   'templates',
   'reports',
   'reports?tab=custom',

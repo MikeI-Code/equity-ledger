@@ -23,7 +23,7 @@ const LEASE_MS = 10 * 60000; // far longer than one send can take (email.js give
 // The reminder rows, and the list of all companies, which the account store has no method for.
 // A row is [companyId, kind, subject, stage, recipient]; it is claimed first and marked sent afterwards.
 // claim() -> 'taken' (ours to send), 'sent', or 'busy' (someone else claimed it less than LEASE_MS ago).
-function reminderState(store) {
+export function reminderState(store) {
   if (typeof store.q === 'function') { // Postgres
     const where = 'company_id=$1 AND kind=$2 AND subject=$3 AND stage=$4 AND recipient=$5';
     const insert = 'INSERT INTO reminders_sent (company_id, kind, subject, stage, recipient, claimed_at, sent_at) VALUES ($1,$2,$3,$4,$5,';
@@ -184,11 +184,13 @@ export async function runReminders({ store, notify, env = process.env, now = Dat
 }
 
 // -> { stop() }. stop() cancels the timers and resolves when a check under way has finished its current send.
-export function startReminders(env = process.env, { notify = sharedNotifier(env), store, firstMs = 30000, everyMs = HOUR, log = console.error } = {}) {
+// `also` is another check run after this one on the same timer (notices/job.js).
+export function startReminders(env = process.env, { notify = sharedNotifier(env), store, firstMs = 30000, everyMs = HOUR, log = console.error, also } = {}) {
   let running = null, stopping = false;
   const check = () => {
     if (running || stopping || !notify) return running;
     running = (async () => runReminders({ store: store || await createAccountStore(env), notify, env, log, stopped: () => stopping }))()
+      .then(() => also?.())
       .catch((e) => log('[reminders] check failed:', e?.code || e?.name || 'error'))
       .finally(() => { running = null; });
     return running;

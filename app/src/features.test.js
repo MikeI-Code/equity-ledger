@@ -71,6 +71,7 @@ assert.deepEqual(groups, {
     'templates=Agreement templates',
     'reports=Reports',
     'portal=Holder portal',
+    'notices=Emails and updates',
   ].join('|'),
   Company: [
     'entity=Company profile',
@@ -86,6 +87,7 @@ assert.deepEqual(registry.parents(), {
   plan: 'settings',
   report: 'reports',
   'report-builder': 'reports',
+  'report-run': 'reports',
   scenario: 'scenarios',
   template: 'templates',
 });

@@ -57,6 +57,7 @@ export class MemoryAccountStore {
     for (const [k, s] of Object.entries(this.d.packageShares || {})) if (s.companyId === id) delete this.d.packageShares[k];
     for (const [k, s] of Object.entries(this.d.signedImports || {})) if (s.companyId === id) delete this.d.signedImports[k];
     this.d.packageAccess = (this.d.packageAccess || []).filter(a => a.companyId !== id);
+    delete this.d.notices?.[id]; // notices/store.js
     this._changed();
   }
   async firstCompanyId() { return Object.values(this.d.companies).sort((a, b) => a.createdAt - b.createdAt)[0]?.id || null; }

@@ -2,7 +2,7 @@
 // from GET /api/portal/me for the signed-in holder. Read-only apart from: accept invite / set password,
 // two-step sign-in, "Sign here", and exercise requests.
 import './style.css';
-import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml, roomsHtml } from './portalView.js';
+import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml, roomsHtml, noticesHtml, emailChoicesHtml } from './portalView.js';
 import { openEmbeddedDrawer } from './signing.js';
 import { installUi, afterRender, themeToggleHtml, toast } from './ui.js';
 import { vizDefs, installViz } from './viz.js';
@@ -37,7 +37,7 @@ function showDashboard() {
   <header class="top"><div class="brand"><span class="logo"></span><span class="brand-name">Equity Ledger</span></div>
     <div class="company">${s ? `<span class="co-chip" title="${esc(s.company.name)}"><span class="co-avatar" aria-hidden="true">${esc(initials(s.company.name))}</span>${esc(s.company.name)}</span>` : ''}</div>
     <div class="ctx">${themeToggleHtml()}<span class="who-name">${esc(who)}</span><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><button type="button" class="btn ghost small" data-portal-act="logout">Sign out</button></div></header>${vizDefs()}
-  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : roomsHtml(view) + (view.guest ? '' : dashboardHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
+  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : noticesHtml(view) + roomsHtml(view) + (view.guest ? '' : dashboardHtml(view)) + uploadsHtml(view) + emailChoicesHtml(view)}${securityHtml(view, setup)}</main>
   <footer class="foot">${view.guest ? 'You see only what you send and what the company shares with you.' : 'Your holdings are private to you.'} The company cannot see your password.</footer></div>`;
   afterRender(app, null);
   if (notice) toast(notice, 'info', 8000);
@@ -94,6 +94,9 @@ document.addEventListener('submit', async (ev) => {
       if (r.needsCode) await askCode(d.email, d.password, r); else await load();
     } else if (kind === 'login-code') {
       try { await api('/login', { ...pendingLogin, code: d.code }); pendingLogin = null; await load(); } catch (e) { if (e.status === 429) pendingLogin = null; throw e; }
+    } else if (kind === 'email-choices') {
+      const off = [...f.querySelectorAll('input[type=checkbox]')].filter((box) => !box.checked).map((box) => box.name);
+      await api('/notices/choices', { off }); notice = 'Email choices saved.'; await refresh();
     } else if (kind === 'exercise') {
       await api('/requests', { grantId: f.dataset.grant, shares: Number(d.shares), note: d.note }); notice = 'Request sent. The company will review it.'; await refresh();
     } else if (kind === 'upload') {
