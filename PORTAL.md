@@ -138,7 +138,8 @@ Off until all four are set: `EMAIL_FROM` (an address SES may send from), `SES_RE
 
 Emails name the person and the company and link to the page. They leave out file names, notes, share numbers and prices.
 Events for the same reader within a minute go out as one email. If an email fails, the server logs it and the action
-still succeeds; it is not retried (reminders, below, are).
+still succeeds; it is not retried (reminders, below, are). A company can switch these off, and switch on more kinds
+(vesting, offers, exercise windows, statements, announcements, scheduled reports): see [NOTICES.md](NOTICES.md).
 
 ### Reminders
 
