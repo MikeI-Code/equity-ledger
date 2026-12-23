@@ -121,18 +121,21 @@ export async function inspectInvite(store, token, now = Date.now()) {
 }
 // Sets the password (a new invite for an existing holder is also how a forgotten password is reset;
 // two-step sign-in stays on). Returns a new session.
-export async function acceptInvite(store, { token, password }, now = Date.now()) {
+// samePerson(invite) answers with every record id that is the invited person today (merged records included).
+export async function acceptInvite(store, { token, password }, now = Date.now(), { samePerson } = {}) {
   checkPassword(password);
   const inv = await findInvite(store, token, now);
   const other = await store.get('accounts', inv.email);
-  if (other && other.holderId !== inv.holderId) throw new PortalError(409, 'email_in_use', 'This email is already used by another person here. Ask the company to remove the older access first.');
+  const merged = other && other.holderId !== inv.holderId && (other.companyId || '') === (inv.companyId || '')
+    && !!(await samePerson?.(inv))?.has(other.holderId);
+  if (other && other.holderId !== inv.holderId && !merged) throw new PortalError(409, 'email_in_use', 'This email is already used by another person here. Ask the company to remove the older access first.');
   // an older account for the same holder under a different email is replaced
   for (const r of await store.list('accounts', { holderId: inv.holderId })) if (r.key !== inv.email) await store.del('accounts', r.key);
   const prev = other || {};
   const acct = { holderId: inv.holderId, ...(inv.companyId ? { companyId: inv.companyId } : {}), ...(inv.guest ? { guest: true } : {}), email: inv.email, name: inv.name, passwordHash: await hashPassword(password), totpSecret: prev.totpSecret || null, recovery: prev.recovery || [], ...(prev.emailCodes ? { emailCodes: true } : {}), lastCode: null, failed: 0, lockedUntil: 0, createdAt: prev.createdAt || now, acceptedAt: now };
   await store.put('accounts', inv.email, acct, { holderId: inv.holderId });
   await store.put('invites', sha256(token), { ...inv, usedAt: now }, { holderId: inv.holderId, expiresAt: inv.expiresAt });
-  for (const r of await store.list('sessions', { holderId: inv.holderId })) await store.del('sessions', r.key); // a reset signs out old sessions
+  for (const id of merged ? [inv.holderId, other.holderId] : [inv.holderId]) for (const r of await store.list('sessions', { holderId: id })) if (id === inv.holderId || r.value.email === inv.email) await store.del('sessions', r.key); // a reset signs out old sessions
   // with two-step on, the link and a new password are not enough: the holder signs in with a code as usual
   if (acct.totpSecret || acct.emailCodes) return { needsCode: true, email: acct.email };
   return startSession(store, acct, now);

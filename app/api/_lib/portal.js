@@ -137,6 +137,13 @@ async function asPerson(env, company, session) {
   }
 }
 
+/** Every record that is the invited person today; undefined when the company's records cannot be read. */
+async function invitedPerson(env, accounts, invite) {
+  const company = await uploadContext(env, accounts, { companyId: invite.companyId || '' });
+  const { holderIds } = await asPerson(env, company, { holderId: invite.holderId });
+  return holderIds && new Set(holderIds);
+}
+
 /** Announcements, statements and email choices; the page still loads when they cannot be read. */
 async function noticesForHolder(company, session) {
   if (session.guest) return {};
@@ -279,7 +286,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (AUTH_PATHS.has(path) && m === 'POST') {
       if (limited('auth:' + ip, 30, 600000)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
       if (path === '/invite/inspect') return json(200, await svc.inspectInvite(store, data.token, now));
-      if (path === '/invite/accept') { const s = await svc.acceptInvite(store, data, now); if (s.needsCode) return json(200, { needsCode: true, email: s.email }); return json(200, { ok: true }, setSession(s, env)); }
+      if (path === '/invite/accept') { const s = await svc.acceptInvite(store, data, now, { samePerson: (inv) => invitedPerson(env, accounts, inv) }); if (s.needsCode) return json(200, { needsCode: true, email: s.email }); return json(200, { ok: true }, setSession(s, env)); }
       if (path === '/password/forgot') {
         const portal = origins(env)[0], email = svc.normEmail(data.email);
         if (!mail || !portal) return err(503, 'email_unavailable', 'Password links cannot be emailed here. Ask the company to send you a new invitation.');
