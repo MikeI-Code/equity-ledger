@@ -79,6 +79,7 @@ function scenarioSteps() {
     ['round inputs', 'round', (app) => app.change({ form: { dataset: { form: 'roundinput' }, fields: round } })],
     ['exit input', 'waterfall', (app) => app.change({ form: { dataset: { form: 'exitinput' } }, value: '12345678' })],
     ['exit shown', 'waterfall', () => {}],
+    ['exit slider', 'waterfall', (app) => app.input({ name: 'exitRange', value: '77000000' })],
     [
       'safe add',
       'safemodel',
@@ -105,7 +106,12 @@ function scenarioSteps() {
 function consentSteps(company) {
   const [ada] = company.stakeholders;
   return [
-    ['consent directors', 'consents', (app) => app.submit({ form: 'cs-dirs', body: 'board' }, { ids: [ada.id] })],
+    [
+      // somebody other than the director the fixture starts with, so that nothing saved would show
+      'consent directors',
+      'consents',
+      (app) => app.submit({ form: 'cs-dirs', body: 'board' }, { ids: [company.stakeholders[1].id] }),
+    ],
     [
       'consent template add',
       'consents',

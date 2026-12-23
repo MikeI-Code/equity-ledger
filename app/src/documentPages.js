@@ -42,8 +42,8 @@ const card = (title, body) => `<section class="card scroll"><h2>${title}</h2>${b
 /** @type {(text: string) => string} */
 const muted = (text) => `<p class="muted">${text}</p>`;
 
-/** @type {{ minutesYear: number }} */
-const docState = { minutesYear: new Date().getFullYear() };
+const newDocState = () => ({ minutesYear: new Date().getFullYear() });
+const docState = newDocState();
 
 /** @param {PageContext} ctx */
 function documentsView(ctx) {
@@ -368,6 +368,9 @@ function saveTemplateDocument(ctx, { form, fields }) {
  */
 export function documentFeature(ctx) {
   return {
+    reset: () => {
+      Object.assign(docState, newDocState());
+    },
     pages: {
       documents: () => documentsView(ctx),
       templates: () => templatesView(ctx),

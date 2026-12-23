@@ -421,6 +421,9 @@ function onOptionsChange(ctx, state, event) {
 export function reportFeature(ctx) {
   const state = viewState();
   return {
+    reset: () => {
+      Object.assign(state, viewState());
+    },
     pages: {
       reports: () => reportsView(ctx),
       report: (id) => reportView(ctx, state, id),

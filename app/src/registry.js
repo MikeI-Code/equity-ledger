@@ -27,6 +27,7 @@
  * @property {Record<string, string>} [saved] data-form to the text confirming that it was saved
  * @property {Partial<Record<'click' | 'change' | 'input', (event: AppEvent) => void>>} [listeners]
  * @property {() => Command[]} [commands] entries for the command palette
+ * @property {() => void} [reset] forget what was typed or chosen for the company that was open
  */
 
 const TABLES = /** @type {const} */ (['pages', 'parents', 'actions', 'actionPrefixes', 'forms', 'saved']);
@@ -82,6 +83,10 @@ export function createRegistry() {
       for (const feature of features) feature.listeners?.[type]?.(event);
     },
     commands: () => features.flatMap((feature) => feature.commands?.() || []),
+    /** Called when another company is opened or the user signs out. */
+    reset() {
+      for (const feature of features) feature.reset?.();
+    },
     /**
      * The sidebar with the registered entries put in their places.
      * @param {[string, [string, string][]][]} groups name and [page, label] of the built-in entries

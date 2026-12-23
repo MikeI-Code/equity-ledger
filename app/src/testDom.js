@@ -49,7 +49,9 @@ const EMAIL = 'ada@example.test';
  * @property {(dataset: Record<string, string>) => Promise<void>} click
  * @property {(dataset: Record<string, string>, fields?: Record<string, string | string[]>,
  *   extra?: Record<string, unknown>) => Promise<void>} submit
- * @property {(event: ChangeEvent) => Promise<void>} change
+ * @property {(event: ChangeEvent) => Promise<FakeElement>} change resolves to the form the event came from
+ * @property {(target: { name: string, value: string }) => Promise<void>} input an input event, as from a slider
+ * @property {() => string[]} toasts the HTML of every message shown so far
  * @property {() => any} data the saved company file
  * @property {(next: unknown) => void} load
  */
@@ -363,7 +365,18 @@ export async function bootApp(company) {
       return null;
     };
     await dispatch(app.listeners, 'change', { target }, settle);
+    return parent;
   };
+
+  /** @type {BootedApp['input']} */
+  const input = async (props) => {
+    const target = element('input');
+    Object.assign(target, props);
+    await dispatch(app.listeners, 'input', { target }, settle);
+  };
+
+  const toasts = () => body.children.filter((box) => Reflect.get(box, 'id') === 'toasts')
+    .flatMap((box) => box.children.map((shown) => shown.innerHTML));
 
   return {
     app,
@@ -373,6 +386,8 @@ export async function bootApp(company) {
     click,
     submit,
     change,
+    input,
+    toasts,
     data: () => JSON.parse(localStorage.getItem(dataKey) || 'null'),
     load: (/** @type {unknown} */ next) => localStorage.setItem(dataKey, JSON.stringify(next)),
   };

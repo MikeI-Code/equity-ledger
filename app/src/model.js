@@ -5,6 +5,7 @@ import { normalizeOcrText } from './ocrText.js';
 import { effectiveLedger, mergedName, META_TYPES } from './corrections.js';
 import { allocate, multiplyMoney, roundCents, roundTo, sumMoney } from './money.js';
 import { unusedReserve } from './reserve.js';
+import { mergeNotes } from './mergeUndo.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
 const roundDiff = (price) => roundTo(price, 10);
@@ -556,6 +557,12 @@ export function capTable(data, state) {
   return { rows: list, outstanding, optionsOut, poolAvailable, fullyDiluted, classTotals };
 }
 
+// Whoever paid anything, judged on the price and amount recorded rather than on a total rounded to the cent.
+const payingHolders = (state) => new Set([
+  ...state.certs.filter(c => c.price > 0 && c.shares > 0),
+  ...state.safes.filter(x => x.status === 'outstanding' && x.amount > 0),
+].map(x => x.holderId));
+
 // ---------- Financing round (pro forma) ----------
 // Pre-money is "fully diluted": it includes the pool top-up and converting SAFEs.
 // SAFE price = min(post-money cap / company capitalisation, round price × (1 - discount)), where
@@ -846,25 +853,34 @@ export function waterfall(data, state, exitValue) {
 
   // per holder
   const holders = {};
-  const add = (id, amt, kind) => {
+  const parts = new Map(); // by what was paid for: a class id, a SAFE, or common and options
+  const add = (id, amt, kind, source) => {
     const h = holders[id] || (holders[id] = { holderId: id, total: 0, parts: [] });
-    h.total += amt; h.parts.push({ kind, amount: amt });
+    const part = { kind, amount: amt };
+    h.total += amt; h.parts.push(part);
+    if (!parts.has(source)) parts.set(source, []);
+    parts.get(source).push(part);
   };
+  const paidFor = (source) => sumMoney((parts.get(source) || []).map(p => p.amount));
   for (const c of state.certs) {
     const cls = data.classes.find(x => x.id === c.classId);
-    if (cls.kind === 'common') add(c.holderId, c.shares * res.commonPer, cls.name);
+    if (cls.kind === 'common') add(c.holderId, c.shares * res.commonPer, cls.name, '__common');
     else {
       const clsShares = sharesByClass[cls.id] || 1;
-      add(c.holderId, (res.pay[cls.id] || 0) * c.shares / clsShares, cls.name + (res.convert[cls.id] ? ' (converted)' : ' (preference)'));
+      add(c.holderId, (res.pay[cls.id] || 0) * c.shares / clsShares, cls.name + (res.convert[cls.id] ? ' (converted)' : ' (preference)'), cls.id);
     }
   }
   const safePay = instr.filter(p => p.safe).map(p => ({ safe: p.safe, amount: res.pay[p.id] || 0, converted: !!res.convert[p.id], cashOut: p.owed, shares: p.asConv }));
-  for (const x of safePay) add(x.safe.holderId, x.amount, (x.safe.label || (x.safe.kind === 'note' ? 'Note' : 'SAFE')) + (x.converted ? ' (converted)' : x.safe.kind === 'note' ? ' (repaid)' : ' (cash-out)'));
-  for (const g of options) add(g.holderId, g.outstanding * (res.commonPer - g.strike), 'Options ' + g.label);
-  const classPay = prefs.map(p => ({ cls: p, amount: roundCents(res.pay[p.id] || 0), converted: !!res.convert[p.id] }));
-  for (const x of safePay) { x.amount = roundCents(x.amount); x.cashOut = roundCents(x.cashOut); }
+  for (const x of safePay) add(x.safe.holderId, x.amount, (x.safe.label || (x.safe.kind === 'note' ? 'Note' : 'SAFE')) + (x.converted ? ' (converted)' : x.safe.kind === 'note' ? ' (repaid)' : ' (cash-out)'), 'safe:' + x.safe.id);
+  for (const g of options) add(g.holderId, g.outstanding * (res.commonPer - g.strike), 'Options ' + g.label, '__common');
   roundPayouts(Object.values(holders));
-  return { commonPer: res.commonPer, classPay, safePay, commonPay: roundCents(res.pay.__common || 0), holders: Object.values(holders).sort((a, b) => b.total - a.total), optionsInMoney: options.length, unallocated: res.unallocated };
+  // by class and by SAFE are sums of what the holders get, so the two tables agree to the cent
+  const classPay = prefs.map(p => ({ cls: p, amount: paidFor(p.id), converted: !!res.convert[p.id] }));
+  for (const x of safePay) { x.amount = paidFor('safe:' + x.safe.id); x.cashOut = roundCents(x.cashOut); }
+  // common and options together, counting what option holders pay to exercise
+  const optionCash = options.reduce((a, g) => a + g.outstanding * g.strike, 0);
+  const commonPay = sumMoney([paidFor('__common'), optionCash]);
+  return { commonPer: res.commonPer, classPay, safePay, commonPay, holders: Object.values(holders).sort((a, b) => b.total - a.total), optionsInMoney: options.length, unallocated: res.unallocated };
 }
 
 // ---------- Common stock value estimate (probability-weighted scenarios) ----------
@@ -1108,7 +1124,8 @@ export function qsbsStatus(data, state, { grossAssets = 0, cCorp = true } = {}) 
 export function stakeholderRefs(data, id) {
   // Voided entries still name their holder in the history, so they count; a merged record's entries have moved.
   const entries = mergedName(data, id) ? effectiveLedger(data) : [...new Set([...effectiveLedger(data), ...data.ledger])];
-  return entries.filter(t => t.holderId === id || t.toHolderId === id).length
+  // by id: a corrected entry appears both as stored and as it reads now
+  return new Set(entries.filter(t => t.holderId === id || t.toHolderId === id).map(t => t.id ?? t)).size
     + (data.drafts || []).reduce((a, s) => a + s.rows.filter(r => r.holderId === id).length, 0)
     + (data.promised || []).filter(p => p.holderId === id).length;
 }
@@ -1153,7 +1170,8 @@ export function mergeStakeholders(data, keepId, dropId, { by = '', date = todayL
   const swap = (v) => v === dropId ? keepId : v;
   const merged = { ...keep };
   for (const k of ['email', 'title', 'employeeId', 'costCenter', 'address']) if (!merged[k] && drop[k]) merged[k] = drop[k];
-  const record = { id: uid('tx'), recorded: new Date().toISOString(), by, type: 'holder_merge', date, fromId: dropId, toId: keepId, fromName: drop.name, note: `${drop.name} merged into ${keep.name}` };
+  const record = { id: uid('tx'), recorded: new Date().toISOString(), by, type: 'holder_merge', date, fromId: dropId, toId: keepId, fromName: drop.name, note: `${drop.name} merged into ${keep.name}`,
+    ...mergeNotes(data, keep, drop, merged) };
   return {
     ...data,
     stakeholders: data.stakeholders.filter(s => s.id !== dropId).map(s => s.id === keepId ? merged : s),
@@ -1769,7 +1787,8 @@ export function capOverview(data, state) {
   const rounds = fundingRounds(data).filter(r => r.date <= state.asOf);
   const priced = rounds.filter(r => r.kind !== 'safe' && r.kind !== 'note');
   const last = priced[priced.length - 1];
-  const investors = ct.rows.filter(r => r.cash > 0).length;
+  const paid = payingHolders(state);
+  const investors = ct.rows.filter(r => paid.has(r.holderId)).length;
   const cash = sumMoney(rounds.map(r => r.cash));
   const lastPostAny = [...rounds].reverse().find(r => r.post > 0);
   return { investors, fullyDiluted: ct.fullyDiluted, cash, lastPrice: last ? last.price : 0, byPrice: last ? last.price * ct.fullyDiluted : 0, byValuation: lastPostAny ? lastPostAny.post : 0, lastRound: last || null };
@@ -1788,7 +1807,8 @@ export function classOwnership(data, state) {
 
 // Investors ranked by money paid in (shares bought plus outstanding SAFEs and notes).
 export function topInvestors(data, state, n = 5) {
-  return capTable(data, state).rows.filter(r => r.cash > 0).sort((a, b) => b.cash - a.cash || b.fd - a.fd).slice(0, n)
+  const paid = payingHolders(state);
+  return capTable(data, state).rows.filter(r => paid.has(r.holderId)).sort((a, b) => b.cash - a.cash || b.fd - a.fd).slice(0, n)
     .map(r => ({ holderId: r.holderId, cash: r.cash, fd: r.fd, pctFD: r.pctFD }));
 }
 

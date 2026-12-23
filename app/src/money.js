@@ -106,14 +106,16 @@ export function multiplyMoney(quantity, price) {
 
 /**
  * Adds amounts as they are recorded: each to the cent, then in whole cents, so the total always equals
- * the sum of the lines shown.
+ * the sum of the lines shown. A missing amount (null) counts as nothing and one typed as text is read as a
+ * number; anything unreadable makes the total unreadable, never just that one amount.
  * @param {Iterable<number>} amounts
  * @returns {number}
  */
 export function sumMoney(amounts) {
   let cents = 0n;
-  for (const amount of amounts) {
-    if (!Number.isFinite(amount)) return Number(amount);
+  for (const value of amounts) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return amount;
     cents += unitsAt(computed(amount), CENT_PLACES);
   }
   return toNumber(cents, CENT_PLACES);

@@ -7,7 +7,8 @@ import { equityStatementsDoc, statementBody } from './docs.js';
 
 // Equity statements: a plain statement for each person of what they hold, what has vested,
 // what it costs to exercise and what it's worth, ready to print or send.
-const slipUi = { exits: [25000000, 100000000, 500000000] };
+const DEFAULT_EXITS = [25000000, 100000000, 500000000];
+const slipUi = { exits: DEFAULT_EXITS };
 /** @typedef {import('./registry.js').AppEvent} AppEvent */
 
 /**
@@ -131,6 +132,9 @@ function onSlipChange(ctx, event) {
  */
 export function statementsFeature(ctx) {
   return {
+    reset: () => {
+      slipUi.exits = DEFAULT_EXITS;
+    },
     pages: { slips: () => slipsView(ctx) },
     nav: [{ group: 'Ownership', page: 'slips', label: 'Equity statements', after: 'employees' }],
     actions: {

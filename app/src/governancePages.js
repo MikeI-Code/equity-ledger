@@ -418,15 +418,23 @@ function onTemplateRemove(ctx, button) {
 }
 
 /**
+ * The consent as the company holds it now: the app may have reloaded its copy while a question was open.
+ * @param {PageContext} ctx
+ * @param {string | undefined} id
+ * @returns {Consent | undefined}
+ */
+const consentById = (ctx, id) => (ctx.data.consents || []).find((x) => x.id === id);
+
+/**
  * The buttons of one consent.
  * @param {PageContext} ctx
  * @param {HTMLElement} button
  */
 async function onConsentAct(ctx, button) {
-  const { data, render, save, sure, today } = ctx;
+  const { render, save, sure, today } = ctx;
   const act = button.dataset.act;
   if (act === 'cs-tpldel') return onTemplateRemove(ctx, button);
-  const c = (data.consents || []).find((x) => x.id === button.dataset.id);
+  const c = consentById(ctx, button.dataset.id);
   if (!c) return;
   if (act === 'cs-circ') {
     c.circulated = today();
@@ -434,7 +442,9 @@ async function onConsentAct(ctx, button) {
     render();
   } else if (act === 'cs-withdraw') {
     if (!(await sure('Withdraw this consent? Responses are kept on record.'))) return;
-    c.withdrawn = today();
+    const current = consentById(ctx, c.id);
+    if (!current) return;
+    current.withdrawn = today();
     save();
     render();
   } else if (act === 'cs-del') await onConsentDelete(ctx, c);
@@ -447,7 +457,7 @@ async function onConsentAct(ctx, button) {
  */
 async function onConsentDelete(ctx, c) {
   if (!(await ctx.sure('Delete this consent?'))) return;
-  ctx.data.consents = (ctx.data.consents || []).filter((x) => x !== c);
+  ctx.data.consents = (ctx.data.consents || []).filter((x) => x.id !== c.id);
   ctx.save();
   ctx.go('consents' + (c.body === 'board' ? '' : '?body=shareholder'));
 }

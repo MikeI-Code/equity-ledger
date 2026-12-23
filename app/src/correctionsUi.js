@@ -3,6 +3,8 @@
 // entry with a reason; the original stays in the list and in the entry's history.
 import { activeCorrections, entryHistory, isVoided, lastUndoable } from './corrections.js';
 import { previewEntries } from './ledgerCheck.js';
+import { unmerge } from './mergeUndo.js';
+import { conversionPartners } from './safePairs.js';
 import { uid, todayLocal } from './model.js';
 import { openModal, confirmDialog, promptDialog, closeOverlays, toast } from './ui.js';
 
@@ -81,12 +83,16 @@ const correction = (user, targetId, action, reason, entry) => ({
   ...(entry ? { entry } : {}), reason: reason.trim(),
 });
 
-// Voiding a stakeholder merge brings the merged record back, under its old id, so its entries have an owner again.
-/** @type {(data: Data, target: Entry) => Entry[]} */
-function revived(data, target) {
-  const present = data.stakeholders.some((/** @type {Entry} */ s) => s.id === target.fromId);
-  if (target.type !== 'holder_merge' || present) return data.stakeholders;
-  return [...data.stakeholders, { id: target.fromId, name: target.fromName, type: 'individual', relationship: '' }];
+/** What the person is told before an entry is removed. */
+/** @type {(data: Data, entry: Entry, together: string[]) => string} */
+function removalText(data, entry, together) {
+  const text = ['The entry stays in the history, marked as voided, and no longer counts.'];
+  if (together.length > 1) text.push('The SAFE conversion and the shares it issued are removed together.');
+  if (entry.type === 'holder_merge' && !entry.removed) {
+    text.push('Only the name of the merged record comes back: enter its email, address and other details again. Draft '
+      + 'rows and promises stay with the record that was kept.');
+  }
+  return text.join(' ');
 }
 
 /** @type {(ctx: Context, id: string, title: string) => Promise<void>} */
@@ -94,9 +100,11 @@ async function voidEntry(ctx, id, title) {
   const entryWith = (/** @type {Data} */ d) => (
     /** @type {Entry[]} */ (d.ledger).find((e) => e.id === id)
   );
-  if (!entryWith(ctx.data())) return;
+  const asked = entryWith(ctx.data());
+  if (!asked) return;
   const reason = await promptDialog(title, {
-    text: 'The entry stays in the history, marked as voided, and no longer counts.', label: 'Reason', required: true,
+    text: removalText(ctx.data(), asked, conversionPartners(ctx.data(), id)),
+    label: 'Reason', required: true,
     requiredMessage: 'Say why this entry is wrong.', confirmLabel: 'Remove entry',
   });
   if (reason === null) return;
@@ -104,17 +112,17 @@ async function voidEntry(ctx, id, title) {
   const data = ctx.data();
   const target = data && entryWith(data);
   if (!target) return;
-  const entry = correction(ctx.user(), id, 'void', reason);
-  const stakeholders = revived(data, target);
-  const problems = previewEntries({ ...data, stakeholders }, [entry]);
+  const entries = conversionPartners(data, id).map((x) => correction(ctx.user(), x, 'void', reason));
+  const restored = target.type === 'holder_merge' ? unmerge(data, target) : data;
+  const problems = previewEntries(restored, entries);
   if (problems.length) {
     await confirmDialog('Other entries depend on this one', {
       text: problems.map((p) => p.message).join(' ') + ' Correct or remove those first.', confirmLabel: 'OK',
     });
     return;
   }
-  data.stakeholders = stakeholders;
-  data.ledger.push(entry);
+  Object.assign(data, restored);
+  data.ledger.push(...entries);
   ctx.save();
   ctx.render();
 }
@@ -130,10 +138,16 @@ export async function undoLast(ctx) {
   return voidEntry(ctx, last.id, 'Undo the last recorded entry?');
 }
 
-/** @type {(entry: Entry) => string} */
-function replaceForm(entry) {
+/**
+ * The form that replaces values of an entry.
+ * @param {Entry} entry as it stands
+ * @returns {string} HTML
+ */
+export function replaceForm(entry) {
   const inputs = editable(entry).map(([key, label, type]) => {
-    const step = type === 'number' ? ' step="any" min="0"' : '';
+    // a plan reserve change is negative when shares leave the plan
+    const floor = entry.type === 'pool' && key === 'shares' ? '' : ' min="0"';
+    const step = type === 'number' ? ' step="any"' + floor : '';
     const value = esc(entry[key] ?? '');
     return `<label class="asof">${label} <input name="${key}" type="${type}"${step} value="${value}"></label>`;
   });

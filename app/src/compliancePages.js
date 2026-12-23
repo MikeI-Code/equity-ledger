@@ -24,15 +24,17 @@ import { FMV_TYPES, fmvDetail, fmvTypeLabel, recordFmv, valuationAlerts } from '
  * @typedef {import('./types.js').DerivedState} DerivedState
  */
 
-/** The figures typed into the compliance page. The tax year is also used by the Form 3921 statements. */
-export const comp = {
+const figures = () => ({
   volatility: 60,
   riskFree: 4,
   year: new Date().getFullYear() - 1,
   grossAssets: 0,
   cCorp: true,
   totalAssets: 0,
-};
+});
+
+/** The figures typed into the compliance page. The tax year is also used by the Form 3921 statements. */
+export const comp = figures();
 
 /** @type {(text: string) => string} */
 const cell = (text) => `<td class="r">${text}</td>`;
@@ -485,6 +487,9 @@ function onFigureChange(ctx, event) {
  */
 export function complianceFeature(ctx) {
   return {
+    reset: () => {
+      Object.assign(comp, figures());
+    },
     pages: { compliance: () => complianceView(ctx), deadlines: () => deadlinesView(ctx) },
     nav: [
       { group: 'Governance', page: 'compliance', label: 'Compliance & tax', after: null },
