@@ -117,7 +117,7 @@ function onSlipChange(ctx, event) {
   if (event.target.matches('[data-slip-holder]')) location.hash = withQuery('slips', { holder: event.target.value });
   if (form?.dataset.form === 'slip-exits') {
     const d = new FormData(/** @type {HTMLFormElement} */ (form));
-    slipUi.exits = slipUi.exits.map((v, i) => Math.max(0, +d.get('e' + i) || 0));
+    slipUi.exits = slipUi.exits.map((v, i) => Math.max(0, Number(d.get('e' + i)) || 0));
     keepFocus(render);
   }
 }
