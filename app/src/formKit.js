@@ -175,3 +175,47 @@ export async function record(ctx, submission, key, entries, done) {
   ctx.toast(done);
   return true;
 }
+
+/** What a preview was made for: it is out of date once the form or the ledger changes. */
+const previewKey = (/** @type {PageContext} */ ctx, /** @type {Values} */ values) => (
+  JSON.stringify([values, ctx.data.ledger.length])
+);
+
+/**
+ * The typed values, when the preview on screen is still the one for them.
+ * @param {PageContext} ctx
+ * @param {string} key
+ * @returns {Values | null}
+ */
+export function previewedValues(ctx, key) {
+  const draft = drafts.get(key);
+  return draft?.preview && draft.preview === previewKey(ctx, draft.values) ? draft.values : null;
+}
+
+/**
+ * The first press shows what would happen; a second press with nothing changed asks and records it.
+ * @param {PageContext} ctx
+ * @param {Submission} submission
+ * @param {string} key
+ * @param {{ build: (values: Values) => { entries: Record<string, unknown>[], problems: (string |
+ *   { message: string })[] }, question: (values: Values) => string, done: string }} action
+ * @returns {false}
+ */
+export function previewThenRecord(ctx, submission, key, { build, question, done }) {
+  const values = formValues(submission.form);
+  const first = build(values);
+  if (first.problems.length) return refuse(ctx, submission, key, first.problems);
+  if (drafts.get(key)?.preview !== previewKey(ctx, values)) {
+    keepDraft(key, values, { preview: previewKey(ctx, values) });
+    ctx.render();
+    return false;
+  }
+  void (async () => {
+    if (!await ctx.sure(question(values))) return;
+    // built again: the company may have been reloaded while the question was open
+    const { entries, problems } = build(values);
+    if (problems.length) refuse(ctx, submission, key, problems);
+    else await record(ctx, submission, key, entries, done);
+  })();
+  return false;
+}

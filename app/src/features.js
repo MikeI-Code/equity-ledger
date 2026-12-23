@@ -5,6 +5,7 @@
 import { complianceFeature } from './compliancePages.js';
 import { departureFeature } from './departurePages.js';
 import { documentFeature } from './documentPages.js';
+import { equityEventFeature } from './equityEventPages.js';
 import { governanceFeature } from './governancePages.js';
 import { reportFeature } from './reportPages.js';
 import { scenarioFeature } from './scenarioPages.js';
@@ -23,5 +24,6 @@ export function appFeatures(context) {
     scenarioFeature(context),
     reportFeature(context),
     departureFeature(context),
+    equityEventFeature(context),
   ];
 }

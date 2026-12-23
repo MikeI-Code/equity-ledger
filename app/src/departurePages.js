@@ -5,7 +5,8 @@ import { deriveState, TERMINATION_REASONS } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { planDeparture, reverseDeparture } from './departure.js';
 import {
-  checkbox, draftOf, forgetDrafts, formValues, input, keepDraft, problemBox, record, refuse, select, text,
+  checkbox, forgetDrafts, formValues, input, previewedValues, previewThenRecord, problemBox, record, refuse, select,
+  text,
 } from './formKit.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
@@ -36,11 +37,6 @@ const departureFrom = (/** @type {Values} */ values, /** @type {string} */ holde
   repurchase: !!text(values, 'repurchase'),
 });
 
-/** What a preview was made for: it is out of date once the form or the ledger changes. */
-const previewKey = (/** @type {PageContext} */ ctx, /** @type {Values} */ values) => (
-  JSON.stringify([values, ctx.data.ledger.length])
-);
-
 /** Why the form cannot be previewed, or ''. */
 function inputProblem(/** @type {ReturnType<typeof departureFrom>} */ departure) {
   if (!departure.date) return 'Enter the last day of service.';
@@ -60,9 +56,9 @@ function effectRows(/** @type {PageContext} */ ctx, /** @type {ReturnType<typeof
 }
 
 function previewHtml(/** @type {PageContext} */ ctx, /** @type {string} */ key, /** @type {string} */ holderId) {
-  const draft = draftOf(key);
-  if (!draft?.preview || draft.preview !== previewKey(ctx, draft.values)) return '';
-  const plan = planDeparture(ctx.data, departureFrom(draft.values, holderId));
+  const values = previewedValues(ctx, key);
+  if (!values) return '';
+  const plan = planDeparture(ctx.data, departureFrom(values, holderId));
   if (plan.problems.length) return '';
   return `<div class="scroll"><table><thead><tr><th>Award or shares</th><th>Kind</th><th class="r">Vested</th>`
     + `<th class="r">Unvested cancelled or bought back</th><th class="r">Held for a sale</th>`
@@ -133,42 +129,26 @@ function departureView(/** @type {PageContext} */ ctx) {
   <section class="card"><h2>Recorded departures</h2>${reverseRows(ctx)}</section>`;
 }
 
-/** First press shows the preview; a second press with nothing changed records it. */
-function saveDeparture(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
-  const holderId = submission.form.dataset.id || '';
-  const key = formKey(holderId);
-  const values = formValues(submission.form);
+/** What the form asks for, with the entries that would record it. */
+function departureBuilt(/** @type {PageContext} */ ctx, /** @type {Values} */ values,
+  /** @type {string} */ holderId) {
   const departure = departureFrom(values, holderId);
   const wrong = inputProblem(departure);
-  if (wrong) return refuse(ctx, submission, key, [wrong]);
+  if (wrong) return { entries: [], problems: [wrong] };
   const plan = planDeparture(ctx.data, departure);
-  if (plan.problems.length) return refuse(ctx, submission, key, plan.problems);
-  if (draftOf(key)?.preview !== previewKey(ctx, values)) {
-    keepDraft(key, values, { preview: previewKey(ctx, values) });
-    ctx.render();
-    return false;
-  }
-  void confirmDeparture(ctx, submission, key, departure);
-  return false;
+  return { entries: plan.entries.map((e) => ({ ...e, by: ctx.user.email })), problems: plan.problems };
 }
 
-/**
- * @param {PageContext} ctx
- * @param {Submission} submission
- * @param {string} key
- * @param {ReturnType<typeof departureFrom>} departure
- */
-async function confirmDeparture(ctx, submission, key, departure) {
-  const name = ctx.data.stakeholders.find((s) => s.id === departure.holderId)?.name || 'this person';
-  if (!await ctx.sure(`Record that ${name} left on ${departure.date}? Vesting stops on that date.`)) return;
-  // planned again: the company may have been reloaded while the question was open
-  const plan = planDeparture(ctx.data, departure);
-  if (plan.problems.length) {
-    refuse(ctx, submission, key, plan.problems);
-    return;
-  }
-  const entries = plan.entries.map((e) => ({ ...e, by: ctx.user.email }));
-  await record(ctx, submission, key, entries, 'Departure recorded.');
+function saveDeparture(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
+  const holderId = submission.form.dataset.id || '';
+  return previewThenRecord(ctx, submission, formKey(holderId), {
+    build: (values) => departureBuilt(ctx, values, holderId),
+    question: (values) => {
+      const name = ctx.data.stakeholders.find((s) => s.id === holderId)?.name || 'this person';
+      return `Record that ${name} left on ${text(values, 'date')}? Vesting stops on that date.`;
+    },
+    done: 'Departure recorded.',
+  });
 }
 
 function saveReversal(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
