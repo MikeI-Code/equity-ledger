@@ -267,9 +267,13 @@ function submitRole(/** @type {Submission} */ submission) {
   return false;
 }
 
-/** A change made from the role section: sent, then the list read again. */
+/**
+ * A change made from the role section: sent, then the list read again. `typed` is what the form held, shown again
+ * if the change is refused; a button has none.
+ */
 async function send(/** @type {string} */ key, /** @type {() => Promise<unknown>} */ task,
-  /** @type {string} */ done, /** @type {boolean} */ members = false) {
+  /** @type {string} */ done, /** @type {boolean} */ members = false,
+  /** @type {import('./formKit.js').Values} */ typed = {}) {
   await once(key, async () => {
     try {
       await task();
@@ -277,7 +281,7 @@ async function send(/** @type {string} */ key, /** @type {() => Promise<unknown>
       if (members) membersChanged();
       ctx.toast(done);
     } catch (e) {
-      keepDraft(key, {}, { problems: [failed(e).error] });
+      keepDraft(key, typed, { problems: [failed(e).error] });
     }
     await loadRoles();
   });
@@ -287,7 +291,7 @@ function assign(/** @type {Submission} */ submission) {
   const { userId, roleId } = filled(submission);
   if (!userId || !roleId) return refuse(ctx, submission, 'access-assign', ['Choose a member and a role.']);
   send('access-assign', () => request('PUT',
-    `/members/${encodeURIComponent(userId)}/access`, { roleId }), 'Role given.', true);
+    `/members/${encodeURIComponent(userId)}/access`, { roleId }), 'Role given.', true, formValues(submission.form));
   return false;
 }
 
@@ -298,7 +302,7 @@ function invite(/** @type {Submission} */ submission) {
     const at = state;
     const made = await request('POST', '/access-invites', { email, roleId });
     at.link = made.link || '';
-  }, 'Invitation link created.', true);
+  }, 'Invitation link created.', true, formValues(submission.form));
   return false;
 }
 
