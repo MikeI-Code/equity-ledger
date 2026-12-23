@@ -11,6 +11,8 @@ import { onEvent } from '../api/_lib/events.js';
 import { sweepAllDeadlines } from '../api/_lib/portal/requestRoutes.js';
 import { recordRequest } from './exerciseFlow.js';
 import { settingsFrom } from './exercisePages.js';
+import { currentQuote, submitExerciseForm } from './exercisePortal.js';
+import { awardRequestHtml, requestsHtml } from './exercisePortalView.js';
 import { cashOutBar, exerciseSettings, payoutPerUnit, paymentDeadline, taxEstimate } from './exerciseTerms.js';
 import { holderRoute } from '../server/public-portal.mjs';
 
@@ -360,4 +362,39 @@ assert(holderRoute('POST', '/requests/quote') && holderRoute('POST', '/requests/
     }
     assert(refused, 'refuses ' + JSON.stringify(wrong));
   }
+}
+
+// ---------- the holder's page ----------
+{
+  const t = await setup();
+  const award = { id: 'e1' };
+  let view = await t.me(t.ada);
+  const start = String(awardRequestHtml(view, award, null));
+  assert(/data-portal-form="exercise-quote"/.test(start) && /early exercise, up to 400/.test(start), 'the first form');
+  assert(awardRequestHtml({}, award, null) === null && requestsHtml({}) === null,
+    'a server without the records keeps the simple request');
+  const portal = {
+    api: async (/** @type {string} */ path, /** @type {any} */ body) => {
+      const out = await t.post(path, body, t.ada);
+      if (out.status !== 200) throw new Error(out.json.error.message);
+      return out.json;
+    },
+    sendFile: async () => ({ id: 'upl_none' }),
+  };
+  const said = await submitExerciseForm(portal, 'exercise-quote', { grant: 'e1' }, { shares: '40', early: 'on' });
+  const signing = String(awardRequestHtml(view, award, currentQuote()));
+  assert(said === '' && /Exercise agreement/.test(signing) && /83\(b\) election/.test(signing)
+    && /estimate, not tax advice/.test(signing) && /data-portal-form="exercise-sign"/.test(signing),
+  'the terms to sign, with the 83(b) deadline and a labelled estimate');
+  await submitExerciseForm(portal, 'exercise-sign', { grant: 'e1' }, { name: 'Ada Example' });
+  assert(currentQuote() === null, 'sent');
+  const { id } = (await t.list())[0];
+  await t.decide(id, { decision: 'approved' });
+  view = await t.me(t.ada);
+  const due = String(requestsHtml(view));
+  assert(due.includes(BANK) && /Pay \$40\.00 by 2027-01-02/.test(due) && /exercise-payment/.test(due),
+    'the amount, the deadline and the bank details');
+  await submitExerciseForm(portal, 'exercise-payment', { id }, { reference: 'W9', paidOn: '2026-12-23' });
+  assert(!String(requestsHtml(await t.me(t.ada))).includes(BANK), 'reported: the form goes away');
+  assert(await submitExerciseForm(portal, 'login', {}, {}) === null, 'other forms are not taken');
 }
