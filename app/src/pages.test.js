@@ -46,6 +46,7 @@ const PAGES = [
   'manage',
   'manage?tab=83b',
   'manage?tab=givenup',
+  'departure',
   'safes',
   'ledger',
   'raise',
@@ -116,6 +117,7 @@ function recordPages(data) {
   return [
     ...data.stakeholders.map((holder) => 'stakeholder/' + holder.id),
     ...grants.map((grant) => 'grant/' + grant.id),
+    ...data.stakeholders.map((holder) => 'departure?holder=' + holder.id),
     'ledger?sel=' + data.ledger[0].id,
     'stakeholders?sel=' + data.stakeholders[0].id,
   ];

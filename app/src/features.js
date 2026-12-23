@@ -3,6 +3,7 @@
 // The order matters where one navigation entry is placed after another.
 
 import { complianceFeature } from './compliancePages.js';
+import { departureFeature } from './departurePages.js';
 import { documentFeature } from './documentPages.js';
 import { governanceFeature } from './governancePages.js';
 import { reportFeature } from './reportPages.js';
@@ -21,5 +22,6 @@ export function appFeatures(context) {
     governanceFeature(context),
     scenarioFeature(context),
     reportFeature(context),
+    departureFeature(context),
   ];
 }

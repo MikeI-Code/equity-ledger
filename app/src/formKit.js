@@ -1,0 +1,177 @@
+// @ts-check
+// Shared pieces of the administrator forms: what was typed is kept while a form is refused or previewed, refusals are
+// shown beside the form, and a change the server turns down is taken back out of the open company.
+
+/** @typedef {import('./pageContext.js').PageContext} PageContext */
+/** @typedef {import('./registry.js').Submission} Submission */
+/** @typedef {Record<string, string | string[]>} Values */
+/** @typedef {{ values: Values, problems: string[], preview: string }} Draft */
+
+/** @type {Map<string, Draft>} */
+const drafts = new Map();
+
+/** The draft of a form, if anything typed in it is being kept. */
+export const draftOf = (/** @type {string} */ key) => drafts.get(key);
+export const forgetDraft = (/** @type {string} */ key) => drafts.delete(key);
+export const forgetDrafts = () => drafts.clear();
+
+/**
+ * @param {string} key
+ * @param {Values} values
+ * @param {{ problems?: string[], preview?: string }} [state]
+ */
+export function keepDraft(key, values, { problems = [], preview = '' } = {}) {
+  drafts.set(key, { values, problems, preview });
+}
+
+/**
+ * Everything a form holds; a name used by several controls gives a list.
+ * @param {HTMLFormElement} form
+ * @returns {Values}
+ */
+export function formValues(form) {
+  /** @type {Values} */
+  const values = {};
+  for (const [name, value] of new FormData(form)) {
+    const known = values[name];
+    values[name] = known === undefined ? String(value) : [...[known].flat(), String(value)];
+  }
+  return values;
+}
+
+/** One value of a form, trimmed. */
+export const text = (/** @type {Values} */ values, /** @type {string} */ name) => (
+  String([values[name] ?? ''].flat()[0]).trim()
+);
+/** All values of a name. */
+export const list = (/** @type {Values} */ values, /** @type {string} */ name) => (
+  values[name] === undefined ? [] : [values[name]].flat()
+);
+
+const CHARS = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export const escapeHtml = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g,
+  (c) => /** @type {Record<string, string>} */ (CHARS)[c]);
+
+const shown = (/** @type {string} */ key, /** @type {string} */ name, /** @type {unknown} */ initial) => {
+  const draft = drafts.get(key);
+  return draft ? text(draft.values, name) : String(initial ?? '');
+};
+const hint = (/** @type {string | undefined} */ words) => (words ? ` <span class="muted">(${words})</span>` : '');
+
+/**
+ * A labelled input that shows what was typed last.
+ * @param {string} key the form
+ * @param {string} name
+ * @param {string} label HTML
+ * @param {{ type?: string, value?: unknown, attrs?: string, hint?: string }} [options]
+ */
+export function input(key, name, label, { type = 'text', value = '', attrs = '', hint: words } = {}) {
+  return `<label>${label}${hint(words)}<input name="${escapeHtml(name)}" type="${type}" `
+    + `value="${escapeHtml(shown(key, name, value))}"${attrs ? ' ' + attrs : ''}></label>`;
+}
+
+/**
+ * @param {string} key
+ * @param {string} name
+ * @param {string} label HTML
+ * @param {[string, string][]} options value and words
+ * @param {{ value?: unknown, attrs?: string, hint?: string }} [settings]
+ */
+export function select(key, name, label, options, { value = '', attrs = '', hint: words } = {}) {
+  const chosen = shown(key, name, value);
+  const items = options.map(([v, words2]) => (
+    `<option value="${escapeHtml(v)}"${v === chosen ? ' selected' : ''}>${escapeHtml(words2)}</option>`
+  )).join('');
+  return `<label>${label}${hint(words)}<select name="${escapeHtml(name)}"${attrs ? ' ' + attrs : ''}>`
+    + `${items}</select></label>`;
+}
+
+/**
+ * @param {string} key
+ * @param {string} name
+ * @param {string} label HTML
+ * @param {{ checked?: boolean, value?: string }} [options]
+ */
+export function checkbox(key, name, label, { checked = false, value = 'on' } = {}) {
+  const draft = drafts.get(key);
+  const on = draft ? list(draft.values, name).includes(value) : checked;
+  return `<label class="check"><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(value)}"`
+    + `${on ? ' checked' : ''}> ${label}</label>`;
+}
+
+/** Why the form was refused, if it was. */
+export function problemBox(/** @type {string} */ key) {
+  const problems = drafts.get(key)?.problems || [];
+  return `<p class="error" role="alert" data-formerr>${problems.map(escapeHtml).join('<br>')}</p>`;
+}
+
+/**
+ * Keeps what was typed and says why it was not saved. A form in a dialog is not redrawn: that would close it.
+ * @param {PageContext} ctx
+ * @param {Submission} submission
+ * @param {string} key
+ * @param {(string | { message: string })[]} problems
+ * @returns {false} nothing was saved
+ */
+export function refuse(ctx, submission, key, problems) {
+  const messages = problems.map((p) => (typeof p === 'string' ? p : p.message));
+  keepDraft(key, formValues(submission.form), { problems: messages });
+  if (submission.form.closest?.('.overlay')) submission.error(messages.join(' '));
+  else ctx.render();
+  return false;
+}
+
+/**
+ * Makes a change to the open company and saves it. When the save is turned down the change is taken back, so that
+ * nothing unsaved stays on screen looking recorded.
+ * @param {PageContext} ctx
+ * @param {(data: import('./types.js').CompanyData) => () => void} change makes the change, returns how to undo it
+ * @returns {Promise<string[]>} why it was not saved; empty when it was
+ */
+export async function commit(ctx, change) {
+  const undo = change(ctx.data);
+  ctx.save();
+  await ctx.flush();
+  const status = ctx.syncStatus();
+  if (status.state !== 'refused' && status.state !== 'readonly') return [];
+  undo();
+  ctx.save();
+  const problems = /** @type {{ message: string }[]} */ (status.problems || []);
+  return problems.length ? problems.map((p) => p.message) : [status.message];
+}
+
+/**
+ * Appends ledger entries and saves them.
+ * @param {PageContext} ctx
+ * @param {Record<string, unknown>[]} entries
+ * @returns {Promise<string[]>} why they were not saved
+ */
+export const commitEntries = (ctx, entries) => commit(ctx, (data) => {
+  data.ledger.push(.../** @type {any[]} */ (entries));
+  const ids = new Set(entries.map((e) => e.id));
+  return () => {
+    for (let i = data.ledger.length - 1; i >= 0; i -= 1) {
+      if (ids.has(data.ledger[i].id)) data.ledger.splice(i, 1);
+    }
+  };
+});
+
+/**
+ * Commits, then either forgets the draft and says what happened, or shows the refusal.
+ * @param {PageContext} ctx
+ * @param {Submission} submission
+ * @param {string} key
+ * @param {Record<string, unknown>[]} entries
+ * @param {string} done what to say when it is saved
+ */
+export async function record(ctx, submission, key, entries, done) {
+  const problems = await commitEntries(ctx, entries);
+  if (problems.length) {
+    refuse(ctx, submission, key, problems);
+    return false;
+  }
+  forgetDraft(key);
+  ctx.render();
+  ctx.toast(done);
+  return true;
+}

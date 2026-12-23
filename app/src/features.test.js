@@ -20,7 +20,7 @@ const groups = Object.fromEntries(
     .map(([group, entries]) => [group, entries.map(([page, label]) => `${page}=${label}`).join('|')]),
 );
 
-// as main.js listed them before the features were moved out
+// as main.js listed them before the features were moved out, plus the pages added since
 assert.deepEqual(groups, {
   Overview: ['dashboard=Overview'].join('|'),
   Ownership: [
@@ -37,6 +37,7 @@ assert.deepEqual(groups, {
     'certificates=Share certificates',
     'grants=Grants & awards',
     'manage=Manage equity',
+    'departure=Person leaves',
     'safes=SAFEs & notes',
     'ledger=Transaction ledger',
   ].join('|'),

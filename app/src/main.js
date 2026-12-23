@@ -227,7 +227,7 @@ const NAV_GROUPS = [
 const features = createRegistry();
 const context = liveContext(() => ({
   data, user, ui, app, esc, num, money, price, pct, holderName, clsName, today, query, route, go, withQuery, render,
-  keepFocus, save, addTx, sure, alert, toast, kpi, emptyState, rowMenu, asOfBar, selAttrs, splitView, protectiveNote,
+  keepFocus, save, addTx, flush: storeFlush, syncStatus, sure, alert, toast, kpi, emptyState, rowMenu, asOfBar, selAttrs, splitView, protectiveNote,
   sigCell, sigFor, sigEnvs, sigWriter, menuFor, pillOf, signSendBtn, sigMenu, signaturesSection, showHtml, download,
   downloadRows, openDoc, drafts, DRAFT_STATUS, uploadInbox, uploadsSection,
   portalUploadsWaiting: () => waitingUploads(portalLoaded).length > 0,
@@ -1090,6 +1090,7 @@ function stakeholder(id) {
   const docBtns = (kind, list) => list.map(x => `<button class="btn small" data-act="doc" data-kind="${kind}" data-id="${x.id}">${esc(x.label)}</button>`).join(' ');
   return `<div class="head"><h1>${esc(s.name)}</h1>${asOfBar()}</div><p class="muted"><a href="#/stakeholders">‹ All stakeholders</a> · ${esc(s.relationship)} · ${esc(s.type)}${s.title ? ' · ' + esc(s.title) : ''}${s.email ? ' · ' + esc(s.email) : ''} · <span class="tag">${esc(access.label)}</span></p>
   <div class="kpis">${kpi('Shares held', num(certs.reduce((a, c) => a + c.shares, 0)))}${kpi('Options vested', num(grants.reduce((a, g) => a + g.vested, 0)))}${kpi('Options unvested', num(grants.reduce((a, g) => a + g.outstanding - Math.max(0, g.vested - g.exercised), 0)))}${kpi('Value at last preferred price', money(value))}</div>
+  ${grants.some(g => !g.terminatedOn && g.outstanding > 0) || certs.some(c => c.restricted && !c.restricted.terminatedOn) ? `<p><a href="#/departure?holder=${esc(s.id)}">Record that this person leaves</a></p>` : ''}
   <section class="card"><h2>Share certificates</h2>${certTable(certs)}</section>
   <section class="card"><h2>Option grants</h2>${grantTable(grants)}</section>
   ${safes.length ? `<section class="card"><h2>SAFEs &amp; notes</h2>${safeTable(safes)}</section>` : ''}
@@ -1241,7 +1242,7 @@ function grant(id) {
     ${sar ? `<label>Value per share <span class="muted">(blank uses the 409A value${f ? ', ' + price(f.value) : ''})</span><input name="fmv" type="number" step="any" min="0"></label><label>Paid in<select name="settleIn"><option value="cash" ${g.settleIn !== 'shares' ? 'selected' : ''}>Cash</option><option value="shares" ${g.settleIn === 'shares' ? 'selected' : ''}>Shares (net of the base price)</option></select></label><p class="muted">The holder gets the gain over the ${price(g.strike)} base price. Paid in shares, that is units × gain ÷ value, rounded down.</p>` : ''}
     <button class="btn primary" ${g.exercisable ? '' : 'disabled'}>${sar ? 'Pay out' : 'Exercise'}</button></form>`}`}
   <h2>Give up units</h2><form class="stack" data-form="forfeit" data-id="${g.id}"><p class="muted">The holder surrenders units they haven't exercised. They go back to the plan, unvested ones first.</p><label>Units<input name="shares" type="number" min="1" max="${g.outstanding}" value="${g.outstanding}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label><label>Reason<input name="reason" placeholder="optional"></label><button class="btn danger" ${g.outstanding > 0 ? '' : 'disabled'}>Give up</button></form>
-  ${t === 'WARRANT' ? '' : `<h2>Terminate service</h2><form class="stack" data-form="terminate" data-id="${g.id}"><p class="muted">Unvested units return to the plan; vested ones stay exercisable.${g.acceleration === 'double' ? ' This award has double-trigger acceleration: a termination without cause or for good reason near a sale vests it early, and before any sale the unvested units are held for the protection period.' : ''}</p><label>Termination date<input name="date" type="date" value="${ui.asOf}"></label><label>Reason<select name="reason">${Object.entries(TERMINATION_REASONS).map(([r, l]) => `<option value="${r}" ${r === 'other' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label><button class="btn danger" ${g.terminatedOn ? 'disabled' : ''}>Terminate</button></form>`}</section>
+  ${t === 'WARRANT' ? '' : `<h2>End of service</h2><p><a href="#/departure?holder=${esc(g.holderId)}">Record that ${holderName(g.holderId)} leaves</a>: all their awards at once, with a preview.</p>`}</section>
   ${holderSignatures(g.holderId, st.safes)}
   <section class="card"><h2>Vesting schedule</h2>${sched.length ? `<div class="scroll tall"><table><thead><tr><th>Date</th><th class="r">Vests</th><th class="r">Cumulative</th></tr></thead><tbody>${sched.map(r => `<tr class="${r.date <= ui.asOf ? 'past' : ''}"><td>${r.date}</td><td class="r">${num(r.shares)}</td><td class="r">${num(r.cumulative)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No vesting schedule: fully vested.</p>'}</section></div>`;
 }
@@ -2050,7 +2051,7 @@ function keepFocus(fn) {
 }
 
 // What the confirmation toast says after a form is saved; anything not listed says "Saved."
-const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', terminate: 'Termination recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
+const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
 const QUIET_FORMS = new Set(['sm-add', 'setup-parse']);
 app.addEventListener('submit', async (ev) => {
   const f = ev.target; const kind = f.dataset.form; if (!kind) return;
@@ -2232,7 +2233,6 @@ app.addEventListener('submit', async (ev) => {
     case 'e83-add': { if (!d.txId) return; const list = data.elections83b || (data.elections83b = []); if (!list.some(x => x.txId === d.txId)) list.push({ id: uid('e83'), txId: d.txId }); save(); break; }
     case 'sale-preview': { salePrev.cocDate = d.cocDate; salePrev.acquirerAssumes = !!d.assumes; if (d.holderId && d.tDate) salePrev.terminations.push({ holderId: d.holderId, date: d.tDate, reason: d.reason || 'other' }); render(); return; }
     case 'coc': if (!await sure('Record the sale of the company? Acceleration terms apply from this date.')) return; addTx({ type: 'change_of_control', date: d.date, note: d.note || '', acquirerAssumes: !!d.assumes }); break;
-    case 'terminate': if (!await sure('Terminate service for this grant?')) return; addTx({ type: 'terminate', date: d.date, grantId: f.dataset.id, reason: d.reason || 'other' }); break;
     case 'safe': {
       if (!d.holderId) return alert('Choose an investor.');
       const note = d.kind === 'note';

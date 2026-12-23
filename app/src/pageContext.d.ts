@@ -43,6 +43,9 @@ export interface PageContext {
   keepFocus(redraw: () => void): void;
 
   save(): void;
+  /** Sends the unsaved changes now. */
+  flush(): Promise<void>;
+  syncStatus(): { state: string, message: string, problems?: { message: string }[] };
   addTx(entry: Record<string, unknown>): void;
 
   sure(message: string, options?: object): Promise<boolean>;

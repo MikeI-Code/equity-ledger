@@ -1,0 +1,56 @@
+// @ts-check
+// node src/departurePages.test.js : the "Person leaves" page, from the form to the ledger and back.
+import assert from 'node:assert/strict';
+import { adminCompany, bootAdmin } from './testAdmin.js';
+import { deriveState } from './model.js';
+
+const before = adminCompany();
+const { app, show, html, ledger, accepted } = await bootAdmin(structuredClone(before));
+const outstanding = () => deriveState(app.data()).grants.find((g) => g.id === 'g1')?.outstanding;
+
+assert.match(show('departure'), /Person leaves/);
+const page = show('departure?holder=ada');
+assert.match(page, /data-form="departure" data-id="ada"/);
+assert.match(page, />Preview</);
+
+const count = ledger().length;
+const fields = { date: '2026-06-30', reason: 'resignation', exercisableUntil: '2026-01-01' };
+await app.submit({ form: 'departure', id: 'ada' }, fields);
+assert.equal(ledger().length, count, 'a refused departure records nothing');
+assert.match(html(), /before the departure/);
+assert.match(html(), /value="2026-06-30"/, 'what was typed is kept');
+
+const good = { date: '2026-06-30', reason: 'resignation', exercisableUntil: '' };
+await app.submit({ form: 'departure', id: 'ada' }, good);
+assert.equal(ledger().length, count, 'the first press only previews');
+assert.match(html(), /Record departure/);
+assert.match(html(), /G1/);
+
+await app.submit({ form: 'departure', id: 'ada' }, { ...good, date: '2026-07-01' });
+assert.equal(ledger().length, count, 'a changed form previews again');
+
+const kept = outstanding();
+await app.submit({ form: 'departure', id: 'ada' }, { ...good, date: '2026-07-01' });
+assert.equal(ledger().length, count + 1);
+const entry = ledger()[count];
+assert.equal(entry.type, 'terminate');
+assert.equal(entry.grantId, 'g1');
+assert.equal(entry.reason, 'resignation');
+assert.equal(entry.date, '2026-07-01');
+assert.equal(entry.by, 'ada@example.test');
+assert.ok(entry.departureId);
+accepted(before);
+assert.notEqual(outstanding(), kept);
+
+assert.match(show('departure'), /Reverse departure/);
+await app.submit({ form: 'departure-reverse', id: entry.departureId }, { why: '' });
+assert.equal(ledger().length, count + 1);
+assert.match(html(), /Say why/);
+await app.submit({ form: 'departure-reverse', id: entry.departureId }, { why: 'Recorded by mistake' });
+assert.equal(ledger().length, count + 2);
+assert.equal(ledger()[count + 1].action, 'void');
+assert.equal(outstanding(), kept, 'the award is back as it was');
+accepted(before);
+
+console.log('pass  person leaves screen');
+process.exit(0);
