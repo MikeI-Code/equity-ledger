@@ -2,7 +2,7 @@
 // node src/formKit.test.js : a change the server turns down is taken back and explained; typed values are kept.
 import assert from 'node:assert/strict';
 import {
-  commitEntries, draftOf, input, isBusy, keepDraft, once, problemBox, forgetDrafts,
+  commitEntries, draftOf, input, isBusy, keepDraft, once, problemBox, forgetDrafts, record, refuse,
 } from './formKit.js';
 
 const data = /** @type {any} */ ({ ledger: [{ id: 'old' }] });
@@ -34,6 +34,66 @@ const reread = /** @type {any} */ ({
 });
 assert.deepEqual(await commitEntries(reread, [{ id: 'late' }]), ['no']);
 assert.deepEqual(reread.data.ledger.map((/** @type {any} */ e) => e.id), ['old']);
+
+// a save that did not happen is not reported as one
+for (const state of ['conflict', 'error']) {
+  const company = /** @type {any} */ ({ ledger: [] });
+  let now = { state: 'saved', message: '' };
+  /** @type {string[]} */
+  const said = [];
+  const stuck = /** @type {any} */ ({
+    data: company, save: () => {}, render: () => {}, toast: (/** @type {string} */ t) => said.push(t),
+    flush: async () => {
+      now = { state, message: 'This company was changed elsewhere.' };
+    },
+    syncStatus: () => now,
+  });
+  const form = /** @type {any} */ ({ form: { closest: () => null }, error: () => {} });
+  const press = () => record(stuck, form, 'stuck', [{ id: 'e' + company.ledger.length }], 'Recorded.');
+  // formValues reads the form through FormData
+  const Native = globalThis.FormData;
+  globalThis.FormData = /** @type {any} */ (class {
+    *[Symbol.iterator]() {
+      yield ['name', 'kept'];
+    }
+  });
+  assert.equal(await press(), false, state);
+  assert.equal(await press(), false, state + ' again');
+  globalThis.FormData = Native;
+  assert.deepEqual(said, [], state + ': no success message');
+  assert.equal(company.ledger.length, 1, state + ': the change is kept for a retry, once');
+  assert.match(String(draftOf('stuck')?.problems), /changed elsewhere/);
+  forgetDrafts();
+}
+{
+  /** @type {string[]} */
+  const said = [];
+  const away = /** @type {any} */ ({
+    data: { ledger: [] }, save: () => {}, flush: async () => {}, render: () => {},
+    toast: (/** @type {string} */ t) => said.push(t), syncStatus: () => ({ state: 'offline', message: '' }),
+  });
+  assert.equal(await record(away, /** @type {any} */ ({}), 'away', [{ id: 'o' }], 'Recorded.'), true);
+  assert.match(said[0], /Not saved yet/);
+}
+
+// a dialog shows a refusal itself and leaves nothing behind for the page underneath
+{
+  const Native = globalThis.FormData;
+  globalThis.FormData = /** @type {any} */ (class {
+    *[Symbol.iterator]() {
+      yield ['shares', '999'];
+    }
+  });
+  let shown = '';
+  refuse(ctx, /** @type {any} */ ({
+    form: { closest: () => ({}) }, error: (/** @type {string} */ m) => {
+      shown = m;
+    },
+  }), 'dialog', ['Too many.']);
+  globalThis.FormData = Native;
+  assert.equal(shown, 'Too many.');
+  assert.equal(draftOf('dialog'), undefined);
+}
 
 let runs = 0;
 let release = () => {};

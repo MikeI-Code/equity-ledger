@@ -135,25 +135,49 @@ export function problemBox(/** @type {string} */ key) {
  */
 export function refuse(ctx, submission, key, problems) {
   const messages = problems.map((p) => (typeof p === 'string' ? p : p.message));
+  // a dialog shows its own error; a draft kept for it would turn up on the page underneath
+  if (submission.form.closest?.('.overlay')) {
+    submission.error(messages.join(' '));
+    return false;
+  }
   keepDraft(key, formValues(submission.form), { problems: messages });
-  if (submission.form.closest?.('.overlay')) submission.error(messages.join(' '));
-  else ctx.render();
+  ctx.render();
   return false;
 }
 
+/** Save states in which nothing gets written until the person does something about it. */
+const STUCK = ['conflict', 'error'];
+
+/**
+ * What to say after a change: when the server could not be reached it is still only in this tab.
+ * @param {PageContext} ctx
+ * @param {string} done what to say when it is saved
+ * @returns {string}
+ */
+export const savedWords = (ctx, done) => (ctx.syncStatus().state === 'offline'
+  ? 'Not saved yet. The change is kept in this tab and will be retried.' : done);
+
 /**
  * Makes a change to the open company and saves it. When the save is turned down the change is taken back, so that
- * nothing unsaved stays on screen looking recorded.
+ * nothing unsaved stays on screen looking recorded. After a conflict it stays, so that keeping this version saves it;
+ * no further change is made until that is settled, or pressing the button again would record it twice.
  * @param {PageContext} ctx
  * @param {(data: import('./types.js').CompanyData) => Undo} change makes the change, returns how to undo it. The
  *   undo is given the company as it is by then: the app may have read its copy again while the server answered.
  * @returns {Promise<string[]>} why it was not saved; empty when it was
  */
 export async function commit(ctx, change) {
+  const stuck = ctx.syncStatus();
+  if (STUCK.includes(stuck.state)) return [`Not saved. ${stuck.message}`];
   const undo = change(ctx.data);
   ctx.save();
   await ctx.flush();
   const status = ctx.syncStatus();
+  if (status.state === 'conflict') {
+    return [`${status.message} Your entry is not saved yet. If you keep your version it is saved with it, `
+      + 'so do not record it again.'];
+  }
+  if (status.state === 'error') return [`Not saved. ${status.message}`];
   if (status.state !== 'refused' && status.state !== 'readonly') return [];
   undo(ctx.data);
   ctx.save();
@@ -193,7 +217,7 @@ export async function record(ctx, submission, key, entries, done) {
   }
   forgetDraft(key);
   ctx.render();
-  ctx.toast(done);
+  ctx.toast(savedWords(ctx, done));
   return true;
 }
 

@@ -5,6 +5,7 @@ import { todayLocal, deriveState, capTable, vestingSchedule, vestedShares, addMo
 import { effectiveLedger } from './corrections.js';
 import { multiplyMoney, roundTo, sumMoney } from './money.js';
 import { personDetails, detailColumns } from './awardViews.js';
+import { asIssued } from './ocfEvents.js';
 
 const tagged = (data) => (data?.ledger || []).some((t) => t.tags?.length);
 const netColumns = (data) => ((data?.ledger || []).some((t) => t.method === 'net') ? [['withheld', 'Shares withheld'], ['issued', 'Shares issued']] : []);
@@ -44,8 +45,8 @@ export const REPORTS = [
       return [...effectiveLedger(data)].filter(t => inPeriod(t.date, o)).sort(byDate).map(t => {
         const c = t.certId ? h.cert(t.certId) : null; const g = t.grantId ? h.grant(t.grantId) : null;
         const holder = t.holderId || t.toHolderId || c?.holderId || g?.holderId;
-        const security = t.classId ? h.cls(t.classId) : c ? c.label : g ? g.label : t.poolId ? h.pool(t.poolId) : t.safeId ? (effectiveLedger(data).find(x => x.id === t.safeId)?.label || '') : t.label || '';
-        return { date: t.date, event: EVENT[t.type] || t.type, holder: holder ? h.name(holder) : '', security, shares: t.shares || t.units || '', ...(t.tags?.length ? { tags: t.tags.join(', ') } : {}), amount: t.amount || (t.shares && t.price ? multiplyMoney(t.shares, t.price) : ''), note: t.note || t.source || '' };
+        const security = t.classId === 'all' ? 'Every share class' : t.classId ? h.cls(t.classId) : c ? c.label : g ? g.label : t.poolId ? h.pool(t.poolId) : t.safeId ? (effectiveLedger(data).find(x => x.id === t.safeId)?.label || '') : t.label || '';
+        return { date: t.date, event: EVENT[t.type] || t.type, holder: holder ? h.name(holder) : '', security, shares: t.shares || t.units || '', ...(t.tags?.length ? { tags: t.tags.join(', ') } : {}), amount: t.amount || (t.shares && t.price ? multiplyMoney(t.shares, t.price) : ''), note: t.note || t.source || eventNote(t) };
       });
     },
   },
@@ -135,7 +136,8 @@ export const REPORTS = [
     columns: () => [['date', 'Date'], ['certificate', 'Certificate'], ['holder', 'Stakeholder'], ['class', 'Class'], ['shares', 'Shares'], ['price', 'Price per share'], ['amount', 'Amount'], ['source', 'Source']],
     rows(data, o) {
       const h = helpers(data);
-      return h.all.allCerts.filter(c => inPeriod(c.date, o) && !/^(transfer from|balance of)/.test(c.source)).sort(byDate).map(c => ({ date: c.date, certificate: c.label, holder: h.name(c.holderId), class: h.cls(c.classId), shares: c.shares, price: c.price, amount: multiplyMoney(c.shares, c.price), source: c.source }));
+      // the numbers of the day of issue: a later split changes what is held, not what was issued
+      return h.all.allCerts.filter(c => inPeriod(c.date, o) && !/^(transfer from|balance of)/.test(c.source)).sort(byDate).map(c => { const issued = asIssued(c); return { date: c.date, certificate: c.label, holder: h.name(c.holderId), class: h.cls(c.classId), shares: issued.shares, price: issued.price, amount: multiplyMoney(issued.shares, issued.price), source: c.source }; });
     },
   },
   {
@@ -193,7 +195,14 @@ export const REPORTS = [
   },
 ];
 
-const EVENT = { cash_out: 'Vested units cashed out', performance: 'Performance result', offer: 'Award offer updated', approval: 'Grant approved', correction: 'Entry corrected', holder_merge: 'Stakeholders merged', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service ended', safe: 'Convertible issued', safe_convert: 'Convertible converted' };
+/** What an event without a number of shares changed. */
+function eventNote(t) {
+  if (t.type === 'split') return `${t.numerator} for ${t.denominator}`;
+  if (t.type === 'reprice') return `New price ${t.strike}: ${t.reason}${t.approvalRef ? ` (approval ${t.approvalRef})` : ''}`;
+  return '';
+}
+
+export const EVENT = { split: 'Stock split', convert_class: 'Preferred shares converted', reprice: 'Exercise price changed', repurchase: 'Shares bought back', settle: 'Stock units settled', forfeit: 'Award given up', change_of_control: 'Sale of the company', safe_amend: 'Convertible terms changed', vesting_amend: 'Vesting terms recorded', cash_out: 'Vested units cashed out', performance: 'Performance result', offer: 'Award offer updated', approval: 'Grant approved', correction: 'Entry corrected', holder_merge: 'Stakeholders merged', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service ended', safe: 'Convertible issued', safe_convert: 'Convertible converted' };
 function monthKeys(o) { const n = Math.max(1, Math.min(36, +o.months || 12)); const out = []; let m = o.asOf.slice(0, 7); for (let i = 0; i < n; i++) { m = nextMonth(m); out.push(m); } return out; }
 function nextMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; }
 function prevMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; }

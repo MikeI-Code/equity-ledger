@@ -14,7 +14,9 @@ import {
   timeOnly, earnedBy, undecidedUnits,
 } from './awardEvents.js';
 import { expensedAwards, unvalued, reversedUnits } from './expense.js';
-import { OFFER_LABELS, offerLabel, awardChecks, awardDates, cashSettledFor } from './awardViews.js';
+import {
+  OFFER_LABELS, offerLabel, awardChecks, awardDates, cashSettledFor, paymentMismatches,
+} from './awardViews.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
 const roundDiff = (price) => roundTo(price, 10);
@@ -408,8 +410,8 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         if (!c || e.shares > c.shares) { note(e, 'transfer_over', e.shares - (c ? c.shares : 0)); break; }
         c.status = 'transferred';
         const cls = clsById[c.classId];
-        certs.push({ ...c, id: e.id, label: nextCert(cls, e.id), holderId: e.toHolderId, shares: e.shares, date: e.date, status: 'outstanding', source: 'transfer from ' + c.label, restricted: scaled(c, e.shares) });
-        if (c.shares > e.shares) certs.push({ ...c, id: e.id + '_r', label: nextCert(cls, e.id + '_r'), shares: c.shares - e.shares, date: e.date, status: 'outstanding', source: 'balance of ' + c.label, restricted: scaled(c, c.shares - e.shares) });
+        certs.push({ ...c, id: e.id, label: nextCert(cls, e.id), holderId: e.toHolderId, shares: e.shares, date: e.date, status: 'outstanding', source: 'transfer from ' + c.label, restricted: scaled(c, e.shares), heldSince: undefined, viaTransfer: true });
+        if (c.shares > e.shares) certs.push({ ...c, heldSince: c.heldSince || c.date, id: e.id + '_r', label: nextCert(cls, e.id + '_r'), shares: c.shares - e.shares, date: e.date, status: 'outstanding', source: 'balance of ' + c.label, restricted: scaled(c, c.shares - e.shares) });
         break;
       }
       case 'cancel_cert': {
@@ -689,7 +691,9 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     // a grant with an expiry date (warrants, or options with a shorter term) lapses after it
     if (g.expiresOn && g.expiresOn < asOf && (g.outstanding > 0 || g.windowLapsed)) {
       g.expired = true; g.lapsed = g.outstanding + (g.windowLapsed || 0);
-      const p = poolFor(pools, g); if (p) p.returned += g.outstanding;
+      // options left by someone who had gone are a lapse after leaving, which a plan with recycle off keeps
+      const p = poolFor(pools, g);
+      if (p && !(p.recycle === false && g.terminatedOn && g.terminatedOn <= g.expiresOn)) p.returned += g.outstanding;
       g.outstanding = 0; g.exercisable = 0;
     }
   }
@@ -1152,7 +1156,7 @@ export function healthChecks(data, state) {
     if (prefBefore.length && (g.originalStrike ?? g.strike) > Math.max(...prefBefore.map(c => c.price))) issues.push({ level: 'warning', text: `Grant ${g.label} has an exercise price above the latest preferred price; check it.` });
   }
   for (const g of state.grants) if (g.lateExercised) issues.push({ level: 'warning', text: `Grant ${g.label}: ${g.lateExercised.toLocaleString()} units were exercised after the exercise window closed on ${g.windowClosesOn}; check the departure date or record an extension.` });
-  issues.push(...awardChecks(state));
+  issues.push(...awardChecks(state), ...paymentMismatches(effectiveLedger(data), state));
   const twoYearsAgo = addMonths(state.asOf, -24);
   for (const s of state.safes) if (s.status === 'outstanding' && s.kind === 'note' && s.maturity && s.maturity < state.asOf) issues.push({ level: 'warning', text: `${s.label} passed its maturity date (${s.maturity}) without converting; agree an extension or repayment.` });
   for (const s of state.safes) if (s.status === 'outstanding' && s.kind !== 'note' && s.date < twoYearsAgo) issues.push({ level: 'info', text: `${s.label} has been outstanding for more than two years.` });
@@ -1350,13 +1354,15 @@ export function form3921(data, year) {
 export function qsbsStatus(data, state, { grossAssets = 0, cCorp = true } = {}) {
   const newRules = (d) => d > '2025-07-04';
   const assetLimit = (d) => newRules(d) ? 75000000 : 50000000;
-  return state.certs.filter(c => !String(c.source || '').startsWith('transfer')).map(c => {
-    const years = monthsBetween(c.date, state.asOf) / 12;
-    const nr = newRules(c.date);
+  // shares that came by transfer were not bought from the company, nor is what they later convert into
+  return state.certs.filter(c => !c.viaTransfer && !String(c.source || '').startsWith('transfer')).map(c => {
+    const since = c.heldSince || c.date; // a balance or converted certificate keeps the day the shares were acquired
+    const years = monthsBetween(since, state.asOf) / 12;
+    const nr = newRules(since);
     const pctExcluded = nr ? (years >= 5 ? 1 : years >= 4 ? 0.75 : years >= 3 ? 0.5 : 0) : (years >= 5 ? 1 : 0);
     const basis = c.shares * (c.price || 0);
-    const companyOk = cCorp && grossAssets <= assetLimit(c.date);
-    return { certId: c.id, label: c.label, holderId: c.holderId, date: c.date, years, pctExcluded: companyOk ? pctExcluded : 0, cap: Math.max(nr ? 15000000 : 10000000, 10 * basis), fullDate: addMonths(c.date, 60), companyOk };
+    const companyOk = cCorp && grossAssets <= assetLimit(since);
+    return { certId: c.id, label: c.label, holderId: c.holderId, date: since, years, pctExcluded: companyOk ? pctExcluded : 0, cap: Math.max(nr ? 15000000 : 10000000, 10 * basis), fullDate: addMonths(since, 60), companyOk };
   });
 }
 

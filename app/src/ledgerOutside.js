@@ -94,7 +94,9 @@ function recycleProblems(/** @type {Data} */ previous, /** @type {Data} */ next)
   });
   if (!changed.length) return [];
   const today = deriveState(/** @type {CompanyData} */ (previous), todayLocal());
-  return changed.filter((/** @type {Row} */ p) => today.grants.some((g) => g.poolId === p.id && g.windowLapsed))
+  // lapsed when a window closed, or at expiry after the holder had gone
+  const lapsed = (/** @type {Row} */ g) => g.windowLapsed || (g.expired && g.terminatedOn && g.lapsed);
+  return changed.filter((/** @type {Row} */ p) => today.grants.some((g) => g.poolId === p.id && lapsed(g)))
     .map((/** @type {Row} */ p) => problem('history_rewritten', `${p.name}: options have already lapsed under this `
       + 'plan, so whether lapsed options return to it cannot change. Adjust the reserve instead.'));
 }

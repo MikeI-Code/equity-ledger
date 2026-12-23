@@ -3,7 +3,8 @@
 import { uid } from './model.js';
 import { isExtra } from './fieldRules.js';
 import {
-  commit, draftOf, escapeHtml, forgetDraft, forgetDrafts, formValues, input, isBusy, once, problemBox, refuse, select,
+  commit, draftOf, escapeHtml, forgetDraft, forgetDrafts, formValues, input, isBusy, once, problemBox, refuse,
+  savedWords, select,
   text,
 } from './formKit.js';
 
@@ -113,7 +114,7 @@ function savePerson(/** @type {PageContext} */ ctx, /** @type {Submission} */ su
   void once(key, async () => {
     const refused = await saving;
     if (refused.length) refuse(ctx, submission, key, refused);
-    else ctx.toast(id ? 'Saved.' : 'Stakeholder added.');
+    else ctx.toast(savedWords(ctx, id ? 'Saved.' : 'Stakeholder added.'));
   });
   return false;
 }

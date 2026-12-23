@@ -1,12 +1,13 @@
 // @ts-check
 // Fixing a saved ledger entry from the screen: remove it (void) or replace some of its values. Both add a correction
 // entry with a reason; the original stays in the list and in the entry's history.
-import { activeCorrections, entryHistory, isVoided, lastUndoable } from './corrections.js';
+import { activeCorrections, effectiveLedger, entryHistory, isVoided, lastUndoable } from './corrections.js';
 import { previewEntries } from './ledgerCheck.js';
 import { unmerge } from './mergeUndo.js';
 import { conversionPartners } from './safePairs.js';
 import { departurePartners } from './departure.js';
-import { uid, todayLocal, awardTypeOf } from './model.js';
+import { uid, todayLocal, awardTypeOf, deriveState } from './model.js';
+import { paymentMismatches } from './awardViews.js';
 import { openModal, confirmDialog, promptDialog, closeOverlays, toast } from './ui.js';
 
 const CHARS = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -141,6 +142,8 @@ async function voidEntry(ctx, id, title) {
     });
     return;
   }
+  const warnings = paymentWarnings(data, entries);
+  if (warnings && !await paymentAccepted(warnings)) return;
   Object.assign(data, restored);
   data.ledger.push(...entries);
   ctx.save();
@@ -225,6 +228,26 @@ function partnerCorrections(ctx, id, next, reason) {
   });
 }
 
+/**
+ * Recorded payments that these entries would leave different from what the exercise now costs, in words.
+ * @param {any} data
+ * @param {Entry[]} entries
+ * @returns {string}
+ */
+function paymentWarnings(data, entries) {
+  const found = (/** @type {any} */ company) => (
+    paymentMismatches(effectiveLedger(company), deriveState(company, '9999-12-31'))
+  );
+  const known = new Set(found(data).map((m) => m.text));
+  return found({ ...data, ledger: [...data.ledger, ...entries] }).filter((m) => !known.has(m.text))
+    .map((m) => m.text).join(' ');
+}
+
+/** Asks before saving a change that leaves a recorded payment behind. */
+const paymentAccepted = (/** @type {string} */ warnings) => confirmDialog('A recorded payment will not match', {
+  text: warnings, confirmLabel: 'Save anyway',
+});
+
 /** @type {(ctx: Context, form: HTMLFormElement) => void} */
 function submitReplacement(ctx, form) {
   const data = ctx.data();
@@ -241,10 +264,15 @@ function submitReplacement(ctx, form) {
   const entries = [correction(ctx.user(), id, 'replace', reason, next), ...partnerCorrections(ctx, id, next, reason)];
   const problems = previewEntries(data, entries);
   if (problems.length) return say(problems.map((p) => p.message).join(' '));
-  data.ledger.push(...entries);
-  closeOverlays();
-  ctx.save();
-  return ctx.render();
+  const save = () => {
+    ctx.data().ledger.push(...entries); // read again: it may have been reloaded while the question was open
+    closeOverlays();
+    ctx.save();
+    ctx.render();
+  };
+  const warnings = paymentWarnings(data, entries);
+  if (!warnings) return save();
+  return void paymentAccepted(warnings).then((ok) => (ok ? save() : undefined));
 }
 
 /**

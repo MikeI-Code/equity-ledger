@@ -266,6 +266,24 @@ function repriceFields(/** @type {PageContext} */ ctx) {
   })}`;
 }
 
+/**
+ * A repricing in the history: the old and new price, why, and on what approval.
+ * @param {import('./types.js').CompanyData} data
+ * @param {Row} e the ledger entry
+ * @param {{ esc: (s: unknown) => string, price: (n: number) => string }} words
+ * @returns {string} HTML
+ */
+export function repriceDetail(data, e, { esc, price }) {
+  const grant = /** @type {Row[]} */ (data.ledger).find((x) => x.id === e.grantId);
+  const state = deriveState(data, '9999-12-31');
+  const held = [...state.grants, ...state.phantoms].find((g) => g.id === e.grantId);
+  // missing for a repricing since voided or replaced, which never took effect
+  const change = /** @type {Row[] | undefined} */ (/** @type {Row} */ (held || {}).strikeHistory)
+    ?.find((h) => h.id === e.id && h.to === e.strike);
+  return `${esc(grant?.label)}: ${change ? `${price(change.from)} to ` : 'to '}${price(e.strike)}. `
+    + `Reason: ${esc(e.reason)}${e.approvalRef ? `. Approval: ${esc(e.approvalRef)}` : ''}`;
+}
+
 // ---------- page ----------
 const ACTIONS = {
   split: {
@@ -287,7 +305,7 @@ const ACTIONS = {
 
 function eventsView(/** @type {PageContext} */ ctx) {
   const asked = ctx.query().get('tab') || 'split';
-  const tab = /** @type {keyof typeof ACTIONS} */ (asked in ACTIONS ? asked : 'split');
+  const tab = /** @type {keyof typeof ACTIONS} */ (Object.hasOwn(ACTIONS, asked) ? asked : 'split');
   const action = ACTIONS[tab];
   const fields = action.fields(ctx);
   const values = previewedValues(ctx, tab);

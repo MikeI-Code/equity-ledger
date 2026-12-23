@@ -7,6 +7,7 @@ import { checkSave } from './ledgerCheck.js';
 import { PLAN_AWARD_TYPES, planFieldProblem } from './fieldRules.js';
 import {
   checkbox, commit, draftOf, forgetDraft, forgetDrafts, formValues, input, isBusy, list, once, problemBox, refuse,
+  savedWords,
   select, text,
 } from './formKit.js';
 import { windowFields, windowFrom } from './windowFields.js';
@@ -99,7 +100,7 @@ function savePlan(/** @type {PageContext} */ ctx, /** @type {Submission} */ subm
     forgetDraft(key);
     ctx.go('plan/' + plan.id);
     ctx.render();
-    ctx.toast(entry ? 'Plan created.' : 'Plan saved.');
+    ctx.toast(savedWords(ctx, entry ? 'Plan created.' : 'Plan saved.'));
   });
   return false;
 }

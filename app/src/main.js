@@ -3,6 +3,7 @@ import './style.css';
 import { sharePrice } from './fmt.js';
 import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, describeAcceleration, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b, DATA_ROOM_PRESET } from './model.js';
 import { uid, deriveState, capTable, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, form3921, addMonths, conversionOf, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, deadlines, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS, promisedEquity, promisedSummary, isOpenPromise, checkPromise, promiseDraft } from './model.js';
+import { repriceDetail } from './equityEventPages.js';
 import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
 import { electionDoc, electionDiffers, electionSteps } from './election83b.js';
@@ -1388,7 +1389,7 @@ function txDetail(t) {
     case 'correction': return correctionDetail(data, t, txDetail);
     case 'split': return `${t.numerator} for ${t.denominator}, ${t.classId === 'all' ? 'all classes' : clsName(t.classId)}`;
     case 'convert_class': return `${num(t.shares)} preferred shares into ${clsName(t.toClassId)}`;
-    case 'reprice': return `${esc(data.ledger.find(x => x.id === t.grantId)?.label)} to ${price(t.strike)}`;
+    case 'reprice': return repriceDetail(data, t, { esc, price });
     case 'cash_out': return `${num(t.units)} units of ${grantName(t)} for ${money(t.amount, 2)}`;
     case 'performance': return `${grantName(t)}: ${esc(t.pct)}% of a condition earned`;
     case 'offer': return `${grantName(t)}: ${esc(t.status)}`;

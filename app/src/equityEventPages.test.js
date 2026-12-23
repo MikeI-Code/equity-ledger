@@ -82,5 +82,12 @@ assert.deepEqual(
 assert.equal(grant().strike, 4);
 accepted(before);
 
+// the repricing in the history says what changed, why and on what approval
+const history = show('ledger?sel=' + ledger()[count].id);
+assert.match(history, /\$1\.00 to \$4\.00\. Reason: Fell under water\. Approval: Minutes 7/);
+
+// a name from the address bar that is not a tab shows the first one
+assert.match(show('equity-events?tab=toString'), /data-form="stock-split"/);
+
 console.log('pass  split, conversion and repricing screens');
 process.exit(0);

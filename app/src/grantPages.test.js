@@ -42,6 +42,12 @@ accepted(before);
 
 // ---------- grant form ----------
 const withPlan = app.data();
+// the plan's template brings its acceleration to the form as it is first drawn, not only after picking the plan again
+const doubled = structuredClone(withPlan);
+doubled.vestingTemplates.find((/** @type {any} */ t) => t.id === template.id).acceleration = 'double';
+app.load(doubled);
+assert.match(show('grants'), /<option value="double" selected>/);
+app.load(withPlan);
 let page = show('grants');
 assert.match(page, /name="window_default" type="text" value="180"/, 'the form starts from the plan');
 assert.match(page, new RegExp(`name="months" type="number" value="${template.months}"`));

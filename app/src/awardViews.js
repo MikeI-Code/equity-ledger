@@ -1,6 +1,7 @@
 // @ts-check
 // How offers, performance conditions, phantom units and the newer details of people appear on pages and in reports.
-// This module imports nothing, so model.js, the reports and the printed documents can all use it.
+// This module imports only money.js, so model.js, the reports and the printed documents can all use it.
+import { multiplyMoney } from './money.js';
 
 /** @typedef {Record<string, any>} Row */
 
@@ -41,6 +42,26 @@ export function awardChecks(state) {
       text: `Grant ${g.label}: no result is recorded for "${c.name}", due ${c.due}.`,
     })));
   return [...unapproved, ...overdue];
+}
+
+/**
+ * Exercises whose recorded payment is no longer the units times the price in force, as after a repricing or the
+ * correction of one. The payment stays as recorded.
+ * @param {Row[]} entries the ledger as it reads now
+ * @param {Row} state
+ * @returns {{ id: string, level: 'warning', text: string }[]}
+ */
+export function paymentMismatches(entries, state) {
+  const paid = new Map(entries.filter((e) => e.type === 'exercise' && e.payment?.amount != null)
+    .map((e) => [e.id, Number(e.payment.amount)]));
+  const cost = (/** @type {Row} */ x) => multiplyMoney(x.units, x.strike);
+  return state.exercises.filter((/** @type {Row} */ x) => x.method !== 'net' && paid.has(x.id)
+    && Math.abs(Number(paid.get(x.id)) - cost(x)) > 0.005).map((/** @type {Row} */ x) => ({
+    id: x.id,
+    level: /** @type {const} */ ('warning'),
+    text: `The exercise dated ${x.date} records a payment of ${Number(paid.get(x.id)).toFixed(2)}, `
+      + `but ${x.units} units at the price in force come to ${cost(x).toFixed(2)}. Check the payment.`,
+  }));
 }
 
 /**

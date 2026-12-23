@@ -86,9 +86,10 @@ function fmvLine(/** @type {PageContext} */ ctx) {
   return `<p class="muted">${value} Options and SARs can't be granted below it without a typed reason.</p>`;
 }
 
-function accelerationFields() {
+/** @param {string} [chosen] the acceleration the plan's vesting template starts with */
+function accelerationFields(chosen) {
   const options = /** @type {[string, string][]} */ (Object.entries(ACCELERATION));
-  return `${select(KEY, 'acceleration', 'Acceleration', options, { value: 'none' })}
+  return `${select(KEY, 'acceleration', 'Acceleration', options, { value: chosen || 'none' })}
     ${input(KEY, 'accelPct', 'Accelerated share', {
     type: 'number', value: 100, attrs: 'min="1" max="100"', hint: '% of unvested, if acceleration applies',
   })}
@@ -139,7 +140,7 @@ export function grantCard(ctx) {
     ${input(KEY, 'vestStart', 'Vesting start', { type: 'date', value: ctx.today() })}
     ${number('months', 'Vesting months', 'min="0"')}${number('cliffMonths', 'Cliff months', 'min="0"')}
     ${number('every', 'Vest every (months)', 'min="1"')}
-    ${accelerationFields()}
+    ${accelerationFields(value('acceleration'))}
     ${input(KEY, 'expiresOn', 'Expiry date', { type: 'date', hint: 'optional; warrants and short-term awards' })}
     ${select(KEY, 'settleIn', 'SARs are paid in', [['cash', 'Cash'], ['shares', 'Shares (net of the base price)']])}
     ${checkbox(KEY, 'noVesting', 'Fully vested at grant (no vesting schedule)')}

@@ -37,7 +37,7 @@ const SECURITIES = { cert: 'certificate', grant: 'grant', safe: 'SAFE or note' }
  *   add: (key: string, p: Problem, amount?: number) => void }} Findings */
 /**
  * @typedef {{ data: Data, state: State, days: import('./ledgerLimits.js').DayTotals[],
- *   clipped: import('./types.js').ReplayProblem[], dates?: Map<string, string> }} Replay
+ *   clipped: import('./types.js').ReplayProblem[], entries?: Map<unknown, Entry> }} Replay
  */
 
 /** @type {(code: string, message: string, entryId?: unknown) => Problem} */
@@ -350,8 +350,11 @@ function replayAll(data) {
 function clippedFindings(/** @type {Replay} */ r) {
   const out = found();
   for (const c of r.clipped) {
-    const entry = { date: r.dates?.get(c.entryId) || '' };
-    out.add(`${c.code}:${c.entryId}`, problem(c.code, CLIPPED[c.code](c.amount, entry), c.entryId), c.amount);
+    const e = r.entries?.get(c.entryId);
+    const entry = { date: String(e?.date || '') };
+    // the date and security are part of the key: a correction that moves a fault elsewhere makes a new one
+    const key = `${c.code}:${c.entryId}:${e?.grantId || e?.certId || e?.safeId || ''}:${entry.date}`;
+    out.add(key, problem(c.code, CLIPPED[c.code](c.amount, entry), c.entryId), c.amount);
   }
   return out;
 }
@@ -370,11 +373,44 @@ function ruleProblems(previous, next) {
     return [problem('unreadable', 'The company could not be calculated from these records.')];
   }
   if (!before) return references;
-  const datesOf = (/** @type {Data} */ data) => new Map(effectiveLedger(data).map((e) => [e.id, e.date]));
-  before.dates = datesOf(previous);
-  after.dates = datesOf(next);
-  return [...references, ...introduced(clippedFindings(before), clippedFindings(after)),
-    ...limitProblems(before, after)];
+  const entriesOf = (/** @type {Data} */ data) => new Map(effectiveLedger(data).map((e) => [e.id, e]));
+  before.entries = entriesOf(previous);
+  after.entries = entriesOf(next);
+  const clipped = introduced(clippedFindings(before), clippedFindings(after));
+  // only what the replay could not see for itself, so that one departure is not refused twice
+  const reopened = clipped.some((p) => p.code === 'terminate_again')
+    ? [] : reopenedProblems(previous, next, { before: before.state, after: after.state });
+  return [...references, ...clipped, ...reopened, ...limitProblems(before, after)];
+}
+
+/** The last day an award can be exercised, as far as its departure and expiry say. */
+const lastDayOf = (/** @type {{ windowClosesOn?: string, expiresOn?: string }} */ g) => (
+  g.windowClosesOn || g.expiresOn || END
+);
+
+/**
+ * A second departure must not reopen a window, however it is dated. One dated before the saved departure is replayed
+ * first, and the saved one (naming the holder, not the grant) then passes the award by without noting anything.
+ * @param {any} previous
+ * @param {any} next
+ * @param {{ before: any, after: any }} states
+ * @returns {any[]}
+ */
+function reopenedProblems(previous, next, { before, after }) {
+  const added = next.ledger.slice(previous.ledger.length).filter((/** @type {any} */ e) => e.type === 'terminate');
+  if (!added.length || !before.grants.some((/** @type {any} */ g) => g.terminatedOn)) return [];
+  const ids = new Set(added.map((/** @type {any} */ e) => e.id));
+  // what the save says without its new departures, corrections included
+  const rest = next.ledger.filter((/** @type {any} */ e) => !ids.has(e.id));
+  const without = replay({ ...next, ledger: rest }, END);
+  const now = new Map(after.grants.map((/** @type {any} */ g) => [g.id, g]));
+  const reopened = without.grants.find((/** @type {any} */ g) => (
+    g.terminatedOn && lastDayOf(now.get(g.id) || g) > lastDayOf(g)
+  ));
+  if (!reopened) return [];
+  const about = (/** @type {any} */ e) => e.grantId === reopened.id || e.holderId === reopened.holderId;
+  const entry = added.find(about) || added[0];
+  return [problem('terminate_again', CLIPPED.terminate_again(1, { date: String(entry.date) }), entry.id)];
 }
 
 // ---------- entry points ----------

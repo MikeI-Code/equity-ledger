@@ -65,6 +65,12 @@ assert(codes(gone, tx('f', 'forfeit', '2025-05-01', { grantId: 'g', shares: 10 }
   'lapsed units cannot be given up again');
 assert(codes(gone, tx('t2', 'terminate', '2025-06-01', { grantId: 'g' })) === 'terminate_again',
   'a second departure does not reopen the window');
+// dated before the saved departure, it is replayed first and the saved one passes the award by
+const byHolder = withEntries(base, [tx('t', 'terminate', '2025-01-01', { holderId: 'ada', reason: 'resignation' })]);
+assert(codes(byHolder, tx('t2', 'terminate', '2024-12-15', { grantId: 'g', exercisableUntil: '2027-01-01' }))
+  === 'terminate_again', 'nor one dated earlier');
+assert(codes(byHolder, tx('t3', 'terminate', '2025-02-01', { grantId: 'g', reason: 'sacked' }))
+  .includes('bad_value'), 'a reason the replay does not know is refused');
 assert(codes(base, left({ exercisableUntil: '2024-12-31' })) === 'bad_value', 'not before the departure');
 assert(codes(withEntries(base, [exercise('2025-05-01', 100)]), left()) === 'exercise_window',
   'a departure that would make a saved exercise late is a conflict');

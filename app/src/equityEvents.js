@@ -186,7 +186,7 @@ export function applyReprice(entry, g) {
   if (!g || g.awardType === 'RSU' || !(g.shares - g.exercised - g.cancelled > 0)) return false;
   if (g.expiresOn && entry.date > g.expiresOn) return false;
   g.originalStrike ??= g.strike;
-  g.strikeHistory = [...(g.strikeHistory || []), { date: entry.date, from: g.strike, to: +entry.strike }];
+  g.strikeHistory = [...(g.strikeHistory || []), { id: entry.id, date: entry.date, from: g.strike, to: +entry.strike }];
   g.strike = +entry.strike;
   return true;
 }
@@ -209,11 +209,14 @@ export function convertCertificate(entry, { cert, from, to, number }) {
   const certs = /** @type {Row[]} */ ([{
     id: entry.id, label: number(to, entry.id), holderId: cert.holderId, classId: to.id, shares: made, price,
     date: entry.date, status: 'outstanding', source: 'conversion of ' + cert.label, poolId: cert.poolId,
+    // converted stock carries the earlier holding period over (QSBS)
+    heldSince: cert.heldSince || cert.date, ...(cert.viaTransfer ? { viaTransfer: true } : {}),
   }]);
   if (cert.shares > n) {
     certs.push({
       ...cert, id: entry.id + '_r', label: number(from, entry.id + '_r'), shares: cert.shares - n,
       date: entry.date, status: 'outstanding', source: 'balance of ' + cert.label,
+      heldSince: cert.heldSince || cert.date,
     });
   }
   return certs;
