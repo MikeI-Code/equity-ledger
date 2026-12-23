@@ -11,6 +11,7 @@ import { equityEventFeature } from './equityEventPages.js';
 import { governanceFeature } from './governancePages.js';
 import { grantFeature } from './grantPages.js';
 import { personFeature } from './personPages.js';
+import { expenseFeature } from './expensePages.js';
 import { planFeature } from './planPages.js';
 import { proFormaFeature } from './proFormaPages.js';
 import { reportFeature } from './reportPages.js';
@@ -39,5 +40,6 @@ export function appFeatures(context) {
     tagFeature(context),
     antiDilutionFeature(context),
     proFormaFeature(context),
+    expenseFeature(context),
   ];
 }

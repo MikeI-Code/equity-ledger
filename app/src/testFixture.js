@@ -87,6 +87,11 @@ export function richCompany() {
     },
   ];
   data.proFormas = [{ id: 'pf_1', name: 'Convert all', date: '2026-12-01', created, convert: {}, exercise: {} }];
+  data.expenseReports = [{
+    id: 'exp_1', name: 'Expense 2026', standard: 'asc718', from: '2026-01-01', to: '2026-12-31',
+    granularity: 'quarter', attribution: 'straight', forfeiture: 'actual', forfeitureRate: 0, volatility: 60,
+    riskFree: 4, dividendYield: 0, created,
+  }];
   data.customReports = [
     { id: 'rep_1', base: 'captable-summary', name: 'People', opts: { from: '', to: '', months: 12, columns: [] } },
     {

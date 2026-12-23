@@ -792,6 +792,85 @@ export interface ProForma {
   exercise: Record<string, { units?: number; net?: boolean }>;
 }
 
+/** The inputs behind one award's fair value, kept with the report. Rates are percentages. */
+export interface ExpenseAssumption {
+  method: 'black_scholes' | 'intrinsic' | 'entered';
+  /** Value per share on the grant date, in the shares of that day. */
+  price: number | null;
+  volatility: number;
+  riskFree: number;
+  dividendYield: number;
+  /** Expected term in years. */
+  term: number;
+  /** Fair value per unit when the method is 'entered'. */
+  fairValue?: number | null;
+  /** Fair value per unit of the part that vests on a market condition. */
+  marketValue?: number | null;
+  /** Where the value came from. */
+  source: string;
+  reviewed: boolean;
+  /** A warrant issued for services. */
+  include?: boolean;
+}
+
+/** An award as the expense reports read it, in the units of its grant day. */
+export interface ExpenseAward {
+  id: string;
+  label: string;
+  holderId: string;
+  type: AwardType;
+  date: Day;
+  start: Day;
+  shares: number;
+  strike: number;
+  expires: Day;
+  classId?: string;
+  excluded: '' | 'cash_settled' | 'warrant';
+  tranches: { date: Day; units: number }[];
+  conditions: { id: string; name: string; kind: PerformanceCondition['kind']; due: Day; units: number }[];
+  events: Record<string, any>[];
+  /** How many units of a later day one unit of the grant day has become. */
+  factor: (date: Day) => number;
+}
+
+export interface ExpenseLock {
+  id: string;
+  through: Day;
+  lockedOn: Day;
+  by: string;
+  periods: { key: string; from: Day; to: Day;
+    rows: { id: string; costCentre: string; amount: number; prior: number }[] }[];
+  awards: Record<string, { label: string; holderId: string; type: AwardType; costCentre: string; cumulative: number }>;
+  /** Cost before the report's first day, kept by the first lock. */
+  opening: Record<string, number>;
+  policy: Record<string, unknown>;
+  assumptions: Record<string, ExpenseAssumption>;
+}
+
+export interface ExpenseReport {
+  id: string;
+  name: string;
+  standard: 'asc718' | 'ifrs2';
+  from: Day;
+  to: Day;
+  granularity: 'month' | 'quarter' | 'year';
+  attribution: 'straight' | 'graded';
+  forfeiture: 'actual' | 'estimate';
+  /** Yearly, as a percentage. */
+  forfeitureRate: number;
+  volatility: number;
+  riskFree: number;
+  dividendYield: number;
+  assumptions?: Record<string, ExpenseAssumption>;
+  /** Performance assessments by 'grantId:conditionId'. */
+  probability?: Record<string, { date: Day; probable: boolean; pct: number }[]>;
+  /** How a forfeit entry is treated; 'cancellation' when absent. */
+  treatments?: Record<string, 'forfeiture' | 'cancellation'>;
+  locks?: ExpenseLock[];
+  created?: Instant;
+  by?: string;
+}
+
 /** A customised ready-made report (base and opts) or a report-builder definition (source and columns). */
 export interface SavedReport {
   id: string;
@@ -890,6 +969,7 @@ export interface CompanyData {
   consentSetup?: ConsentSetup;
   scenarios?: Scenario[];
   proFormas?: ProForma[];
+  expenseReports?: ExpenseReport[];
   customReports?: SavedReport[];
   documents?: SavedDocument[];
   tasks?: Task[];

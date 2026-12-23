@@ -11,6 +11,7 @@ import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledge
 import { limitProblems, recordDays } from './ledgerLimits.js';
 import { outsideProblems } from './ledgerOutside.js';
 import { conversionProblems } from './safePairs.js';
+import { lockProblems } from './expenseLocks.js';
 import { awardProblems } from './ledgerAwards.js';
 import { conditionsFit, isConditions } from './fieldRules.js';
 import { multiplyMoney } from './money.js';
@@ -371,7 +372,7 @@ function ruleProblems(previous, next) {
   const references = [
     ...introduced(referenceProblems(previous, before?.state), referenceProblems(next, after?.state)),
     ...outsideProblems(previous, next, before?.state), ...conversionProblems(previous, next),
-    ...awardProblems(previous, next),
+    ...awardProblems(previous, next), ...lockProblems(previous, next),
   ];
   if (!after) {
     if (references.length || !before) return references;
