@@ -79,14 +79,16 @@ function revived(data, target) {
 }
 
 async function voidEntry(ctx, id, title) {
-  const data = ctx.data();
-  const target = data.ledger.find((e) => e.id === id);
-  if (!target) return;
+  if (!ctx.data().ledger.some((e) => e.id === id)) return;
   const reason = await promptDialog(title, {
     text: 'The entry stays in the history, marked as voided, and no longer counts.', label: 'Reason', required: true,
     requiredMessage: 'Say why this entry is wrong.', confirmLabel: 'Remove entry',
   });
   if (reason === null) return;
+  // read again: the app may have reloaded its copy while the dialog was open
+  const data = ctx.data();
+  const target = data?.ledger.find((e) => e.id === id);
+  if (!target) return;
   const entry = correction(ctx.user(), id, 'void', reason);
   const stakeholders = revived(data, target);
   const problems = previewEntries({ ...data, stakeholders }, [entry]);

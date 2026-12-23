@@ -156,6 +156,19 @@ export function applyReadOnly(root) {
 }
 
 // ---------- save status bar ----------
+async function keepChanges(render) {
+  const ok = await confirmDialog('Keep your changes?', {
+    text: 'Your changes are added on top of the version saved elsewhere. Nothing already recorded there is removed.',
+    confirmLabel: 'Keep mine',
+  });
+  if (ok) store.keepMine().then(render).catch((e) => alert(e.message));
+}
+async function discardChanges(render) {
+  const ok = await confirmDialog('Discard unsaved changes?', {
+    text: 'The last saved version is loaded again.', confirmLabel: 'Discard', danger: true,
+  });
+  if (ok) store.reloadCompany().then(render).catch((e) => alert(e.message));
+}
 export function installSyncBar(render) {
   let bar = document.getElementById('syncbar');
   if (!bar) { bar = document.createElement('div'); bar.id = 'syncbar'; bar.setAttribute('role', 'status'); document.body.appendChild(bar); }
@@ -169,8 +182,8 @@ export function installSyncBar(render) {
   bar.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-sync]'); if (!b) return;
     if (b.dataset.sync === 'reload') store.reloadCompany().then(render).catch(e => alert(e.message));
-    else if (b.dataset.sync === 'mine') confirmDialog('Keep your changes?', { text: 'Your changes are added on top of the version saved elsewhere. Nothing already recorded there is removed.', confirmLabel: 'Keep mine' }).then(ok => ok && store.keepMine().then(render)).catch(e => alert(e.message));
-    else if (b.dataset.sync === 'discard') confirmDialog('Discard unsaved changes?', { text: 'The last saved version is loaded again.', confirmLabel: 'Discard', danger: true }).then(ok => ok && store.reloadCompany().then(render)).catch(e => alert(e.message));
+    else if (b.dataset.sync === 'mine') keepChanges(render);
+    else if (b.dataset.sync === 'discard') discardChanges(render);
     else store.flush();
   });
 }

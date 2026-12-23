@@ -5,7 +5,7 @@
 // everything is compared before and after, so faults already in the saved data never lock an owner out.
 import { deriveState } from './model.js';
 import { effectiveLedger } from './corrections.js';
-import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay } from './ledgerRules.js';
+import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledgerRules.js';
 
 /**
  * @typedef {object} Problem
@@ -16,6 +16,8 @@ import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay } from './ledgerRules.js'
 
 const END = '9999-12-31';
 const MAX_PROBLEMS = 20;
+// Each date checked is a replay of the whole ledger, twice, so a very large import is checked on a spread of them.
+const MAX_DATES = 60;
 const RECORDS = {
   holder: ['stakeholders', 'stakeholder'], class: ['classes', 'share class'], pool: ['pools', 'equity plan'],
 };
@@ -84,6 +86,9 @@ function fieldProblems(entry, label) {
     } else if (check && !check.ok(value)) {
       out.push(problem('bad_value', `${label}: the ${name} ${check.say}.`, entry.id));
     }
+  }
+  for (const field of badSpans(entry)) {
+    out.push(problem('bad_value', `${label}: the ${FIELD_NAMES[field]} must be between 0 and 1,200.`, entry.id));
   }
   if (rules.oneOf && !rules.oneOf.some((f) => entry[f])) {
     out.push(problem('missing_field', `${label}: it does not say what it applies to.`, entry.id));
@@ -246,6 +251,14 @@ function reserveProblems(next, added, before, after) {
   return out;
 }
 
+/** The end of the ledger, and the dates of the new entries (spread evenly from first to last when there are many). */
+function checkedDates(added) {
+  const all = [...new Set(added.map((e) => e.entry?.date || e.date).filter(isDay))].sort();
+  const step = (all.length - 1) / (MAX_DATES - 1);
+  const some = all.length <= MAX_DATES ? all : Array.from({ length: MAX_DATES }, (_, i) => all[Math.round(i * step)]);
+  return [END, ...some];
+}
+
 /** Replays a company once per date. */
 function replayer(data) {
   const seen = new Map();
@@ -284,7 +297,7 @@ function ruleProblems(previous, next, added) {
   for (const [r, data] of [[before, previous], [after, next]]) {
     r.dates = new Map(effectiveLedger(data).map((e) => [e.id, e.date]));
   }
-  const dates = [...new Set([END, ...added.map((e) => e.entry?.date || e.date).filter(isDay)])];
+  const dates = checkedDates(added);
   const limitsBefore = found();
   const limitsAfter = found();
   limitProblems(previous, limitsBefore, dates, replayer(previous));
@@ -320,6 +333,9 @@ export function checkNewCompany(data) {
       out.push(problem('unknown_type', `The file has a kind of entry ("${String(e.type).slice(0, 40)}") `
         + 'that the server does not know. It may come from a newer version of the app.', e.id));
     } else if (!isDay(e.date)) out.push(problem('bad_date', `${describe(e)} does not have a real date.`, e.id));
+    else if (badSpans(e).length) {
+      out.push(problem('bad_value', `${describe(e)} has a vesting length outside 0 to 1,200 months.`, e.id));
+    }
   }
   return out.slice(0, MAX_PROBLEMS);
 }

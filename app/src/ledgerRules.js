@@ -74,3 +74,18 @@ export const VALUE_CHECKS = {
   day: { ok: isDay, say: 'must be a real date (YYYY-MM-DD)' },
   text: { ok: (v) => typeof v === 'string' && v.trim() !== '', say: 'is missing' },
 };
+
+// Vesting lengths drive loops when schedules and expense are calculated, so a crafted value could stall the server.
+const MAX_MONTHS = 1200;
+const SPANS = ['months', 'cliffMonths', 'every'];
+const inRange = (v) => v === undefined || v === null || (Number(v) >= 0 && Number(v) <= MAX_MONTHS);
+
+/**
+ * Vesting lengths, on the entry or in its nested vesting terms, that are not between 0 and 1200 months.
+ * @param {Record<string, any>} entry
+ * @returns {string[]} field names
+ */
+export const badSpans = (entry) => (
+  [entry, entry.vesting, entry.restricted, entry.entry, entry.entry?.vesting, entry.entry?.restricted]
+    .flatMap((terms) => (terms ? SPANS.filter((field) => !inRange(terms[field])) : []))
+);

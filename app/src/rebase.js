@@ -37,7 +37,10 @@ function merge(base, mine, theirs) {
 /** Grants and SAFEs store their number (ES-3). Two people can pick the same one, so my unsaved one moves up. */
 function relabel(entry, used) {
   const parts = typeof entry.label === 'string' && entry.label.match(/^(.*?)(\d+)$/);
-  if (!parts) return entry;
+  if (!parts || !used.has(entry.label)) {
+    used.add(entry.label);
+    return entry;
+  }
   let n = Number(parts[2]);
   while (used.has(parts[1] + n)) n += 1;
   used.add(parts[1] + n);

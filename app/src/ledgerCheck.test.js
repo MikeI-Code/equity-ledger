@@ -164,6 +164,14 @@ assert(codes([tx('n', 'correction', day, {
   targetId: 'i', action: 'replace', reason: 'x', entry: { ...base.ledger[1], shares: -1 },
 })]).join() === 'bad_value', 'a replacement is checked like a new entry');
 
+// ---------- vesting lengths that would stall the calculations ----------
+const vested = (rest) => codes([tx('n', 'grant', day, { holderId: 'ada', poolId: 'plan', shares: 1, ...rest })]).join();
+assert(vested({ every: -1 }).includes('bad_value') && vested({ months: 9e15 }) === 'bad_value', 'huge or negative');
+assert(codes([tx('n', 'vesting_amend', day, { certId: 'r', restricted: { months: 48, every: -1 } })]).join()
+  === 'bad_value', 'nested vesting terms are bounded too');
+assert(checkNewCompany({ ledger: [tx('n', 'grant', day, { months: 1e12 })] })[0].code === 'bad_value',
+  'and on import');
+
 // ---------- ledger rules ----------
 const one = (type, rest, date = day) => codes([tx('n', type, date, rest)]).join();
 assert(one('issue', { holderId: 'ada', classId: 'seed', shares: 1001 }) === 'over_authorized,over_reserved'

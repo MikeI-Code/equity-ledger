@@ -2,7 +2,7 @@
 // or drop recorded entries cannot replace it; it can become a new company instead.
 import { checkSave } from './ledgerCheck.js';
 import { normalizeData } from './model.js';
-import { serverMode, createCompany, currentCompany, reloadCompany } from './store.js';
+import { serverMode, createCompany, currentCompany, flush, syncStatus } from './store.js';
 import { confirmDialog, toast } from './ui.js';
 
 /**
@@ -21,8 +21,9 @@ export async function importCompanyFile(parsed, ctx) {
     confirmLabel: 'Create new company',
   });
   if (!ok) return undefined;
-  // drops nothing recorded: only changes this window has not been able to save
-  await reloadCompany();
+  // what is waiting to be saved here goes first; opening the new company would otherwise drop it
+  await flush();
+  if (syncStatus().state !== 'saved') return toast(syncStatus().message, 'error');
   await createCompany(file.company?.name || 'Imported company', file);
   return ctx.reopen();
 }
