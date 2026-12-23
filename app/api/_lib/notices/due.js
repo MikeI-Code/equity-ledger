@@ -1,7 +1,9 @@
 // @ts-check
 // What is due today, worked out from the company data alone: vesting, offers and exercise windows. Nothing from
 // before the day a kind was switched on is returned, so switching one on never mails out history.
-import { deriveState, vestingSchedule, vestedShares, restrictedVested, addDays, todayLocal } from '../../../src/model.js';
+import {
+  deriveState, vestingSchedule, vestedShares, restrictedVested, addDays, todayLocal,
+} from '../../../src/model.js';
 import { effectiveLedger } from '../../../src/corrections.js';
 import { offerStatus } from '../../../src/awardEvents.js';
 import { daysUntil } from '../../../src/schedule.js';
