@@ -8,6 +8,7 @@ import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify }
 import { sendCode, takeCode } from './emailCodes.js';
 import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { multiplyMoney } from '../../../src/money.js';
+import { windowShut } from '../../../src/exerciseWindow.js';
 
 export class PortalError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -253,10 +254,17 @@ export async function holderEmail(store, holderId) {
 }
 
 // ---------- exercise requests ----------
+function refuseClosedWindow(award, now) {
+  if (windowShut(award?.windowCloses, now)) {
+    throw new PortalError(409, 'window_closed', `The exercise window for this award closed on ${award.windowCloses}.`);
+  }
+}
 export async function createExerciseRequest(store, session, { grantId, shares, note }, now = Date.now()) {
   const rec = await store.get('snapshots', session.holderId);
   const award = (rec?.snapshot?.awards || []).find(a => a.id === grantId);
   if (!award) throw new PortalError(404, 'not_found', 'That award was not found.');
+  // the published numbers may be older than the closing date, so it is compared with today
+  refuseClosedWindow(award, now);
   if (!award.canRequestExercise) throw bad('This award cannot be exercised online.');
   shares = Number(shares);
   if (!Number.isInteger(shares) || shares < 1) throw bad('Enter a whole number of units to exercise.');
@@ -287,6 +295,10 @@ export async function decideRequest(store, id, { decision, note, ledgerEntryId }
   const r = await store.get('requests', String(id));
   if (!r || !inScope(r, scope)) throw new PortalError(404, 'not_found', 'Request not found.');
   if (r.status !== 'pending') throw new PortalError(409, 'not_pending', `This request was already ${r.status}.`);
+  if (decision === 'approved') {
+    const rec = await store.get('snapshots', r.holderId);
+    refuseClosedWindow((rec?.snapshot?.awards || []).find((a) => a.id === r.grantId), now);
+  }
   r.status = decision; r.decidedAt = now; r.decisionNote = String(note || '').slice(0, 500);
   if (decision === 'approved') r.ledgerEntryId = String(ledgerEntryId || '').slice(0, 100) || null;
   await store.put('requests', r.id, r, { holderId: r.holderId });

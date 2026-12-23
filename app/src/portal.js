@@ -7,7 +7,6 @@ import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTyp
 import { multiplyMoney } from './money.js';
 
 export const SNAPSHOT_VERSION = 1;
-const plusDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 const EXERCISABLE_TYPES = ['ISO', 'NSO', 'WARRANT'];
 const OPEN = new Set(['sent', 'draft']);
@@ -39,16 +38,16 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
     const sched = vestingSchedule(g).map(r => ({ date: r.date, shares: r.shares, cumulative: r.cumulative, done: r.date <= asOf }));
     const next = g.terminatedOn || g.expired ? null : sched.find(r => !r.done) || null;
     const expires = g.expiresOn || (type === 'WARRANT' ? '' : addMonths(g.date, 120));
-    const windowCloses = g.terminatedOn && g.exercisable > 0 ? plusDays(g.terminatedOn, 90) : '';
+    const windowCloses = g.windowClosesOn || '';
     const exercisable = g.expired ? 0 : g.exercisable;
     const status = g.expired ? 'Expired' : g.terminatedOn ? 'Service ended' : g.outstanding <= 0 ? (g.exercised ? 'Exercised' : 'Given up') : g.vested >= g.shares ? 'Fully vested' : 'Vesting';
-    if (windowCloses && windowCloses >= asOf) tasks.push({ id: 'window-' + g.id, kind: 'exercise', date: windowCloses, title: `${g.label}: exercise window closes`, detail: `${exercisable} vested units can be exercised until ${windowCloses}; after that they lapse.` });
+    if (windowCloses && exercisable > 0) tasks.push({ id: 'window-' + g.id, kind: 'exercise', date: windowCloses, title: `${g.label}: exercise window closes`, detail: `${exercisable} vested units can be exercised until ${windowCloses}; after that they lapse.` });
     else if (exercisable > 0 && expires && expires >= asOf && daysBetween(asOf, expires) <= 90) tasks.push({ id: 'expiry-' + g.id, kind: 'exercise', date: expires, title: `${g.label}: expires soon`, detail: `${exercisable} vested units can be exercised until ${expires}.` });
     return {
       id: g.id, label: g.label, type, typeLabel: AWARD_LABELS[type], granted: g.shares, vested: g.vested, exercised: g.exercised, cancelled: g.cancelled || 0, outstanding: g.outstanding,
       exercisable, unvested: Math.max(0, g.outstanding - exercisable), strike: g.strike || 0, costToExercise: multiplyMoney(exercisable, g.strike || 0),
       date: g.date, vestStart: g.vestStart, vestEnd: addMonths(g.vestStart, g.months || 0), months: g.months || 0, cliffMonths: g.cliffMonths || 0,
-      next, schedule: sched, expires, terminatedOn: g.terminatedOn || '', windowCloses, status,
+      next, schedule: sched, expires, terminatedOn: g.terminatedOn || '', windowCloses, lapsed: g.windowLapsed || 0, status,
       canRequestExercise: EXERCISABLE_TYPES.includes(type) && exercisable > 0 && !g.expired,
     };
   });

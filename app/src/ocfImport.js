@@ -8,6 +8,7 @@
 // Rules: never guess (anything without a clean mapping goes to report.skipped with a reason), and dates stay plain
 // 'YYYY-MM-DD' strings, never Date objects, so no time zone can move them.
 import { deriveState, capTable } from './model.js';
+import { windowFromOcf } from './ocfEvents.js';
 
 export class OCFImportError extends Error {
   constructor(message, file) { super(message); this.name = 'OCFImportError'; if (file) this.file = file; }
@@ -381,7 +382,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
         if (vf.error) { skip(t, `vesting cannot be represented: ${vf.error}`); continue; }
         let strike = award === 'SAR' ? monetary(t.base_price ?? t.exercise_price) : monetary(t.exercise_price);
         if (!(strike >= 0)) { strike = 0; if (award !== 'RSU' && award !== 'WARRANT') warn(`Grant ${t.id} has no exercise price; it is imported with a strike of 0.`); }
-        const e = { id: mint(t.id), type: 'grant', date, label: t.custom_id || t.id, holderId, shares, strike, optionType, origin: origin(t), ...note(t) };
+        const e = { id: mint(t.id), type: 'grant', date, label: t.custom_id || t.id, holderId, shares, strike, optionType, origin: origin(t), ...note(t), ...windowFromOcf(t.termination_exercise_windows) };
         if (award !== optionType || award === 'RSU' || award === 'SAR' || award === 'WARRANT') e.awardType = award;
         if (t.compensation_type === 'CSAR') e.settleIn = 'cash'; if (t.compensation_type === 'SSAR') e.settleIn = 'shares';
         if (t.stock_plan_id) { const pid = planMap.get(t.stock_plan_id); if (pid) e.poolId = pid; else warn(`Grant ${t.id} refers to plan ${t.stock_plan_id}, which was not imported.`); }

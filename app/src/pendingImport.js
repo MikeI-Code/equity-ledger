@@ -30,7 +30,7 @@ const KINDS = {
   exercise: { req: { grantId: 'ref:grant', shares: 'int+' }, opt: {} },
   settle: { req: { grantId: 'ref:grant' }, opt: { shares: 'int+' } },
   forfeit: { req: { grantId: 'ref:grant' }, opt: { shares: 'int+', reason: 'str' } },
-  terminate: { req: {}, opt: { grantId: 'ref:grant', certId: 'ref:cert', holderId: 'ref:holder', reason: 'enum:without_cause|good_reason|for_cause|resignation|other' }, oneOf: ['grantId', 'certId', 'holderId'] },
+  terminate: { req: {}, opt: { grantId: 'ref:grant', certId: 'ref:cert', holderId: 'ref:holder', reason: 'enum:without_cause|good_reason|for_cause|resignation|other', exercisableUntil: 'date' }, oneOf: ['grantId', 'certId', 'holderId'] },
   transfer: { req: { certId: 'ref:cert', toHolderId: 'ref:holder', shares: 'int+' }, opt: {} },
   cancel_cert: { req: { certId: 'ref:cert' }, opt: {} },
   repurchase: { req: { certId: 'ref:cert' }, opt: { shares: 'int+', price: 'num', reason: 'str' } },
@@ -222,6 +222,24 @@ export function validateStaged(input, existing = null) {
   return { draft, report };
 }
 
+// Drafts may not exercise, give up or reopen what an exercise window has closed, although the replay lets saved
+// entries of that kind stand.
+const WINDOW_CODES = {
+  exercise_window: 'is after the exercise window closed',
+  forfeit_lapsed: 'gives up units that had already lapsed',
+  terminate_again: 'would reopen a window: service already ended',
+};
+function lateProblems(base, entries) {
+  const problems = [];
+  try { deriveState(base, '9999-12-31', { problems }); } catch { return []; } // the replay error is already reported
+  const drafted = new Map(entries.map(e => [e.id, e]));
+  return problems.filter(p => WINDOW_CODES[p.code]).map((p) => {
+    const e = drafted.get(p.entryId) || base.ledger.find(x => x.id === p.entryId);
+    const isNew = drafted.has(p.entryId) || entries.some(x => x.type === 'terminate');
+    return isNew ? `${e.type} ${e.id} (${e.date}) ${WINDOW_CODES[p.code]}` : '';
+  }).filter(Boolean);
+}
+
 // Same idea as the OCF reconciliation, for data that has no OCF file to compare with: derive the cap table from the
 // records (merged into the company when adding to it) and check that every entry took effect, that no class is over its
 // authorized shares, that no plan reserve went negative, and that the figures the assistant says the source shows match.
@@ -250,6 +268,7 @@ function reconcileStaged(draft, existing, expected, errs) {
     if (expected.fullyDiluted !== undefined) row('total', 'Fully diluted shares', expected.fullyDiluted, ct.fullyDiluted, expected.fullyDiluted === ct.fullyDiluted);
     for (const h of arr(expected.byHolder)) { const got = ct.rows.find(r => r.holderId === h.holderId)?.shares || 0; row('shares', `${base.stakeholders.find(s => s.id === h.holderId)?.name || h.holderId}: shares held`, h.shares, got, h.shares === got); }
   }
+  for (const p of lateProblems(base, draft.entries)) row('check', p, 0, 1, false);
   if (!rows.length) row('total', 'Every entry took effect; no class or plan limit was exceeded', 0, 0, true);
   const bad = rows.filter(r => !r.ok);
   if (existing) warnings.push('These records are added to the existing ledger; new stakeholders and classes are added as new records and are never matched to ones already there.');

@@ -20,7 +20,7 @@ const esc = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g,
 const FIELDS = [
   ['date', 'Date', 'date'], ['shares', 'Shares', 'number'], ['price', 'Price per share', 'number'],
   ['strike', 'Exercise price', 'number'], ['amount', 'Amount', 'number'], ['cap', 'Valuation cap', 'number'],
-  ['fmv', 'Value per share', 'number'], ['note', 'Note', 'text'],
+  ['fmv', 'Value per share', 'number'], ['exercisableUntil', 'Last day to exercise', 'date'], ['note', 'Note', 'text'],
 ];
 /** An SAR exercise is paid from the value per share, which older entries did not store. */
 const needsValue = (/** @type {Entry} */ entry, /** @type {Data | undefined} */ data) => {
@@ -30,7 +30,7 @@ const needsValue = (/** @type {Entry} */ entry, /** @type {Data | undefined} */ 
 };
 const editable = (/** @type {Entry} */ entry, /** @type {Data | undefined} */ data = undefined) => (
   FIELDS.filter(([key]) => key === 'date' || key === 'note' || entry[key] !== undefined
-    || (key === 'fmv' && needsValue(entry, data)))
+    || (key === 'fmv' && needsValue(entry, data)) || (key === 'exercisableUntil' && entry.type === 'terminate'))
 );
 const fixable = (/** @type {Entry} */ entry) => !['correction', 'holder_merge'].includes(entry.type);
 
@@ -179,7 +179,7 @@ export function changedEntry(current, values, data) {
     if (typed === String(current[key] ?? '')) continue;
     changed = true;
     // a blank value per share would be read as zero; without the field the value on record is used
-    if (key === 'fmv' && typed === '') delete next[key];
+    if ((key === 'fmv' || key === 'exercisableUntil') && typed === '') delete next[key];
     else next[key] = type === 'number' && typed !== '' ? Number(typed) : typed;
   }
   delete next.correctedBy;

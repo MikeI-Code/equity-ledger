@@ -222,7 +222,6 @@ export interface GrantEntry extends EntryBase, AccelerationTerms {
   expiresOn?: Day;
   settleIn?: 'cash' | 'shares';
   fmvOverride?: FmvOverride;
-  /** contract */
   exerciseWindow?: ExerciseWindow;
   /** contract */
   approval?: GrantApproval;
@@ -284,7 +283,7 @@ export interface TerminateEntry extends EntryBase {
   certId?: string;
   holderId?: string;
   reason?: TerminationReason;
-  /** contract */
+  /** The last day to exercise, instead of what the award and plan say. */
   exercisableUntil?: Day;
 }
 
@@ -495,7 +494,16 @@ export interface Grant extends Omit<GrantEntry, 'awardType' | 'optionType'> {
   accelWindowEnd: Day | null;
   pendingUntil?: Day | null;
   expired?: boolean;
+  /** Units that lapsed: at expiry, or when the exercise window closed. */
   lapsed?: number;
+  /** The departure's own last day to exercise. */
+  exercisableUntil?: Day;
+  /** The last day the holder can exercise after leaving; '' or absent when there is none. */
+  windowClosesOn?: Day;
+  /** The part of lapsed due to the exercise window. */
+  windowLapsed?: number;
+  /** Units exercised by entries saved before the window was enforced. */
+  lateExercised?: number;
 }
 
 export interface Safe extends Omit<SafeEntry, 'type'> {

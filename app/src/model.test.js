@@ -465,7 +465,7 @@ console.log('pro-rata checks ok');
   ff.ledger.push({ id: 'f3', type: 'forfeit', date: '2025-05-02', grantId: 'o1' });
   assert(at(ff, '2025-06-01').grants[0].outstanding === 0, 'forfeit with no quantity gives up everything left');
   const tt = mk(); tt.ledger.push({ id: 'o1', type: 'grant', date: '2024-02-01', label: 'ES-1', holderId: 'h1', poolId: 'p1', shares: 1200, strike: 1, vestStart: '2024-02-01', months: 12, cliffMonths: 0, every: 1 }, { id: 'f1', type: 'forfeit', date: '2024-03-01', grantId: 'o1', shares: 200 }, { id: 'tm', type: 'terminate', date: '2024-08-01', grantId: 'o1' });
-  assert(at(tt, '2025-01-01').grants[0].outstanding === 600, 'termination after a forfeit still cancels only the unvested balance');
+  assert(at(tt, '2024-10-01').grants[0].outstanding === 600, 'termination after a forfeit still cancels only the unvested balance');
 
   // vesting templates
   const tpl = M.vestingTemplates({});
@@ -570,9 +570,9 @@ console.log('pro-rata checks ok');
   g = G(pre('2025-01-15', '2025-02-15'), '2025-03-15');
   assert(g.vested === 4800 && g.outstanding === 4800 && g.accelerated === 3700 && g.cancelled === 0, 'double trigger: a change of control inside the pre-sale period accelerates');
   g = G(pre('2025-01-15'), '2025-06-15');
-  assert(g.outstanding === 1100 && g.cancelled === 3700 && g.pendingUntil === null, 'double trigger: with no sale the held units are cancelled when the period ends');
+  assert(g.outstanding === 0 && g.lapsed === 1100 && g.cancelled === 3700 && g.pendingUntil === null, 'double trigger: with no sale the held units are cancelled when the period ends');
   g = G(pre('2024-10-15', '2025-02-15'), '2025-03-15');
-  assert(g.vested === 800 && g.outstanding === 800 && g.accelerated === 0, 'double trigger: termination more than the pre-window before the change of control does not accelerate');
+  assert(g.vested === 800 && g.lapsed === 800 && g.accelerated === 0, 'double trigger: termination more than the pre-window before the change of control does not accelerate');
   // exercises replay against the right vesting
   g = G(withGrant({ acceleration: 'single' }, [coc(), { id: 'x1', type: 'exercise', date: '2025-03-15', grantId: 'g1', shares: 4000 }]), '2025-04-15');
   assert(g.exercised === 4000 && g.exercisable === 800, 'accelerated units can be exercised');
@@ -632,7 +632,8 @@ console.log('pro-rata checks ok');
   g = G(old, '2025-09-15');
   assert(g.vested === 1800 && g.cancelled === 3000 && g.terminatedOn === '2025-08-15' && g.accelerated === 0 && g.pendingUntil === undefined, 'an old terminate entry with no reason cancels unvested at once');
   assert(M.vestedShares({ shares: 4800, vestStart: '2024-01-15', months: 48, cliffMonths: 12, every: 1 }, '2025-01-15') === 1200, 'vestedShares works without change-of-control data');
-  assert(G(withGrant({ acceleration: 'double' }, [term('2025-08-15', 'without_cause')]), '2025-12-15').outstanding === 1800, 'double trigger with no change of control: held, then cancelled after the pre-window');
+  g = G(withGrant({ acceleration: 'double' }, [term('2025-08-15', 'without_cause')]), '2025-12-15');
+  assert(g.outstanding === 0 && g.cancelled === 3000 && g.lapsed === 1800, 'double trigger with no change of control: held, then cancelled after the pre-window');
 
   // holder-level termination
   const hh = withGrant({ acceleration: 'double' }, [coc(), { id: 'th', type: 'terminate', date: '2025-08-15', holderId: 'h1', reason: 'good_reason' }]);

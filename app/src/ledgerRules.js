@@ -3,6 +3,8 @@
 // older versions is never rejected. Unknown extra fields are allowed: a newer app may add them.
 // To add an entry type, add one line to ENTRY_RULES (and teach deriveState about it).
 
+import { isWindow } from './exerciseWindow.js';
+
 /**
  * Field rules. A trailing '?' means the field may be left out (or be null).
  *   count  whole number above zero        delta  whole number, not zero (plan reserve adjustments go down)
@@ -26,14 +28,15 @@ export const ENTRY_RULES = {
   grant: {
     fields: {
       holderId: 'holder', shares: 'count', poolId: 'pool?', classId: 'class?', strike: 'money?', vestStart: 'day?',
-      months: 'whole?', cliffMonths: 'whole?', every: 'whole?', expiresOn: 'day?',
+      months: 'whole?', cliffMonths: 'whole?', every: 'whole?', expiresOn: 'day?', exerciseWindow: 'window?',
     },
   },
   exercise: { fields: { grantId: 'grant', shares: 'count', fmv: 'money?' } },
   settle: { fields: { grantId: 'grant', shares: 'count?' } },
   forfeit: { fields: { grantId: 'grant', shares: 'count?' } },
   terminate: {
-    fields: { grantId: 'grant?', certId: 'cert?', holderId: 'holder?' }, oneOf: ['grantId', 'certId', 'holderId'],
+    fields: { grantId: 'grant?', certId: 'cert?', holderId: 'holder?', exercisableUntil: 'day?' },
+    oneOf: ['grantId', 'certId', 'holderId'],
   },
   change_of_control: { fields: {} },
   safe: {
@@ -53,6 +56,7 @@ export const FIELD_NAMES = {
   strike: 'exercise price', amount: 'amount', cap: 'valuation cap', discount: 'discount', rate: 'interest rate',
   vestStart: 'vesting start date', expiresOn: 'expiry date', maturity: 'maturity date', months: 'vesting months',
   cliffMonths: 'cliff months', every: 'vesting interval', fmv: 'value per share', reason: 'reason',
+  exercisableUntil: 'last day to exercise', exerciseWindow: 'exercise window',
   targetId: 'entry being corrected', fromId: 'merged record', toId: 'kept record', fromName: 'merged name',
 };
 
@@ -81,6 +85,7 @@ export const VALUE_CHECKS = {
   paid: { ok: (v) => isNumber(v) && v > 0, say: 'must be a number above zero' },
   day: { ok: isDay, say: 'must be a real date (YYYY-MM-DD)' },
   text: { ok: (v) => typeof v === 'string' && v.trim() !== '', say: 'is missing' },
+  window: { ok: isWindow, say: 'must be whole numbers of days by leaving reason, or empty to run until expiry' },
 };
 
 // Vesting lengths drive loops when schedules and expense are calculated, so a crafted value could stall the server.

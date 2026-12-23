@@ -7,6 +7,7 @@ import { keptNumbers, certPrefix, withPrefix, numberedFrom, UNNUMBERED } from '.
 import { allocate, multiplyMoney, roundCents, roundTo, sumMoney } from './money.js';
 import { unusedReserve } from './reserve.js';
 import { mergeNotes } from './mergeUndo.js';
+import { closingDate, lapsedUnits } from './exerciseWindow.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
 const roundDiff = (price) => roundTo(price, 10);
@@ -254,6 +255,35 @@ export function describeAcceleration(t) {
   return parts.join('; ') || 'No acceleration';
 }
 
+// ---------- Exercise window (exerciseWindow.js) ----------
+/** Vested units of a departed holder that have lapsed by a date. */
+function lapsedAt(g, date, cocs, pools) {
+  if (!g.windowClosesOn || date <= g.windowClosesOn) return 0;
+  const vested = vestedNet(g, date, cocs);
+  const accel = accelerationAmount(g, date, cocs);
+  const laterClosesOn = accel.amount && accel.date > g.terminatedOn
+    ? closingDate(g, pools.find(x => x.id === g.poolId), { date: accel.date, reason: g.terminationReason, exercisableUntil: g.exercisableUntil }) : '';
+  return lapsedUnits({
+    date, closesOn: g.windowClosesOn, laterClosesOn, unexercised: Math.max(0, vested - g.exercised),
+    later: Math.max(0, vested - vestedNet(g, g.terminatedOn, cocs)),
+  });
+}
+/** Plan balances with what has lapsed by a date returned, for the day totals the save check looks at. */
+const poolsWithLapses = (pools, grants, date, cocs) => pools.map((p) => {
+  const lapsed = p.recycle === false ? 0 : grants.filter((g) => g.poolId === p.id && g.windowClosesOn)
+    .reduce((sum, g) => sum + lapsedAt(g, date, cocs, pools), 0);
+  return lapsed ? { ...p, returned: p.returned + lapsed } : p;
+});
+/** Ends service for one award, and fixes the last day it can be exercised. */
+function endService(g, e, pool, note) {
+  const reason = terminationReasonOf(e.reason);
+  const before = g.windowClosesOn;
+  g.terminatedOn = e.date; g.terminationReason = reason; g.exercisableUntil = e.exercisableUntil;
+  g.windowClosesOn = closingDate(g, pool, { date: e.date, reason, exercisableUntil: e.exercisableUntil });
+  // a second departure must not reopen a window: saved ones stand, and a new one is refused
+  if (before && (!g.windowClosesOn || g.windowClosesOn > before)) note(e, 'terminate_again', 1);
+}
+
 // ---------- Ledger → current state ----------
 // opts.problems, when given, collects entries that could not take effect in full (see ledgerCheck.js). opts.labels keeps
 // certificate numbers from moving when an earlier issue is corrected.
@@ -299,7 +329,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const limbo = [];      // grants whose holder left (qualifying, double trigger) before any change of control
   for (const e of entries) {
     if (e.date > asOf) continue;
-    if (day && e.date !== day) opts.onDay?.(day, certs, pools);
+    if (day && e.date !== day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs));
     day = e.date;
     switch (e.type) {
       case 'issue': {
@@ -377,6 +407,10 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         const n = Math.min(e.shares, avail);
         note(e, 'exercise_over', e.shares - Math.max(0, n));
         if (!(n > 0)) break;
+        // An exercise saved after the window closed still takes effect; the save check refuses new ones.
+        const open = vestedNet(g, e.date, cocs) - g.exercised - lapsedAt(g, e.date, cocs, pools);
+        const late = Math.max(0, n - Math.max(0, open));
+        if (late) { note(e, 'exercise_window', late); g.lateExercised = (g.lateExercised || 0) + late; }
         const cls = grantClass(g);
         if (g.awardType === 'SAR') {
           // pays the gain over the base price, as cash or as shares worth that gain at the current value
@@ -422,6 +456,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         if (!(n > 0)) break;
         const exercisable = Math.max(0, vestedNet(g, e.date, cocs) - g.exercised);
         const fromUnvested = Math.min(n, Math.max(0, outst - exercisable));
+        note(e, 'forfeit_lapsed', n - fromUnvested - Math.max(0, exercisable - lapsedAt(g, e.date, cocs, pools)));
         g.forfeitedUnvested += fromUnvested; g.forfeitedVested += n - fromUnvested;
         g.cancelled += n; g.forfeited += n;
         const p = pools.find(x => x.id === g.poolId); if (p) p.returned += n;
@@ -434,7 +469,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         const reason = terminationReasonOf(e.reason);
         const gs = e.grantId ? grants.filter(x => x.id === e.grantId) : e.holderId && !e.certId ? grants.filter(x => x.holderId === e.holderId && !x.terminatedOn) : [];
         for (const g of gs) {
-          g.terminatedOn = e.date; g.terminationReason = reason;
+          endService(g, e, pools.find(x => x.id === g.poolId), note);
           const outst = g.shares - g.exercised - g.cancelled;
           if (accelLimboUntil(g, e.date, cocs)) { limbo.push(g); continue; }
           const unvested = Math.max(0, outst - Math.max(0, vestedNet(g, e.date, cocs) - g.exercised));
@@ -465,7 +500,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
       }
     }
   }
-  if (day) opts.onDay?.(day, certs, pools);
+  if (day) opts.onDay?.(day, certs, poolsWithLapses(pools, grants, day, cocs));
   // limbo grants: a change of control in the pre-window vests their unvested units; once the window has
   // closed without one, what is still unvested is cancelled. Inside the window the units stay outstanding.
   for (const g of limbo) {
@@ -486,9 +521,16 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
     g.accelWindowEnd = g.acceleration === 'double' && cocs.length ? addMonths(cocs[0].date, g.doubleTriggerWindowMonths == null ? 12 : +g.doubleTriggerWindowMonths) : null;
     g.outstanding = g.shares - g.exercised - g.cancelled;
     g.exercisable = Math.max(0, Math.min(g.vested - g.exercised, g.outstanding));
+    // vested options left after a departure lapse when the exercise window closes, and return to the plan
+    const shut = lapsedAt(g, asOf, cocs, pools);
+    if (shut > 0) {
+      g.windowLapsed = shut; g.lapsed = shut;
+      g.outstanding -= shut; g.exercisable = Math.max(0, g.exercisable - shut);
+      const p = pools.find(x => x.id === g.poolId); if (p && p.recycle !== false) p.returned += shut;
+    }
     // a grant with an expiry date (warrants, or options with a shorter term) lapses after it
-    if (g.expiresOn && g.expiresOn < asOf && g.outstanding > 0) {
-      g.expired = true; g.lapsed = g.outstanding;
+    if (g.expiresOn && g.expiresOn < asOf && (g.outstanding > 0 || g.windowLapsed)) {
+      g.expired = true; g.lapsed = g.outstanding + (g.windowLapsed || 0);
       const p = pools.find(x => x.id === g.poolId); if (p) p.returned += g.outstanding;
       g.outstanding = 0; g.exercisable = 0;
     }
@@ -917,6 +959,7 @@ export function healthChecks(data, state) {
     }
     if (prefBefore.length && g.strike > Math.max(...prefBefore.map(c => c.price))) issues.push({ level: 'warning', text: `Grant ${g.label} has an exercise price above the latest preferred price; check it.` });
   }
+  for (const g of state.grants) if (g.lateExercised) issues.push({ level: 'warning', text: `Grant ${g.label}: ${g.lateExercised.toLocaleString()} units were exercised after the exercise window closed on ${g.windowClosesOn}; check the departure date or record an extension.` });
   const twoYearsAgo = addMonths(state.asOf, -24);
   for (const s of state.safes) if (s.status === 'outstanding' && s.kind === 'note' && s.maturity && s.maturity < state.asOf) issues.push({ level: 'warning', text: `${s.label} passed its maturity date (${s.maturity}) without converting; agree an extension or repayment.` });
   for (const s of state.safes) if (s.status === 'outstanding' && s.kind !== 'note' && s.date < twoYearsAgo) issues.push({ level: 'info', text: `${s.label} has been outstanding for more than two years.` });
@@ -1239,7 +1282,7 @@ export function deadlines(data, state, { from = state.asOf, months = 12, lookBac
   for (const t of effectiveLedger(data)) if ((t.type === 'safe') || (t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion')) { const k = t.type === 'safe' ? 'safe-' + t.id : 'round-' + t.classId; if (!firstSale[k] || t.date < firstSale[k].date) firstSale[k] = t; }
   for (const t of Object.values(firstSale)) add(plusDays(t.date, 15), 'File Form D with the SEC', `Due 15 days after the first sale on ${t.date}; state notice filings may also apply.`, 'ledger', 'filing');
   for (const g of state.grants) {
-    if (g.terminatedOn && g.exercisable > 0) add(plusDays(g.terminatedOn, 90), `${g.label}: exercise window closes`, 'Vested options usually lapse 90 days after service ends (and lose ISO treatment after 3 months).', 'grant/' + g.id, 'people');
+    if (g.windowClosesOn && g.exercisable > 0) add(g.windowClosesOn, `${g.label}: exercise window closes`, 'Vested options not exercised by this date lapse and return to the plan. ISO treatment is lost 3 months after service ends.', 'grant/' + g.id, 'people');
     if (!g.terminatedOn && g.cliffMonths) add(addMonths(g.vestStart, g.cliffMonths), `${g.label}: cliff`, 'The first block of options vests.', 'grant/' + g.id, 'people');
     if (g.acceleration === 'double' && g.outstanding > 0) {
       const coc = (state.changesOfControl || [])[0];
@@ -1601,7 +1644,7 @@ export function employeeEquity(data, state) {
       for (const g of grants) {
         const outstanding = g.outstanding;
         optOut += outstanding;
-        optVested += Math.min(outstanding, Math.max(0, g.vested - g.exercised));
+        optVested += g.exercisable;
         ntm += vestedAt(g, addMonths(asOf, 12)) - vestedAt(g, asOf);
         lastYear += vestedAt(g, yearEnd(year - 1)) - vestedAt(g, yearEnd(year - 2));
         thisYear += vestedAt(g, yearEnd(year)) - vestedAt(g, yearEnd(year - 1));
@@ -1865,7 +1908,7 @@ export function equityStatement(data, state, holderId, { exitValues = [] } = {})
   const lastPref = effectiveLedger(data).filter(t => t.type === 'issue' && data.classes.find(k => k.id === t.classId)?.kind === 'preferred' && t.date <= state.asOf && t.source !== 'SAFE conversion').sort((a, b) => b.date.localeCompare(a.date))[0];
   const roundPrice = lastPref ? lastPref.price : 0;
   const grants = state.grants.filter(g => g.holderId === holderId).map(g => {
-    const vestedLeft = Math.max(0, Math.min(g.outstanding, g.vested - g.exercised));
+    const vestedLeft = g.exercisable;
     const next = g.terminatedOn ? null : vestingSchedule(g, state.changesOfControl).find(r => r.date > state.asOf) || null;
     return { id: g.id, label: g.label, type: g.optionType, granted: g.shares, strike: g.strike, exercised: g.exercised, cancelled: g.cancelled, outstanding: g.outstanding, vested: vestedLeft, unvested: Math.max(0, g.outstanding - vestedLeft), next, vestEnd: addMonths(g.vestStart, g.months || 0), terminatedOn: g.terminatedOn, expires: g.expiresOn || addMonths(g.date, 120),
       costToExercise: multiplyMoney(vestedLeft, g.strike),

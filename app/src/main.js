@@ -2158,6 +2158,7 @@ app.addEventListener('submit', async (ev) => {
       const g = deriveState(data, d.date).grants.find(x => x.id === f.dataset.id);
       if (!g || !(+d.shares > 0)) return err('Enter how many to exercise.');
       if (g.expired) return err('This award has expired.');
+      if (g.windowClosesOn && d.date > g.windowClosesOn) return err(`The exercise window closed on ${g.windowClosesOn}.`);
       if (+d.shares > g.exercisable) return err(`Only ${num(g.exercisable)} can be exercised on ${d.date}.`);
       const tx = { type: 'exercise', date: d.date, grantId: g.id, shares: +d.shares };
       if (g.awardType === 'SAR') {

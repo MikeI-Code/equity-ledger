@@ -2,6 +2,7 @@
 // Reference: github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF. Written from memory of the
 // public schema; items marked UNCERTAIN should be validated against the schema before filing.
 import { deriveState, vestedShares } from './model.js';
+import { lapseTransactions, exerciseWindows } from './ocfEvents.js';
 import { effectiveLedger } from './corrections.js';
 
 const CUR = 'USD';
@@ -86,7 +87,7 @@ export function toOCF(data, { asOf } = {}) {
         // UNCERTAIN: compensation_type OPTION_ISO / OPTION_NSO / OPTION; expiration_date and termination windows are not tracked here, so omitted.
         const vt = vtId(e);
         if (e.vestStart && e.vestStart !== e.date) tx.push({ object_type: 'TX_VESTING_START', id: 'tx_' + e.id + '_vs', date: e.vestStart, security_id: SEC_ID(e.id), vesting_condition_id: vt + '_start' });
-        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: e.label || e.id, stakeholder_id: e.holderId, compensation_type: e.optionType === 'ISO' ? 'OPTION_ISO' : e.optionType === 'NSO' ? 'OPTION_NSO' : 'OPTION', exercise_price: money(e.strike || 0), quantity: num(e.shares), stock_plan_id: e.poolId, stock_class_id: planClass(e.poolId), vesting_terms_id: vt, security_law_exemptions: [], expiration_date: null, termination_exercise_windows: [] });
+        tx.push({ object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: e.label || e.id, stakeholder_id: e.holderId, compensation_type: e.optionType === 'ISO' ? 'OPTION_ISO' : e.optionType === 'NSO' ? 'OPTION_NSO' : 'OPTION', exercise_price: money(e.strike || 0), quantity: num(e.shares), stock_plan_id: e.poolId, stock_class_id: planClass(e.poolId), vesting_terms_id: vt, security_law_exemptions: [], expiration_date: null, termination_exercise_windows: exerciseWindows(data, e) });
         break;
       }
       case 'exercise': {
@@ -118,6 +119,7 @@ export function toOCF(data, { asOf } = {}) {
       // safe_amend: no OCF transaction type in 1.0 for amending terms; recorded only in the Manifest comments (UNCERTAIN).
     }
   }
+  tx.push(...lapseTransactions(data, asOf));
   if (asOf) for (let i = tx.length - 1; i >= 0; i--) if (tx[i].date > asOf) tx.splice(i, 1);
 
   // Valuations from data.fmvs. Board determinations and internal estimates are not 409A valuations, so they are not exported as one. UNCERTAIN: valuation_type '409A'; stock_class_id should be the common class.

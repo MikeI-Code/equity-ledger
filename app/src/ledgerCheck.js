@@ -133,6 +133,9 @@ function fieldProblems(entry, label) {
       out.push(problem('bad_value', `${label}: the ${name} ${check.say}.`, entry.id));
     }
   }
+  if (entry.type === 'terminate' && isDay(entry.exercisableUntil) && entry.exercisableUntil < entry.date) {
+    out.push(problem('bad_value', `${label}: the last day to exercise is before the departure.`, entry.id));
+  }
   for (const field of badSpans(entry)) {
     out.push(problem('bad_value', `${label}: the ${fieldName(field)} must be between 0 and 1,200.`, entry.id));
   }
@@ -260,6 +263,11 @@ function referenceProblems(data, state) {
 const CLIPPED = {
   exercise_over: (n, e) => `More is exercised than can be on ${e.date}: ${num(n)} too many.`,
   exercise_lapsed: (n, e) => `The exercise dated ${e.date} is after the award expired.`,
+  exercise_window: (n, e) => `The exercise dated ${e.date} is after the exercise window closed: ${num(n)} units had `
+    + 'lapsed. To allow it, correct the departure and give a later last day to exercise.',
+  forfeit_lapsed: (n, e) => `The award given up on ${e.date} includes ${num(n)} units that had already lapsed.`,
+  terminate_again: (n, e) => `The departure dated ${e.date} would reopen an exercise window: service already ended. `
+    + 'Correct the earlier departure instead.',
   exercise_no_value: (n, e) => `The exercise dated ${e.date} needs a value per share: none is on record for that date.`,
   transfer_over: (n, e) => `The transfer dated ${e.date} moves more shares than the certificate holds on that date.`,
   cancel_unavailable: (n, e) => `The certificate cancelled on ${e.date} is not outstanding on that date.`,

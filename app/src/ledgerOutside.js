@@ -3,6 +3,7 @@
 // alter what was already issued: no new entry would explain the difference.
 import { deriveState } from './model.js';
 import { effectiveLedger } from './corrections.js';
+import { isWindow } from './exerciseWindow.js';
 
 /** @typedef {import('./types.js').RawData} Data */
 /** @typedef {import('./types.js').CompanyData} CompanyData */
@@ -59,6 +60,21 @@ function frozenProblems(previous, next, state) {
   return out;
 }
 
+/** An award of someone who has left whose last day to exercise reads differently. */
+function changedWindow(/** @type {State} */ was, /** @type {State} */ now) {
+  const closes = new Map(now.grants.map((g) => [g.id, g.windowClosesOn || '']));
+  return was.grants.find((g) => g.terminatedOn && (g.windowClosesOn || '') !== closes.get(g.id));
+}
+
+/** A plan's exercise window, when it has one, must be one the app can read. */
+function windowProblems(/** @type {Data} */ previous, /** @type {Data} */ next) {
+  const before = new Map((previous.pools || []).map((/** @type {Row} */ p) => [p.id, p.exerciseWindow]));
+  return (next.pools || []).filter((/** @type {Row} */ p) => p.exerciseWindow !== undefined
+    && JSON.stringify(p.exerciseWindow) !== JSON.stringify(before.get(p.id)) && !isWindow(p.exerciseWindow))
+    .map((/** @type {Row} */ p) => problem('bad_value', `${p.name}: the exercise window must be whole numbers of days `
+      + 'by leaving reason.'));
+}
+
 /** The saved ledger, read through the new classes, plans and values, must give the same certificates and payouts. */
 /** @type {(previous: Data, next: Data, state: State) => Problem[]} */
 function rewriteProblems(previous, next, state) {
@@ -78,6 +94,11 @@ function rewriteProblems(previous, next, state) {
     return []; // a missing class or plan is reported as an unknown reference
   }
   const certs = new Map(now.allCerts.map((c) => [c.id, c]));
+  const reopened = changedWindow(was, now);
+  if (reopened) {
+    return [problem('history_rewritten', `This change would alter the last day to exercise ${reopened.label}, whose `
+      + 'holder has left. Change the plan back, or correct the departure instead.', reopened.id)];
+  }
   const changed = was.allCerts.find((c) => {
     const other = certs.get(c.id);
     return !other || other.label !== c.label || other.classId !== c.classId || other.shares !== c.shares;
@@ -101,7 +122,7 @@ function rewriteProblems(previous, next, state) {
  * @returns {Problem[]}
  */
 export function outsideProblems(previous, next, state) {
-  const fields = authorizedFieldProblems(previous, next);
+  const fields = [...authorizedFieldProblems(previous, next), ...windowProblems(previous, next)];
   if (!state) return fields;
   return [...fields, ...frozenProblems(previous, next, state), ...rewriteProblems(previous, next, state)];
 }

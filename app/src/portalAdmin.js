@@ -78,6 +78,10 @@ export async function approveRequest(data, req, { date = today(), note = '', cur
   const g = deriveState(data, date).grants.find(x => x.id === req.grantId);
   if (!g) throw new Error('That award is no longer on the ledger.');
   if (g.expired) throw new Error('That award has expired.');
+  if (g.windowClosesOn && date > g.windowClosesOn) {
+    throw new Error(`The exercise window for this award closed on ${g.windowClosesOn}. Decline the request, or correct `
+      + 'the departure and give a later last day to exercise.');
+  }
   if (req.shares > g.exercisable) throw new Error(`Only ${num(g.exercisable)} can be exercised on ${date}. Decline the request or ask the holder for a smaller number.`);
   const tx = { id: uid('tx'), recorded: new Date().toISOString(), by: by || 'holder portal', type: 'exercise', date, grantId: g.id, shares: req.shares, note: 'Requested by the holder in the portal' };
   // the value used is kept on the entry, so that editing the value list later cannot change what was issued

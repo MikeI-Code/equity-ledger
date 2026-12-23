@@ -118,11 +118,11 @@ export const REPORTS = [
   },
   {
     id: 'lapsed', category: 'Equity awards', name: 'Cancelled and lapsing awards', period: false,
-    blurb: 'Grants where service ended: unvested options returned to the pool, vested options left and the usual 90-day exercise deadline.',
-    columns: () => [['grant', 'Grant'], ['holder', 'Holder'], ['ended', 'Service ended'], ['cancelled', 'Unvested cancelled'], ['vestedLeft', 'Vested not exercised'], ['deadline', 'Exercise by (90 days)'], ['status', 'Status']],
+    blurb: 'Grants where service ended: unvested options returned to the pool, vested options left and the last day to exercise them.',
+    columns: () => [['grant', 'Grant'], ['holder', 'Holder'], ['ended', 'Service ended'], ['cancelled', 'Unvested cancelled'], ['vestedLeft', 'Vested not exercised'], ['deadline', 'Exercise by'], ['status', 'Status']],
     rows(data, o) {
       const { name } = helpers(data); const st = deriveState(data, o.asOf);
-      return st.grants.filter(g => g.terminatedOn).map(g => { const left = Math.max(0, g.vested - g.exercised); const dl = addDays(g.terminatedOn, 90); return { grant: g.label, holder: name(g.holderId), ended: g.terminatedOn, cancelled: g.cancelled, vestedLeft: left, deadline: dl, status: !left ? 'Closed' : o.asOf > dl ? 'Lapsed' : 'Window open' }; });
+      return st.grants.filter(g => g.terminatedOn).map(g => { const left = Math.max(0, g.vested - g.exercised); return { grant: g.label, holder: name(g.holderId), ended: g.terminatedOn, cancelled: g.cancelled, vestedLeft: left, deadline: g.windowClosesOn || '', status: !left ? 'Closed' : g.windowLapsed || g.expired ? 'Lapsed' : g.windowClosesOn ? 'Window open' : 'No deadline' }; });
     },
   },
   {
