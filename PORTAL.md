@@ -169,6 +169,9 @@ backup codes, confirm who they are, then **Revoke access** and invite them again
 - **Reminders** and other messages go out only when a notification service on the server listens for them
   (`api/_lib/events.js`). The page says when nothing was sent.
 
+Word templates marked for grant notices and option agreements are shown with the offer, and templates marked for
+exercise agreements with exercise terms ([WORD-TEMPLATES.md](WORD-TEMPLATES.md)).
+
 ## Board approval
 
 **Send to the board** on a draft set creates a consent listing its grants. When the directors have approved it, the
@@ -444,3 +447,5 @@ optionally who may take part.
 
 The app does not move money, work out tax, produce offer documents or send notices about an offer. Tender offers are
 regulated; take legal advice.
+
+A Word template marked "Tender offer notice" is shown with the offer ([WORD-TEMPLATES.md](WORD-TEMPLATES.md)).

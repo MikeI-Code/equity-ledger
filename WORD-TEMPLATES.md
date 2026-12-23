@@ -6,8 +6,8 @@ template says.
 
 ## Fields
 
-The page lists the fields for each purpose (grant notice, option agreement, exercise agreement, certificate, plan
-document, other). A field is found even when Word has split it across runs, and takes the formatting of its first
+The page lists the fields for each purpose (grant notice, option agreement, exercise agreement, tender offer notice,
+certificate, plan document, other). A field is found even when Word has split it across runs, and takes the formatting of its first
 character. An upload is refused, with every reason listed, when it has a field the purpose does not offer, an unclosed
 field, macros, embedded objects, tracked changes, DDE or INCLUDE field codes, or links to outside files.
 
@@ -29,6 +29,22 @@ converter did not reach, characters the PDF font cannot print), sending is block
 
 **Download many at once** on the same page makes the app's built-in option grant notices or share certificates as a
 ZIP of PDF files.
+
+## Templates used by the app itself
+
+A template marked for one of these purposes is filled by the server and shown to the holder to read before they act.
+Without one, the app's own wording is used, as before.
+
+| Purpose | Where it is used |
+| --- | --- |
+| Grant notice | with an award offer, and as the document sent for signature from the Offers page |
+| Option agreement | with an offer of an ISO or NSO |
+| Exercise agreement | with the terms of an exercise request (not a cash-out) |
+| Tender offer notice | with a tender offer on the holder page |
+
+A document with a missing value is not filled. An offer cannot be accepted, and an exercise cannot be requested,
+while the company's document cannot be produced. The terms the holder signs include the document, so a document that
+uses `{{today}}` changes at midnight and the holder is asked to read it again.
 
 ## Not supported
 
