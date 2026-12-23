@@ -31,7 +31,7 @@ assert(packetSigners(data, data.packets[0], 'escrow').length === 3 && packetSign
 
 // ---- PDF: every template renders, fields stay inside the page ----
 const inBounds = (f) => f.x >= 0 && f.y >= 0 && f.width > 0 && f.height > 0 && f.x + f.width <= 1 && f.y + f.height <= 1;
-for (const t of TEMPLATES) {
+for (const t of TEMPLATES.filter(x => x.id !== 'election83b')) { // the election is signed in place: see election83b.test.js
   const html = renderTemplate(data, t, { party: 'h1' });
   const signers = signersForRoles(data, rolesFor('template', t.id), { party: 'h1' }, {}).map(s => ({ ref: s.ref, name: s.name, role: s.label }));
   const out = await renderPdf(html, { title: t.name, signers });

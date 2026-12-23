@@ -124,32 +124,43 @@ export const TEMPLATES = [
   {
     id: 'election83b', name: 'Section 83(b) election, cover letter and company copy', category: 'Tax',
     blurb: 'Fill-in 83(b) election for any restricted stock grant, a cover letter to the IRS, and the statement for the company. Must be mailed within 30 days.',
-    fields: [{ name: 'party', label: 'Taxpayer', type: 'party' }, { name: 'address', label: 'Taxpayer address', type: 'text', value: '________________' }, { name: 'tin', label: 'Taxpayer ID (leave as placeholder; fill in by hand)', type: 'text', value: 'XXX-XX-____' }, { name: 'shares', label: 'Shares', type: 'number', value: 4000000 }, { name: 'cls', label: 'Class', type: 'class' }, { name: 'date', label: 'Date shares were transferred', type: 'date' }, { name: 'year', label: 'Tax year', type: 'text', value: String(new Date().getFullYear()) }, { name: 'restrictions', label: 'Restrictions', type: 'text', value: 'the shares vest over 48 months with a 12-month cliff, and the company may buy back unvested shares at the original price if service ends' }, { name: 'fmv', label: 'Fair market value per share', type: 'number', value: 0.0001 }, { name: 'price', label: 'Amount paid per share', type: 'number', value: 0.0001 }, { name: 'irs', label: 'IRS office address (for your state)', type: 'text', value: '________________' }],
-    render: ({ co, v, party, cls }) => {
+    fields: [{ name: 'party', label: 'Taxpayer', type: 'party' }, { name: 'address', label: 'Taxpayer address', type: 'text', value: '________________' }, { name: 'tin', label: 'Taxpayer ID (leave as placeholder; fill in by hand)', type: 'text', value: '_____-____-_______' }, { name: 'shares', label: 'Shares', type: 'number', value: 4000000 }, { name: 'cls', label: 'Class', type: 'class' }, { name: 'date', label: 'Date shares were transferred', type: 'date' }, { name: 'year', label: 'Tax year', type: 'text', value: String(new Date().getFullYear()) }, { name: 'restrictions', label: 'Restrictions', type: 'text', value: 'the shares vest over 48 months with a 12-month cliff, and the company may buy back unvested shares at the original price if service ends' }, { name: 'fmv', label: 'Fair market value per share', type: 'number', value: 0.0001 }, { name: 'price', label: 'Amount paid per share', type: 'number', value: 0.0001 }, { name: 'irs', label: 'IRS office address (for your state)', type: 'text', value: '________________' }],
+    render: ({ co, v, party, cls: name }) => {
+      const cls = /stock|share/i.test(name) ? name : name + ' stock';
       const total = v.shares * v.fmv, paid = v.shares * v.price, inc = Math.max(0, total - paid);
       // Election text: sample language from IRS Rev. Proc. 2012-29, section 6.02 (public domain); only the blanks are filled.
       return `<h1>Section 83(b) Election</h1>
     <p>The undersigned taxpayer hereby elects, pursuant to § 83(b) of the Internal Revenue Code of 1986, as amended, to include in gross income as compensation for services the excess (if any) of the fair market value of the shares described below over the amount paid for those shares.</p>
     <ol><li>The name, taxpayer identification number, address of the undersigned, and the taxable year for which this election is being made are:<br>TAXPAYER’S NAME: ${esc(party)}<br>TAXPAYER’S SOCIAL SECURITY NUMBER: ${esc(v.tin)}<br>ADDRESS: ${esc(v.address)}<br>TAXABLE YEAR: Calendar Year ${esc(v.year)}</li>
-    <li>The property which is the subject of this election is ${n(v.shares)} shares of ${esc(cls)} of ${esc(co.name)}.</li>
+    <li>The property which is the subject of this election is ${n(v.shares)} shares of ${esc(cls)} of ${esc(co.name).replace(/\.$/, '')}.</li>
     <li>The property was transferred to the undersigned on ${esc(v.date)}.</li>
     <li>The property is subject to the following restrictions: ${esc(v.restrictions)}.</li>
     <li>The fair market value of the property at the time of transfer (determined without regard to any restriction other than a nonlapse restriction as defined in § 1.83-3(h) of the Income Tax Regulations) is: ${usd(v.fmv)} per share x ${n(v.shares)} shares = ${usd(total)}.</li>
     <li>For the property transferred, the undersigned paid ${usd(v.price)} per share x ${n(v.shares)} shares = ${usd(paid)}.</li>
     <li>The amount to include in gross income is ${usd(inc)}. [The result of the amount reported in Item 5 minus the amount reported in Item 6.]</li></ol>
     <p>The undersigned taxpayer will file this election with the Internal Revenue Service office with which taxpayer files his or her annual income tax return not later than 30 days after the date of transfer of the property. A copy of the election also will be furnished to the person for whom the services were performed. Additionally, the undersigned will include a copy of the election with his or her income tax return for the taxable year in which the property is transferred. The undersigned is the person performing the services in connection with which the property was transferred.</p>
-    <div class="sig"><div>Taxpayer: ${esc(party)}</div><div>Dated: ________</div></div>
-    <p class="note">Source: IRS Rev. Proc. 2012-29, section 6 (sample election), https://www.irs.gov/irb/2012-28_IRB, U.S. government work, public domain. Review with a lawyer before signing.</p>
-    <h2>How to file</h2><p><b>The election must be mailed within 30 days of the transfer date, ${esc(v.date)}. The deadline cannot be extended.</b> Send it by certified mail with return receipt requested to the IRS office where you file your return, and keep the signed copy, the mailing receipt and the return receipt as proof. Give the company a copy. Record the mailing date and tracking number in this app.</p>
+    <div class="sig" data-sign="signature date"><div>Taxpayer: ${esc(party)}</div><div>Date</div></div>
     <div style="page-break-before:always"></div>
-    <h1>Cover letter to the IRS</h1><p>Date: ________</p><p>Internal Revenue Service<br>${esc(v.irs)}</p>
+    <h1>Cover letter to the IRS</h1><p>Internal Revenue Service<br>${esc(v.irs)}</p>
     <p>Re: Section 83(b) election of ${esc(party)}, taxpayer ID ${esc(v.tin)}, tax year ${esc(v.year)}</p>
     <p>Enclosed is an election under Section 83(b) for ${n(v.shares)} shares of ${esc(cls)} of ${esc(co.name)} transferred on ${esc(v.date)}. Please file it and return the enclosed extra copy, stamped as received, in the self-addressed envelope.</p>
-    <p>Sincerely,</p><p><br>${esc(party)}<br>${esc(v.address)}</p>
+    <p>Sincerely,</p>
+    <div class="sig" data-sign="signature date"><div>${esc(party)}<br>${esc(v.address)}</div><div>Date</div></div>
     <div style="page-break-before:always"></div>
-    <h1>Statement to the company</h1><p class="sub">${esc(co.name)} · ${esc(v.date)}</p>
-    <p>${esc(party)} gives notice that, on or before the 30th day after ${esc(v.date)}, they filed an election under Section 83(b) for ${n(v.shares)} shares of ${esc(cls)} of ${esc(co.name)}, and attach a copy of the election. The company is asked to keep it with its records of this issuance.</p>
-    <div class="sig"><div>${esc(party)}</div><div>Received for the company: ________</div></div>
+    <h1>Statement to the company</h1><p class="sub">${esc(co.name)}</p>
+    <p>${esc(party)} gives notice that they are filing an election under Section 83(b) for ${n(v.shares)} shares of ${esc(cls)} of ${esc(co.name)}, transferred on ${esc(v.date)}, and attach a copy of the election. The company is asked to keep it with its records of this issuance.</p>
+    <div class="sig" data-sign="signature date"><div>${esc(party)}</div><div>Date</div></div>
+    <p>Received for the company: ________________________________</p>
+    <div style="page-break-before:always"></div>
+    <h1>How to file</h1><p class="sub">Instructions for ${esc(party)}. Do not send this page to the IRS.</p>
+    <p><b>The election must be mailed within 30 days of the transfer date, ${esc(v.date)}. The deadline cannot be extended.</b></p>
+    <ol><li>Check every figure against your signed agreement.</li>
+    <li>Print the election and the cover letter. Write your taxpayer ID on both by hand, and any address left blank. Sign and date them if you have not already.</li>
+    <li>Mail them to the IRS office where you file your return, by certified mail with return receipt requested, with an extra copy and a stamped envelope addressed to you.</li>
+    <li>Keep the signed copy, the mailing receipt and the return receipt as proof.</li>
+    <li>Give the company the statement and a copy of the election, and tell it the mailing date and tracking number.</li></ol>
+    <p>The IRS also has its own version, Form 15620, at irs.gov. Use one or the other, not both.</p>
+    <p class="note">The election uses the sample wording in IRS Rev. Proc. 2012-29, section 6, https://www.irs.gov/irb/2012-28_IRB (U.S. government work, public domain). Review with a lawyer before signing.</p>
     <p class="note">General information, not tax advice. Ask a tax adviser before filing; mistakes or a missed deadline cannot be fixed later.</p>`;
     },
   },

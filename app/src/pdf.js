@@ -2,7 +2,9 @@
 // into a real text PDF in the browser (or Node), using pdf-lib. No DOM needed: a small tolerant tag
 // reader handles the tags the templates use (h1-h3, p, ul/ol/li, b/strong, i/em, br, table/tr/th/td,
 // .sub, .note, .sig blocks). A dedicated "Signatures" page is always appended, laid out at fixed
-// coordinates, so SignuDoc fields can be placed exactly (fractions of the page, top-left origin).
+// coordinates, so SignuDoc fields can be placed exactly (fractions of the page, top-left origin). A document with one signer
+// can instead be signed in place: `<div class="sig" data-sign="signature date">` puts those fields on the lines of its cells, in
+// order, and no Signatures page is added (the 83(b) election, which is mailed to the IRS on its own page).
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 export const PAGE = { w: 612, h: 792, margin: 72 };
@@ -35,6 +37,7 @@ export function htmlToBlocks(html) {
     // collapse whitespace, trim ends
     const out = []; let started = false;
     for (const r of runs) {
+      if (r.br) { if (started) out.push(r); continue; } // a <br>
       let t = r.t.replace(/\s+/g, ' ');
       if (!started) { t = t.replace(/^ /, ''); if (!t) continue; started = true; }
       out.push({ ...r, t });
@@ -67,20 +70,21 @@ export function htmlToBlocks(html) {
     const cls = (attrs.match(/class\s*=\s*["']([^"']*)["']/i) || [])[1] || '';
     if (tag === 'b' || tag === 'strong') { bold += close ? -1 : 1; continue; }
     if (tag === 'i' || tag === 'em') { ital += close ? -1 : 1; continue; }
-    if (tag === 'br') { if (cell) cell.runs.push({ t: '\n' }); else if (sigCell) sigCell.runs.push({ t: '\n' }); else runs.push({ t: '\n' }); continue; }
+    if (tag === 'br') { if (cell) cell.runs.push({ t: '\n' }); else if (sigCell) sigCell.runs.push({ t: '\n' }); else runs.push({ t: '\n', br: true }); continue; }
     if (/\bnoprint\b/.test(cls) && !close) { skip++; divStack.push('skip:' + tag); continue; }
     if (close && divStack.length && divStack[divStack.length - 1] === 'skip:' + tag) { skip--; divStack.pop(); continue; }
     if (skip) continue;
     // sig blocks: <div class="sig"><div>cell</div><div>cell</div></div>
     if (tag === 'div') {
       if (!close) {
-        if (/\bsig\b/.test(cls) && !sig) { closeBlock(); sig = { cells: [] }; divStack.push('sig'); }
+        if (/\bsig\b/.test(cls) && !sig) { closeBlock(); sig = { cells: [], sign: ((attrs.match(/data-sign\s*=\s*["']([^"']*)["']/i) || [])[1] || '').split(' ').filter(Boolean) }; divStack.push('sig'); }
+        else if (!sig && /page-break-before\s*:\s*always/i.test(attrs)) { closeBlock(); blocks.push({ type: 'break' }); divStack.push('div'); }
         else if (sig && !sigCell) { sigCell = { runs: [] }; divStack.push('sigcell'); }
         else divStack.push('div');
       } else {
         const top = divStack.pop();
         if (top === 'sigcell' && sigCell) { sig.cells.push(sigCell.runs); sigCell = null; }
-        else if (top === 'sig' && sig) { blocks.push({ type: 'sig', cells: sig.cells.map(c => cellRuns(c)) }); sig = null; }
+        else if (top === 'sig' && sig) { blocks.push({ type: 'sig', cells: sig.cells.map(c => cellRuns(c)), ...(sig.sign.length ? { sign: sig.sign } : {}) }); sig = null; }
         else if (!sig) closeBlock();
       }
       continue;
@@ -180,8 +184,9 @@ export async function renderPdf(html, { title = 'Document', signers = [], author
   };
   const black = rgb(0.1, 0.1, 0.1), gray = rgb(0.4, 0.4, 0.4), rule = rgb(0.75, 0.75, 0.75);
 
-  const blocks = htmlToBlocks(html);
+  const blocks = htmlToBlocks(html), inPlace = [];
   for (const b of blocks) {
+    if (b.type === 'break') { if (page && y > PAGE.margin) newPage(); continue; }
     if (b.type === 'rule') { ensure(10); page.drawLine({ start: { x: PAGE.margin, y: PAGE.h - y - 4 }, end: { x: PAGE.w - PAGE.margin, y: PAGE.h - y - 4 }, thickness: 0.5, color: rule }); y += 10; continue; }
     if (b.type === 'row') {
       const n = b.cells.length, cw = contentW / n, pad = 4, size = 9.5, lead = 12.5;
@@ -201,6 +206,7 @@ export async function renderPdf(html, { title = 'Document', signers = [], author
         const x = PAGE.margin + ci * (cw + gap);
         page.drawLine({ start: { x, y: PAGE.h - y - 34 }, end: { x: x + cw, y: PAGE.h - y - 34 }, thickness: 0.7, color: black });
         lines.forEach((ln, li) => drawLine(ln, x, y + 38 + li * lead, size, black, 'left', cw));
+        if (b.sign?.[ci]) inPlace.push({ type: b.sign[ci], page: pdf.getPageCount(), x: r4(x / PAGE.w), y: r4((y + 2) / PAGE.h), width: r4((b.sign[ci] === 'date' ? Math.min(cw, 110) : cw) / PAGE.w), height: r4(31 / PAGE.h) });
       });
       y += h - 8; continue;
     }
@@ -220,6 +226,11 @@ export async function renderPdf(html, { title = 'Document', signers = [], author
     y += st.after;
   }
   if (!bodyPages) newPage(); // empty document still gets a body page
+
+  if (inPlace.length && signers.length === 1) {
+    const bytes = await pdf.save({ useObjectStreams: false });
+    return { bytes, pageCount: pdf.getPageCount(), bodyPages, fields: inPlace.map(f => ({ signer: signers[0].ref, ...f })) };
+  }
 
   // ---------- Signatures page(s) ----------
   const L = SIG_LAYOUT, fields = [];

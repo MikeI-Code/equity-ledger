@@ -1,9 +1,10 @@
 // Fills the 83(b) election template (templates.js, id 'election83b') from an issuance in the ledger, for the Prepare 83(b)
 // button on the tracker. Nothing is guessed: a figure the records do not hold is left empty, and `notes` says what to check.
 import { deriveState, elections83b, fmvAt, restrictedVested } from './model.js';
+import { isOpen } from './signhelp.js';
 
 const num = (x) => Math.round(+x || 0).toLocaleString('en-US');
-const BLANK = '________________';
+const BLANK = '_'.repeat(44); // room to write by hand
 
 // Vesting in words, as the election's "restrictions" line. `r` is a certificate's `restricted` block.
 export function restrictionText(r) {
@@ -39,7 +40,15 @@ export function prepareElection(data, txId, asOf) {
   if (holder?.type && holder.type !== 'individual') notes.push('The holder is not an individual. The election is made by the person who performs the services, so ask a tax adviser.');
   notes.push('Taxpayer ID: leave it blank. They write it on the printed copy, so it is never stored here.');
 
-  return { notes, values: { txId, party: cert.holderId, address: holder?.address || BLANK, tin: '___-__-____', shares: t.shares, cls: cert.classId, date: t.date, year: t.date.slice(0, 4), restrictions, fmv, price: hasPaid ? +paid : '', irs: BLANK } };
+  return { notes, values: { txId, party: cert.holderId, address: holder?.address || BLANK, tin: '_____-____-_______', shares: t.shares, cls: cert.classId, date: t.date, year: t.date.slice(0, 4), restrictions, fmv, price: hasPaid ? +paid : '', irs: BLANK } };
+}
+
+// What can be done with a saved election, given its newest envelope: no edits while the holder is signing the sent copy; send
+// again once that one was declined, voided or expired, or when the form was changed after it was signed.
+export function electionSteps(doc, env) {
+  if (isOpen(env)) return { send: false, edit: false };
+  const signed = env?.status === 'completed', changed = signed && Date.parse(doc.updated || 0) > (env.completedAt || env.updatedAt || 0);
+  return { send: !signed || changed, edit: true, changed };
 }
 
 // What a saved election says differently from the ledger now (an entry corrected later, or a value changed by hand).

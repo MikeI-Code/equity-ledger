@@ -4,7 +4,7 @@ import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates,
 import { uid, deriveState, capTable, modelRound, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, sbcExpense, isoSplit, form3921, qsbsStatus, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, rule701, deadlines, delawareFranchiseTax, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, equityStatement, TEAM_RELATIONSHIPS, runScenario, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, votingPower, proRataRights, fmvHistory, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS, promisedEquity, promisedSummary, isOpenPromise, checkPromise, promiseDraft } from './model.js';
 import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, statementBody, equityStatementsDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
-import { prepareElection, electionDoc, electionDiffers } from './election83b.js';
+import { prepareElection, electionDoc, electionDiffers, electionSteps } from './election83b.js';
 import { envelopeRequest, applySignuDoc, idempotencyKey } from './esign.js';
 import { sendForSignature, sendUploadedPdf, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText, fetchSignedBytes } from './signing.js';
 import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, consentEffective, signerLabel, isOpen } from './signhelp.js';
@@ -1477,13 +1477,15 @@ function givenUpPanel(st) {
 }
 
 // Signature status of the holder's 83(b) election document (a saved election template, or their co-founder packet).
-const electionSig = (holderId) => { const e = latestFor(holderEnvs(holderId).filter(x => /^template:[^:]+:election83b$/.test(x.docRef) || x.docRef.startsWith('packet:'))); return e ? ` <span class="muted">Signature</span> ${envPill(e)}` : ''; };
+// An election prepared for one issuance shows only on that issuance (electionActions).
+const electionSig = (holderId) => { const e = latestFor(holderEnvs(holderId).filter(x => (/^template:[^:]+:election83b$/.test(x.docRef) && !(data.documents || []).find(d => d.id === x.docRef.split(':')[1])?.values?.txId) || x.docRef.startsWith('packet:'))); return e ? ` <span class="muted">Signature</span> ${envPill(e)}` : ''; };
 // The election form for one issuance: prepare it from the ledger, then open it and send it to the holder to sign.
 function electionActions(r) {
   const d = electionDoc(data, r.txId), can = storeCanWrite();
   if (!d) return can && r.status === 'due' ? `<p><a class="btn small primary" href="#/template/election83b?tx=${encodeURIComponent(r.txId)}">Prepare 83(b)</a> <span class="muted">Fills in the form from this issuance for you to check.</span></p>` : '';
-  const env = sigFor('template', d.id, 'election83b'), diff = r.status === 'due' ? electionDiffers(data, d, ui.asOf) : [];
-  return `<p>83(b) form ${pillOf(env)} <button type="button" class="btn small" data-act="doc" data-kind="saved" data-id="${esc(d.id)}">Open</button>${can && r.status === 'due' ? ` ${env ? '' : signSendBtn('template', 'election83b', d.id) + ' '}<a class="btn small" href="#/template/election83b?doc=${encodeURIComponent(d.id)}">Edit</a>` : ''}</p>${diff.length ? `<p class="muted">Check before it is mailed: the form differs from the ledger on ${esc(diff.join(', '))}.</p>` : ''}`;
+  const env = sigFor('template', d.id, 'election83b'), menu = menuFor(env), live = can && r.status === 'due', step = electionSteps(d, env), diff = live ? electionDiffers(data, d, ui.asOf) : [];
+  const notes = [live && !step.edit && 'To change the form, void the copy that is out for signature first.', step.changed && live && 'The form was changed after it was signed, so it has to be signed again.', diff.length && `Check before it is mailed: the form differs from the ledger on ${diff.join(', ')}.`].filter(Boolean);
+  return `<div class="row" style="grid-column: 1 / -1">83(b) form ${pillOf(env)} <button type="button" class="btn small" data-act="doc" data-kind="saved" data-id="${esc(d.id)}">Open</button>${live && step.send ? ' ' + signSendBtn('template', 'election83b', d.id) : ''}${live && step.edit ? ` <a class="btn small" href="#/template/election83b?doc=${encodeURIComponent(d.id)}">Edit</a>` : ''}${menu ? ' ' + rowMenu(d.title, menu) : ''}</div>${notes.map(x => `<p class="muted">${esc(x)}</p>`).join('')}`;
 }
 function elections83bPanel(st) {
   const list = elections83b(data, st);

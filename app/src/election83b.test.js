@@ -1,7 +1,9 @@
 // node src/election83b.test.js : the Prepare 83(b) button fills the election from the ledger and never guesses a figure.
 import { sampleCompany, promiseDraft, draftSetEntries } from './model.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
-import { prepareElection, electionDoc, electionDiffers, restrictionText } from './election83b.js';
+import { prepareElection, electionDoc, electionDiffers, electionSteps, restrictionText } from './election83b.js';
+import { buildEnvelope } from './esign.js';
+import { htmlToBlocks } from './pdf.js';
 let failed = 0;
 const eq = (a, b, msg) => { const ok = JSON.stringify(a) === JSON.stringify(b); console.log((ok ? 'ok   ' : 'FAIL ') + msg + (ok ? '' : ` (got ${JSON.stringify(a)}, want ${JSON.stringify(b)})`)); if (!ok) failed++; };
 const has = (r, re) => r.notes.some(n => re.test(n));
@@ -18,7 +20,7 @@ const make = ({ fmv = 0.02, price = 0.0001, cliff = 6, address = '1 Test Way, Sp
 const { d, common } = make(), r = prepareElection(d, 'tx', '2027-01-20'), v = r.values;
 eq([v.txId, v.party, v.shares, v.cls, v.date, v.year, v.fmv, v.price, v.address], ['tx', 'adv', 48000, common, '2027-01-14', '2027', 0.02, 0.0001, '1 Test Way, Springfield'], 'the advisor, shares, class, date, value, price and address come from the records');
 eq(v.restrictions, 'the shares vest monthly over 24 months from 2026-10-14, with nothing vesting in the first 6 months, and the company may buy back unvested shares at the original price if service ends', 'the vesting terms are the grant\'s own, not the template\'s founder terms');
-eq([v.tin, has(r, /never stored/), has(r, /taxable income/), has(r, /already vested/)], ['___-__-____', true, true, false], 'the taxpayer ID stays blank; a price below fair value is pointed out');
+eq([v.tin, has(r, /never stored/), has(r, /taxable income/), has(r, /already vested/)], ['_____-____-_______', true, true, false], 'the taxpayer ID stays blank; a price below fair value is pointed out');
 
 const t = TEMPLATES.find(x => x.id === 'election83b'), html = renderTemplate(d, t, v);
 eq([/48,000 shares/.test(html), /4,000,000/.test(html), /48 months with a 12-month/.test(html), html.includes('$960.00'), html.includes('$4.80'), html.includes('$955.20')], [true, false, false, true, true, true], 'the document shows the grant\'s figures and none of the founder defaults');
@@ -50,4 +52,17 @@ d.documents = [{ id: 'other', templateId: 'election83b', values: { party: 'adv' 
 eq([electionDoc(d, 'tx')?.id, electionDoc(d, 'x'), electionDiffers(d, d.documents[1], '2027-01-20')], ['doc', null, []], 'the saved election is found by its issuance and matches the ledger');
 d.ledger.find(e => e.id === 'tx').shares = 50000;
 eq(electionDiffers(d, d.documents[1], '2027-01-20'), ['shares'], 'a ledger entry changed afterwards is pointed out');
+
+{ // the PDF sent for signature: signed on the election itself, which is one page the holder can mail
+  const e = await buildEnvelope(d, { docId: 'election83b', kind: 'template', recordId: 'doc', title: 'Election', html, parties: { party: 'adv' } });
+  eq([e.pageCount, e.request.signers.map(s => s.email), e.request.fields.map(f => `${f.page} ${f.type}`)], [4, ['ada@x.test'], ['1 signature', '1 date', '2 signature', '2 date', '3 signature', '3 date']], 'the election, letter and statement are a page each and signed in place, with instructions last');
+  eq(e.request.fields.every(f => f.signer === e.request.signers[0].ref && f.x >= 0 && f.y >= 0 && f.x + f.width <= 1 && f.y + f.height <= 1), true, 'every field belongs to the holder and is on the page');
+  eq(htmlToBlocks('<ol><li>Name:<br>TIN: 1 <b>x</b></li></ol>')[0].runs.map(r => r.t).join(''), 'Name:\nTIN: 1 x', 'line breaks are kept, so the ID and address have their own lines');
+  eq(/Inc\.\./.test(html), false, 'no doubled full stop after the company name');
+  eq(htmlToBlocks('<p>a</p><div style="page-break-before:always"></div><div class="sig"><div>A</div><div>B</div></div>').map(b => [b.type, b.sign]), [['p', null], ['break', null], ['sig', null]].map(([t]) => [t, undefined]), 'other documents keep their Signatures page');
+}
+const doc = { updated: '2027-01-21T10:00:00Z' }, at = Date.parse('2027-01-20T10:00:00Z'), step = (env, x = {}) => { const s = electionSteps(x, env); return [s.send, s.edit]; };
+eq([step(null), step({ status: 'sent' }), step({ status: 'viewed' }), step({ status: 'completed', completedAt: at })], [[true, true], [false, false], [false, false], [false, true]], 'sent once; not edited while it is out');
+eq(['declined', 'voided', 'expired'].map(status => step({ status })), [[true, true], [true, true], [true, true]], 'a declined, voided or expired copy can be sent again');
+eq(step({ status: 'completed', completedAt: at }, doc), [true, true], 'changed after signing: it has to be signed again');
 process.exitCode = failed ? 1 : 0;
