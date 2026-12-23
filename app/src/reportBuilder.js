@@ -6,6 +6,7 @@
 import { todayLocal, deriveState, capTable } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { multiplyMoney } from './money.js';
+import { personDetails } from './awardViews.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => todayLocal();
@@ -17,16 +18,16 @@ const nameOf = (data, id) => data.stakeholders.find(s => s.id === id)?.name || '
 const clsOf = (data, id) => data.classes.find(c => c.id === id)?.name || '';
 const f = (key, label, type = 'text') => ({ key, label, type });
 
-const TX_LABEL = { correction: 'Entry corrected', holder_merge: 'Stakeholders merged', vesting_amend: 'Vesting terms recorded', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended' };
+const TX_LABEL = { cash_out: 'Vested units cashed out', performance: 'Performance result', offer: 'Award offer updated', approval: 'Grant approved', correction: 'Entry corrected', holder_merge: 'Stakeholders merged', vesting_amend: 'Vesting terms recorded', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended' };
 
 // Each source: { id, label, fields:[{key,label,type:'text'|'number'|'date'}], rows(data, asOf) -> [object] }
 export const SOURCES = [
   {
     id: 'stakeholders', label: 'Stakeholders',
-    fields: [f('name', 'Name'), f('type', 'Type'), f('relationship', 'Relationship'), f('title', 'Job title'), f('email', 'Email'), f('shares', 'Shares', 'number'), f('options', 'Options outstanding', 'number'), f('fd', 'Fully diluted', 'number'), f('pctFD', '% fully diluted', 'number'), f('cash', 'Amount invested', 'number')],
+    fields: [f('name', 'Name'), f('type', 'Type'), f('relationship', 'Relationship'), f('title', 'Job title'), f('email', 'Email'), f('department', 'Department'), f('extra', 'Other details'), f('shares', 'Shares', 'number'), f('options', 'Options outstanding', 'number'), f('fd', 'Fully diluted', 'number'), f('pctFD', '% fully diluted', 'number'), f('cash', 'Amount invested', 'number')],
     rows(data, asOf) {
       const ct = capTable(data, deriveState(data, asOf));
-      return data.stakeholders.map(s => { const r = ct.rows.find(x => x.holderId === s.id); return { name: s.name, type: s.type || '', relationship: s.relationship || '', title: s.title || '', email: s.email || '', shares: r?.shares || 0, options: r?.options || 0, fd: r?.fd || 0, pctFD: r?.pctFD || 0, cash: r?.cash || 0 }; });
+      return data.stakeholders.map(s => { const r = ct.rows.find(x => x.holderId === s.id); return { department: '', extra: '', ...personDetails(s), name: s.name, type: s.type || '', relationship: s.relationship || '', title: s.title || '', email: s.email || '', shares: r?.shares || 0, options: r?.options || 0, fd: r?.fd || 0, pctFD: r?.pctFD || 0, cash: r?.cash || 0 }; });
     },
   },
   {
@@ -39,15 +40,15 @@ export const SOURCES = [
   },
   {
     id: 'grants', label: 'Grants / awards',
-    fields: [f('label', 'Grant'), f('holder', 'Holder'), f('optionType', 'Type'), f('date', 'Grant date', 'date'), f('strike', 'Exercise price', 'number'), f('shares', 'Granted', 'number'), f('vested', 'Vested', 'number'), f('exercised', 'Exercised', 'number'), f('cancelled', 'Cancelled', 'number'), f('outstanding', 'Outstanding', 'number'), f('exercisable', 'Exercisable', 'number'), f('vestStart', 'Vesting start', 'date'), f('months', 'Vesting months', 'number'), f('cliffMonths', 'Cliff months', 'number'), f('pool', 'Plan'), f('status', 'Status')],
+    fields: [f('label', 'Grant'), f('holder', 'Holder'), f('optionType', 'Type'), f('offer', 'Offer status'), f('date', 'Grant date', 'date'), f('strike', 'Exercise price', 'number'), f('shares', 'Granted', 'number'), f('vested', 'Vested', 'number'), f('exercised', 'Exercised', 'number'), f('cancelled', 'Cancelled', 'number'), f('outstanding', 'Outstanding', 'number'), f('exercisable', 'Exercisable', 'number'), f('vestStart', 'Vesting start', 'date'), f('months', 'Vesting months', 'number'), f('cliffMonths', 'Cliff months', 'number'), f('pool', 'Plan'), f('status', 'Status')],
     rows(data, asOf) {
       const st = deriveState(data, asOf);
-      return st.grants.map(g => ({ label: g.label, holder: nameOf(data, g.holderId), optionType: g.optionType || '', date: g.date, strike: g.strike, shares: g.shares, vested: g.vested, exercised: g.exercised, cancelled: g.cancelled, outstanding: g.outstanding, exercisable: g.exercisable, vestStart: g.vestStart, months: g.months || 0, cliffMonths: g.cliffMonths || 0, pool: data.pools.find(p => p.id === g.poolId)?.name || '', status: g.terminatedOn ? 'Service ended' : g.vested >= g.shares ? 'Fully vested' : 'Vesting' }));
+      return [...st.grants, ...st.phantoms].map(g => ({ offer: g.offerStatus || '', label: g.label, holder: nameOf(data, g.holderId), optionType: g.optionType || '', date: g.date, strike: g.strike, shares: g.shares, vested: g.vested, exercised: g.exercised, cancelled: g.cancelled, outstanding: g.outstanding, exercisable: g.exercisable, vestStart: g.vestStart, months: g.months || 0, cliffMonths: g.cliffMonths || 0, pool: data.pools.find(p => p.id === g.poolId)?.name || '', status: g.terminatedOn ? 'Service ended' : g.vested >= g.shares ? 'Fully vested' : 'Vesting' }));
     },
   },
   {
     id: 'transactions', label: 'Ledger transactions',
-    fields: [f('date', 'Date', 'date'), f('event', 'Event'), f('holder', 'Stakeholder'), f('security', 'Security'), f('shares', 'Shares', 'number'), f('price', 'Price', 'number'), f('amount', 'Amount', 'number'), f('note', 'Note')],
+    fields: [f('date', 'Date', 'date'), f('event', 'Event'), f('holder', 'Stakeholder'), f('security', 'Security'), f('shares', 'Shares', 'number'), f('price', 'Price', 'number'), f('amount', 'Amount', 'number'), f('note', 'Note'), f('tags', 'Tags')],
     rows(data, asOf) {
       const st = deriveState(data, '9999-12-31');
       const cert = (id) => st.allCerts.find(c => c.id === id);
@@ -55,7 +56,7 @@ export const SOURCES = [
         const c = t.certId ? cert(t.certId) : null; const g = t.grantId ? effectiveLedger(data).find(x => x.id === t.grantId) : null;
         const holderId = t.holderId || t.toHolderId || c?.holderId || g?.holderId;
         const security = t.classId ? clsOf(data, t.classId) : c ? c.label : g ? g.label : t.poolId ? (data.pools.find(p => p.id === t.poolId)?.name || '') : t.safeId ? (effectiveLedger(data).find(x => x.id === t.safeId)?.label || '') : t.label || '';
-        return { date: t.date, event: TX_LABEL[t.type] || t.type, holder: holderId ? nameOf(data, holderId) : '', security, shares: t.shares || 0, price: t.price || t.strike || 0, amount: t.amount || (t.shares && t.price ? multiplyMoney(t.shares, t.price) : 0), note: t.note || t.source || '' };
+        return { date: t.date, event: TX_LABEL[t.type] || t.type, holder: holderId ? nameOf(data, holderId) : '', security, tags: (t.tags || []).join(', '), shares: t.shares || t.units || 0, price: t.price || t.strike || 0, amount: t.amount || (t.shares && t.price ? multiplyMoney(t.shares, t.price) : 0), note: t.note || t.source || '' };
       });
     },
   },

@@ -4,7 +4,10 @@
 import { todayLocal, deriveState, capTable, vestingSchedule, vestedShares, addMonths, fmvAt } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { multiplyMoney, roundTo, sumMoney } from './money.js';
+import { personDetails, detailColumns } from './awardViews.js';
 
+const tagged = (data) => (data?.ledger || []).some((t) => t.tags?.length);
+const netColumns = (data) => ((data?.ledger || []).some((t) => t.method === 'net') ? [['withheld', 'Shares withheld'], ['issued', 'Shares issued']] : []);
 const byDate = (a, b) => (a.date || '').localeCompare(b.date || '');
 const inPeriod = (d, o) => (!o.from || d >= o.from) && (!o.to || d <= o.to);
 
@@ -35,24 +38,24 @@ export const REPORTS = [
   {
     id: 'captable-ledger', category: 'Cap table', name: 'Cap table ledger', period: true,
     blurb: 'Every recorded event in date order, with who it affected and the shares or amount involved.',
-    columns: () => [['date', 'Date'], ['event', 'Event'], ['holder', 'Stakeholder'], ['security', 'Security'], ['shares', 'Shares'], ['amount', 'Amount'], ['note', 'Note']],
+    columns: (data) => [['date', 'Date'], ['event', 'Event'], ['holder', 'Stakeholder'], ['security', 'Security'], ['shares', 'Shares'], ['amount', 'Amount'], ['note', 'Note'], ...(tagged(data) ? [['tags', 'Tags']] : [])],
     rows(data, o) {
       const h = helpers(data);
       return [...effectiveLedger(data)].filter(t => inPeriod(t.date, o)).sort(byDate).map(t => {
         const c = t.certId ? h.cert(t.certId) : null; const g = t.grantId ? h.grant(t.grantId) : null;
         const holder = t.holderId || t.toHolderId || c?.holderId || g?.holderId;
         const security = t.classId ? h.cls(t.classId) : c ? c.label : g ? g.label : t.poolId ? h.pool(t.poolId) : t.safeId ? (effectiveLedger(data).find(x => x.id === t.safeId)?.label || '') : t.label || '';
-        return { date: t.date, event: EVENT[t.type] || t.type, holder: holder ? h.name(holder) : '', security, shares: t.shares || '', amount: t.amount || (t.shares && t.price ? multiplyMoney(t.shares, t.price) : ''), note: t.note || t.source || '' };
+        return { date: t.date, event: EVENT[t.type] || t.type, holder: holder ? h.name(holder) : '', security, shares: t.shares || t.units || '', ...(t.tags?.length ? { tags: t.tags.join(', ') } : {}), amount: t.amount || (t.shares && t.price ? multiplyMoney(t.shares, t.price) : ''), note: t.note || t.source || '' };
       });
     },
   },
   {
     id: 'directory', category: 'Stakeholders', name: 'Stakeholder directory', period: false,
     blurb: 'Profile, relationship, employment and contact details for every stakeholder, with what each holds.',
-    columns: () => [['name', 'Name'], ['type', 'Type'], ['relationship', 'Relationship'], ['title', 'Job title'], ['employeeId', 'Employee ID'], ['costCenter', 'Cost center'], ['email', 'Email'], ['address', 'Address'], ['shares', 'Shares'], ['options', 'Options']],
+    columns: (data) => [['name', 'Name'], ['type', 'Type'], ['relationship', 'Relationship'], ['title', 'Job title'], ['employeeId', 'Employee ID'], ['costCenter', 'Cost center'], ['email', 'Email'], ['address', 'Address'], ['shares', 'Shares'], ['options', 'Options'], ...detailColumns(data)],
     rows(data, o) {
       const ct = capTable(data, deriveState(data, o.asOf));
-      return data.stakeholders.map(s => { const r = ct.rows.find(x => x.holderId === s.id); return { name: s.name, type: s.type || '', relationship: s.relationship || '', title: s.title || '', employeeId: s.employeeId || '', costCenter: s.costCenter || '', email: s.email || '', address: s.address || '', shares: r?.shares || 0, options: r?.options || 0 }; });
+      return data.stakeholders.map(s => { const r = ct.rows.find(x => x.holderId === s.id); return { ...personDetails(s), name: s.name, type: s.type || '', relationship: s.relationship || '', title: s.title || '', employeeId: s.employeeId || '', costCenter: s.costCenter || '', email: s.email || '', address: s.address || '', shares: r?.shares || 0, options: r?.options || 0 }; });
     },
   },
   {
@@ -61,7 +64,7 @@ export const REPORTS = [
     columns: () => [['grant', 'Grant'], ['holder', 'Holder'], ['type', 'Type'], ['date', 'Grant date'], ['strike', 'Exercise price'], ['granted', 'Granted'], ['vestStart', 'Vesting start'], ['schedule', 'Schedule'], ['vested', 'Vested'], ['unvested', 'Unvested'], ['vestEnd', 'Fully vested on'], ['status', 'Status']],
     rows(data, o) {
       const { name } = helpers(data); const st = deriveState(data, o.asOf);
-      return st.grants.map(g => ({ grant: g.label, holder: name(g.holderId), type: g.optionType || '', date: g.date, strike: g.strike, granted: g.shares, vestStart: g.vestStart, schedule: `${g.months} months${g.cliffMonths ? `, ${g.cliffMonths}-month cliff` : ''}, every ${g.every || 1} month${(g.every || 1) === 1 ? '' : 's'}`, vested: g.vested, unvested: Math.max(0, g.shares - g.vested - g.cancelled), vestEnd: addMonths(g.vestStart, g.months || 0), status: g.terminatedOn ? 'Service ended ' + g.terminatedOn : g.vested >= g.shares ? 'Fully vested' : 'Vesting' }));
+      return [...st.grants, ...st.phantoms].map(g => ({ grant: g.label, holder: name(g.holderId), type: g.optionType || '', date: g.date, strike: g.strike, granted: g.shares, vestStart: g.vestStart, schedule: `${g.months} months${g.cliffMonths ? `, ${g.cliffMonths}-month cliff` : ''}, every ${g.every || 1} month${(g.every || 1) === 1 ? '' : 's'}`, vested: g.vested, unvested: Math.max(0, g.shares - g.vested - g.cancelled), vestEnd: addMonths(g.vestStart, g.months || 0), status: g.terminatedOn ? 'Service ended ' + g.terminatedOn : g.vested >= g.shares ? 'Fully vested' : 'Vesting' }));
     },
   },
   {
@@ -84,7 +87,7 @@ export const REPORTS = [
     columns: () => [['grant', 'Grant'], ['holder', 'Holder'], ['date', 'Vesting date'], ['shares', 'Shares'], ['cumulative', 'Cumulative'], ['status', 'Status']],
     rows(data, o) {
       const { name } = helpers(data); const st = deriveState(data, o.asOf); const out = [];
-      for (const g of st.grants) for (const t of vestingSchedule(g)) out.push({ grant: g.label, holder: name(g.holderId), date: t.date, shares: t.shares, cumulative: t.cumulative, status: g.terminatedOn && t.date > g.terminatedOn ? 'Forfeited' : t.date <= o.asOf ? 'Vested' : 'Upcoming' });
+      for (const g of [...st.grants, ...st.phantoms]) for (const t of vestingSchedule(g)) out.push({ grant: g.label, holder: name(g.holderId), date: t.date, shares: t.shares, cumulative: t.cumulative, status: g.refused || (g.terminatedOn && t.date > g.terminatedOn) ? 'Forfeited' : t.date <= o.asOf ? 'Vested' : 'Upcoming' });
       return out.sort(byDate);
     },
   },
@@ -94,7 +97,7 @@ export const REPORTS = [
     columns: (data, o) => [['grant', 'Grant'], ['holder', 'Holder'], ...monthKeys(o).map(m => ['m:' + m, m]), ['total', 'Total']],
     rows(data, o) {
       const { name } = helpers(data); const st = deriveState(data, o.asOf); const keys = monthKeys(o);
-      const rows = st.grants.filter(g => !g.terminatedOn || g.terminatedOn > o.asOf).map(g => {
+      const rows = [...st.grants, ...st.phantoms].filter(g => !g.refused && (!g.terminatedOn || g.terminatedOn > o.asOf)).map(g => {
         const r = { grant: g.label, holder: name(g.holderId), total: 0 };
         for (const m of keys) { const end = monthEnd(m); const start = monthEnd(prevMonth(m)); const v = Math.max(0, vestedShares(g, end) - vestedShares(g, start)); r['m:' + m] = v; r.total += v; }
         return r;
@@ -107,13 +110,13 @@ export const REPORTS = [
   {
     id: 'exercises', category: 'Equity awards', name: 'Exercise report', period: true,
     blurb: 'Option exercises in the period: shares, exercise price, cash paid and the 409A value on the day.',
-    columns: () => [['date', 'Exercise date'], ['holder', 'Holder'], ['grant', 'Grant'], ['type', 'Type'], ['shares', 'Shares'], ['strike', 'Exercise price'], ['paid', 'Cash paid'], ['fmv', '409A value per share'], ['spread', 'Spread (FMV − price) × shares'], ['certificate', 'Certificate']],
+    columns: (data) => [['date', 'Exercise date'], ['holder', 'Holder'], ['grant', 'Grant'], ['type', 'Type'], ['shares', 'Shares'], ['strike', 'Exercise price'], ['paid', 'Cash paid'], ['fmv', '409A value per share'], ['spread', 'Spread (FMV − price) × shares'], ['certificate', 'Certificate'], ...netColumns(data)],
     rows(data, o) {
       const h = helpers(data);
       const made = new Map(deriveState(data, '9999-12-31').exercises.map(x => [x.id, x])); // price and count on the day
       return effectiveLedger(data).filter(t => t.type === 'exercise' && inPeriod(t.date, o)).sort(byDate).map(t => {
         const g = h.grant(t.grantId); const c = h.cert(t.id); const x = made.get(t.id); const n = x ? x.units : c ? c.shares : t.shares; const strike = x ? x.strike : g?.strike || 0; const f = fmvAt(data, t.date);
-        return { date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike, paid: multiplyMoney(n, strike), fmv: f ? f.value : '', spread: f ? multiplyMoney(n, roundTo(Math.max(0, f.value - strike), 10)) : '', certificate: c?.label || '' };
+        return { ...(x?.method === 'net' ? { withheld: x.withheld, issued: x.issued } : {}), date: t.date, holder: h.name(g?.holderId), grant: g?.label || '', type: g?.optionType || '', shares: n, strike, paid: x?.method === 'net' ? 0 : multiplyMoney(n, strike), fmv: f ? f.value : '', spread: f ? multiplyMoney(n, roundTo(Math.max(0, f.value - strike), 10)) : '', certificate: c?.label || '' };
       });
     },
   },
@@ -123,7 +126,7 @@ export const REPORTS = [
     columns: () => [['grant', 'Grant'], ['holder', 'Holder'], ['ended', 'Service ended'], ['cancelled', 'Unvested cancelled'], ['vestedLeft', 'Vested not exercised'], ['deadline', 'Exercise by'], ['status', 'Status']],
     rows(data, o) {
       const { name } = helpers(data); const st = deriveState(data, o.asOf);
-      return st.grants.filter(g => g.terminatedOn).map(g => { const left = Math.max(0, g.vested - g.exercised); return { grant: g.label, holder: name(g.holderId), ended: g.terminatedOn, cancelled: g.cancelled, vestedLeft: left, deadline: g.windowClosesOn || '', status: !left ? 'Closed' : g.windowLapsed || g.expired ? 'Lapsed' : g.windowClosesOn ? 'Window open' : 'No deadline' }; });
+      return [...st.grants, ...st.phantoms].filter(g => g.terminatedOn).map(g => { const left = Math.max(0, g.vested - g.exercised); return { grant: g.label, holder: name(g.holderId), ended: g.terminatedOn, cancelled: g.cancelled, vestedLeft: left, deadline: g.windowClosesOn || '', status: !left ? 'Closed' : g.windowLapsed || g.expired ? 'Lapsed' : g.windowClosesOn ? 'Window open' : 'No deadline' }; });
     },
   },
   {
@@ -190,7 +193,7 @@ export const REPORTS = [
   },
 ];
 
-const EVENT = { correction: 'Entry corrected', holder_merge: 'Stakeholders merged', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service ended', safe: 'Convertible issued', safe_convert: 'Convertible converted' };
+const EVENT = { cash_out: 'Vested units cashed out', performance: 'Performance result', offer: 'Award offer updated', approval: 'Grant approved', correction: 'Entry corrected', holder_merge: 'Stakeholders merged', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service ended', safe: 'Convertible issued', safe_convert: 'Convertible converted' };
 function monthKeys(o) { const n = Math.max(1, Math.min(36, +o.months || 12)); const out = []; let m = o.asOf.slice(0, 7); for (let i = 0; i < n; i++) { m = nextMonth(m); out.push(m); } return out; }
 function nextMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; }
 function prevMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; }
