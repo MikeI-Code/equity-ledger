@@ -140,6 +140,7 @@ check(!!used?.lastUsedAt && !!used.revokedAt, 'and both facts are kept');
 // fair market values need the Valuation permission, on every route and in every report
 const VALUE = 7.77123;
 const OTHER = 9.88456;
+const PAID_OUT = '67.71'; // 10 x (VALUE - 1)
 const valued = await owner.post('/companies', { name: 'Valued Test Inc.', data: company({
   stakeholders: [person('ada', 'Ada Example', 'Engineering')],
   fmvs: [{ id: 'f1', date: '2024-01-01', value: VALUE, type: 'appraisal', source: 'Invented appraiser' }],
@@ -153,6 +154,10 @@ const valued = await owner.post('/companies', { name: 'Valued Test Inc.', data: 
     // done at another value than the 409A record's, which the report remarks on in words
     tx('n', 'exercise', '2024-05-01', { grantId: 'g', shares: 20, method: 'net', fmv: OTHER, withheldShares: 3,
       payment: { reference: 'P-2', receivedOn: '2024-05-01', amount: 0 } }),
+    // a SAR paid in cash: what was paid out, units x (value - base), would give the value away as surely
+    tx('sg', 'grant', '2024-01-02', { holderId: 'ada', poolId: 'plan', shares: 100, strike: 1, awardType: 'SAR',
+      optionType: 'SAR', label: 'SAR-1', vestStart: '2022-01-01', months: 12, cliffMonths: 0 }),
+    tx('sx', 'exercise', '2024-06-01', { grantId: 'sg', shares: 10, fmv: VALUE, settleIn: 'cash' }),
   ],
 }) });
 const areas = ['captable', 'people', 'awards', 'exercises', 'fundraising', 'reports', 'settings'];
@@ -164,13 +169,14 @@ const paths = ['/company', '/people', '/captable', '/awards', '/transactions?lim
   ...REPORTS.map((r) => `/reports/${r.id}?asOf=2026-01-01`)];
 for (const path of paths) {
   const got = await read(without, path);
-  assert(![VALUE, OTHER].some((v) => JSON.stringify(got.body).includes(String(v))), 'no fair market value in ' + path);
+  const text = JSON.stringify(got.body);
+  assert(![VALUE, OTHER, PAID_OUT].some((v) => text.includes(String(v))), 'no fair market value in ' + path);
 }
 check((await read(without, '/reports/fmv')).status === 403, 'the value history is refused');
 check(!(await read(without, '/reports')).body.reports.some((/** @type {any} */ r) => r.id === 'fmv'),
   'and not offered');
 const exercises = (await read(without, '/reports/exercises?asOf=2026-01-01')).body;
-check(exercises.rows.length === 3
+check(exercises.rows.length === 4
   && !exercises.columns.some((/** @type {any} */ c) => /fmv|spread|valueNote/.test(c[0]))
   && !exercises.rows.some((/** @type {any} */ r) => 'fmv' in r || 'spread' in r || 'valueNote' in r),
 'the exercise report comes without its value columns');

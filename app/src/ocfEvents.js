@@ -104,6 +104,25 @@ export function cancelledByDeparture(data, e) {
   return at(ledger) - at(ledger.filter((x) => x.id !== e.id));
 }
 
+/**
+ * The cancellation of an option's unvested units when a repurchase of its early-exercised shares is also the departure.
+ * Nothing when the repurchase does not say service ended, or the departure is recorded already.
+ * @param {CompanyData} data
+ * @param {Record<string, any>} e the repurchase entry
+ * @param {string | undefined} grantId the option the shares were bought from
+ * @returns {Record<string, unknown>[]}
+ */
+export function sourceCancellations(data, e, grantId) {
+  if (!e.terminated || !grantId) return [];
+  const gone = cancelledByDeparture(data, { id: e.id, date: e.date, grantId });
+  if (!(gone > 0)) return [];
+  return [{
+    object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: `tx_${e.id}_${grantId}`, date: e.date,
+    security_id: 'sec_' + grantId, quantity: String(gone), reason_text: 'Service ended: unvested options cancelled',
+    comments: [mark('derived', { by: 'departure' })],
+  }];
+}
+
 /** The OCF kind of a plan award, and the price field that goes with it. */
 export function compensationOf(
   /** @type {Record<string, any>} */ e, /** @type {(n: number) => object} */ money,

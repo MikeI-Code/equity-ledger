@@ -300,7 +300,9 @@ export async function createExerciseRequest(store, session, { grantId, shares, n
 }
 export async function cancelExerciseRequest(store, session, id, now = Date.now()) {
   const r = await store.get('requests', String(id));
-  if (!r || r.holderId !== session.holderId || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
+  // session.holderIds is every record that is this person: the list shows requests made under any of them
+  const own = session.holderIds || [session.holderId];
+  if (!r || !own.includes(r.holderId) || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
   if (r.status !== 'pending' || !canMove(r.status, 'cancelled')) throw new PortalError(409, 'not_pending', 'Only a pending request can be cancelled.');
   r.status = 'cancelled'; r.decidedAt = now;
   await store.put('requests', r.id, r, { holderId: r.holderId });

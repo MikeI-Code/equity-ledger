@@ -115,6 +115,10 @@ const CASES = {
     exercise({ date: '2024-03-01', shares: 4800, early: true }),
     { id: 'rp', type: 'repurchase', date: '2027-07-15', certId: 'x1', shares: 600, terminated: true,
       terminationReason: 'without_cause' }]),
+  'part exercised early, repurchased as leaving': company([grant({ allowEarlyExercise: true }),
+    exercise({ date: '2024-03-01', shares: 2000, early: true }),
+    { id: 'rp', type: 'repurchase', date: '2025-07-15', certId: 'x1', shares: 500, terminated: true,
+      terminationReason: 'without_cause' }]),
   'SAR paid in cash': company([grant({ awardType: 'SAR', optionType: 'SAR' }), exercise({ fmv: 3 })]),
   'SAR paid in shares': company([grant({ awardType: 'SAR', optionType: 'SAR' }),
     exercise({ fmv: 3, settleIn: 'shares' })]),
@@ -237,6 +241,15 @@ for (const [name, data] of Object.entries(CASES)) {
     return JSON.stringify(picture(back, date)) !== JSON.stringify(picture(data, date)) || !report.reconciliation.ok;
   });
   assert(!wrong.length, `${name}: a file as of a date matches that date ${wrong.join(' ')}`);
+}
+
+// leaving by way of a repurchase cancels the unvested options, and the file says so for other readers
+{
+  const items = /** @type {Row} */ (toOCF(CASES['part exercised early, repurchased as leaving']))[
+    'Transactions.ocf.json'].items;
+  const gone = items.filter((/** @type {Row} */ t) => t.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION');
+  assert(gone.length === 1 && gone[0].security_id === 'sec_g1' && gone[0].quantity === '2800',
+    `the unvested options are cancelled in the file: ${JSON.stringify(gone)}`);
 }
 
 // an amendment made later is not in a file dated before it

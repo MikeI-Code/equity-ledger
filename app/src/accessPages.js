@@ -182,6 +182,8 @@ async function loadRoles() {
 }
 
 const KEY = 'access-role';
+/** What was typed belongs to one role: a save that answers late must not fill the form of another. */
+const roleKey = (/** @type {string} */ editing) => `${KEY}:${editing}`;
 
 /** Departments and cost centres typed as a comma separated list. */
 const units = (/** @type {string} */ words) => words.split(',').map((w) => w.trim()).filter(Boolean);
@@ -210,22 +212,23 @@ function recorded(/** @type {'department'|'costCenter'} */ field) {
 }
 
 function roleForm(/** @type {Row | undefined} */ role) {
+  const key = roleKey(state.editing);
   const areas = Object.entries(AREAS).map(([area, spec]) => {
-    const boxes = Object.entries(spec.actions).map(([action, label]) => checkbox(KEY, 'perm', label, {
+    const boxes = Object.entries(spec.actions).map(([action, label]) => checkbox(key, 'perm', label, {
       value: `${area}:${action}`, checked: !!role?.permissions[area]?.includes(action),
     })).join('');
     return `<fieldset><legend>${esc(spec.label)}</legend>${boxes}</fieldset>`;
   }).join('');
   return `<form class="stack" data-form="${KEY}"><h3>${role ? 'Edit role' : 'New role'}</h3>
-    ${input(KEY, 'name', 'Name of the role', { value: role?.name, attrs: 'maxlength="80" required' })}
+    ${input(key, 'name', 'Name of the role', { value: role?.name, attrs: 'maxlength="80" required' })}
     ${areas}
-    ${input(KEY, 'departments', 'Limit to departments', { value: role?.departments.join(', ') })}
+    ${input(key, 'departments', 'Limit to departments', { value: role?.departments.join(', ') })}
     <p class="muted">${recorded('department')}</p>
-    ${input(KEY, 'costCenters', 'Limit to cost centers', { value: role?.costCenters.join(', ') })}
+    ${input(key, 'costCenters', 'Limit to cost centers', { value: role?.costCenters.join(', ') })}
     <p class="muted">${recorded('costCenter')}</p>
     <p class="muted">Leave both empty for the whole company. A role limited this way reaches a person in any of the
       departments or cost centers named. Totals it sees cover only those people.</p>
-    ${problemBox(KEY)}
+    ${problemBox(key)}
     <p class="row"><button class="btn primary" name="intent" value="save">Save role</button>
       <button class="btn" name="intent" value="preview">Preview what it sees</button>
       <button type="button" class="btn ghost" data-act="access-close">Close</button></p></form>`;
@@ -234,29 +237,35 @@ function roleForm(/** @type {Row | undefined} */ role) {
 async function saveRole(/** @type {Submission} */ submission, /** @type {boolean} */ preview) {
   const values = formValues(submission.form);
   const role = definition(values);
-  const id = state.editing === 'new' ? '' : state.editing;
-  await once(KEY, async () => {
+  const editing = state.editing;
+  const id = editing === 'new' ? '' : editing;
+  const key = roleKey(editing);
+  await once(key, async () => {
     try {
       if (preview) {
         const { view } = await request('POST', '/roles/preview', role);
-        keepDraft(KEY, values);
+        if (state.editing !== editing) return;
+        keepDraft(key, values);
         state.preview = view;
         ctx.render();
         return;
       }
       await request(id ? 'PUT' : 'POST',
         id ? `/roles/${encodeURIComponent(id)}` : '/roles', role);
-      close();
+      if (state.editing === editing) close();
+      else forgetDraft(key);
       ctx.toast('Role saved.');
       await loadRoles();
     } catch (e) {
-      refuse(ctx, submission, KEY, [failed(e).error]);
+      // the form on screen may be another role's by now, so the refusal is also said aloud
+      if (state.editing !== editing) ctx.toast(`${role.name || 'The role'} was not saved. ${failed(e).error}`);
+      refuse(ctx, submission, key, [failed(e).error]);
     }
   });
 }
 
 function close() {
-  forgetDraft(KEY);
+  forgetDraft(roleKey(state.editing));
   state.editing = '';
   state.preview = null;
 }

@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { MemoryAccountStore } from '../api/_lib/accounts/store.js';
 import { handleAccount } from '../api/_lib/accounts.js';
 import { handlePortal, _resetLimiter } from '../api/_lib/portal.js';
+import { cancelExerciseRequest } from '../api/_lib/portal/service.js';
 import { MemoryStore } from '../api/_lib/portal/store.js';
 import { withAliases } from '../api/_lib/notices/deliver.js';
 import { keptHolder, sameHolder } from './corrections.js';
@@ -210,3 +211,12 @@ await portal('/revoke', { ...admin, body: { holderId: 'bo' } });
 check((await portal('/me', { cookie: ada })).status === 401 && (await portal('/me', { cookie: bo })).status === 401,
   'revoking the kept record ends the merged sign-in too');
 check(deriveState(data, '2026-11-10').grants[0].holderId === 'bo', 'the ledger reads the grant as Bo\'s');
+
+// a request made under the merged record is listed for the person, so they can cancel it too
+{
+  const rows = new MemoryStore();
+  await rows.put('requests', 'xr1', { id: 'xr1', holderId: 'ada', status: 'pending', createdAt: 1 },
+    { holderId: 'ada' });
+  const person = { holderId: 'bo', holderIds: ['bo', 'ada'] };
+  check((await cancelExerciseRequest(rows, person, 'xr1')).status === 'cancelled', 'cancelled under either record');
+}

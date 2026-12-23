@@ -400,7 +400,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     }
     const cm = path.match(/^\/requests\/([^/]+)\/cancel$/);
     if (cm && m === 'POST') {
-      const request = await svc.cancelExerciseRequest(store, needSession(), decodeURIComponent(cm[1]), now);
+      const request = await svc.cancelExerciseRequest(store, await person(), decodeURIComponent(cm[1]), now);
       await exerciseEvent(env, now, 'exercise.cancelled', session.companyId, request, session.holderId);
       return json(200, { request });
     }

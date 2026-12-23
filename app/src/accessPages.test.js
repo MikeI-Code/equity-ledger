@@ -152,6 +152,14 @@ check(given.chosen.join() === roleId, 'a refused assignment keeps the role chose
 const owner = /<option value="([^"]+)">owner@example\.test/.exec(given.html)?.[1] || '';
 const own = await refused('access-assign', { userId: owner, roleId });
 check(owner && own.chosen.join() === `${owner},${roleId}`, 'and the member chosen');
+// a refusal that arrives after another role was opened stays with the role it was typed for
+feature.actions?.['access-edit'](/** @type {any} */ ({ dataset: { id: roleId } }), /** @type {any} */ ({}));
+submit('access-role', { ...role, name: '', departments: 'Latecomer' }, 'save');
+feature.actions?.['access-new'](/** @type {any} */ ({ dataset: {} }), /** @type {any} */ ({}));
+await settle(() => toasts.some((t) => /was not saved/.test(t)));
+check(!kept('access-role').html.includes('Latecomer') && !/data-formerr>[^<]/.test(kept('access-role').html),
+  'another role\'s form is not filled with it');
+feature.actions?.['access-close'](/** @type {any} */ ({ dataset: {} }), /** @type {any} */ ({}));
 const realFetch = globalThis.fetch;
 globalThis.fetch = /** @type {any} */ (async (/** @type {string} */ path, /** @type {any} */ init) => {
   if (path.endsWith('/access-invites')) throw new TypeError('the network is down');

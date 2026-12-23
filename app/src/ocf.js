@@ -10,7 +10,7 @@ import { mark, addComments } from './ocfMarkers.js';
 import { omissionComments } from './ocfLimits.js';
 import {
   lapseTransactions, exerciseWindows, eventTransactions, asIssued, refusalTransactions, securityEntries,
-  cancelledByDeparture, departedGrants, exerciseComment, compensationOf, repurchaseTransactions,
+  cancelledByDeparture, departedGrants, sourceCancellations, exerciseComment, compensationOf, repurchaseTransactions,
 } from './ocfEvents.js';
 import { effectiveLedger } from './corrections.js';
 
@@ -147,6 +147,7 @@ export function toOCF(data, { asOf } = {}) {
         break;
       }
       case 'repurchase': {
+        tx.push(...sourceCancellations(data, e, certById[e.certId]?.earlyFrom));
         tx.push(...repurchaseTransactions(e, { certs: certById, repurchases: st.repurchases, offers: data.tenderOffers }, currency));
         break;
       }
