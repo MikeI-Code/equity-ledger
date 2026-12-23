@@ -131,7 +131,7 @@ export async function runSchedules(d, { data, people, today }) {
     };
     await d.records.put(d.company.id, 'run', runId, run);
     if (status !== 'sent') await reportFailure(d, people, run);
-    if (ok) await emitEvent(null, { kind: 'report.ready', companyId: d.company.id, subject: runId });
+    if (ok) await emitEvent({}, { kind: 'report.ready', companyId: d.company.id, subject: runId, data: {} });
     await trim(d);
   }
 }

@@ -107,7 +107,7 @@ async function publishAnnouncement(r, /** @type {string} */ id) {
   }
   const a = await publish(r.where, id, { data: await companyData(r), email, now: r.now });
   await logged(r, 'notices.announcement_published', { id, recipients: a.recipients.length, email });
-  await emitEvent({ now: r.now }, { kind: 'announcement.published', companyId: r.companyId, subject: id });
+  await emitEvent({ now: r.now }, { kind: 'announcement.published', companyId: r.companyId, subject: id, data: {} });
   return { id, count: a.recipients.length };
 }
 

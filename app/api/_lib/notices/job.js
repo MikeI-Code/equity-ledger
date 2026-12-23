@@ -54,7 +54,7 @@ const why = (/** @type {any} */ e) => e?.code || e?.name || 'error'; // never th
 /**
  * The key under which an event is queued and later claimed. The daily check claims vesting, offers and windows
  * under the same subjects and stages, so an event and the check cannot both send one.
- * @param {import('../events.js').AppEventNotice} event
+ * @param {import('../events.js').AppNotice} event
  * @param {string} today
  */
 function stageOfEvent(event, today) {
@@ -66,7 +66,7 @@ function stageOfEvent(event, today) {
 /**
  * Writes an event down for delivery, if its kind is switched on.
  * @param {Pick<Job, 'accounts' | 'now'>} job
- * @param {import('../events.js').AppEventNotice} event
+ * @param {import('../events.js').AppNotice} event
  * @returns {Promise<boolean>} whether there is now something to send
  */
 export async function queueEvent({ accounts, now = Date.now() }, event) {

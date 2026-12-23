@@ -365,7 +365,7 @@ async function suite(makeStore, label) {
   });
   const quiet = console.error;
   console.error = () => {};
-  await emitEvent({}, { kind: 'offer.sent', companyId: 'x', subject: 'y' });
+  await emitEvent({}, { kind: 'offer.sent', companyId: 'x', subject: 'y', data: {} });
   console.error = quiet;
   off();
   assert(true, 'a failing listener is contained');
