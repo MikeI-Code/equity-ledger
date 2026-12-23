@@ -11,9 +11,14 @@
     "migrate": "node server/migrate.mjs",
     "connect-signudoc": "node server/connect-signudoc.mjs",
     "dev": "vite",
-    "ocr-assets": "node scripts/copy-ocr-assets.mjs"
+    "ocr-assets": "node scripts/copy-ocr-assets.mjs",
+    "lint": "eslint ."
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-jsdoc": "^63.3.3",
+    "globals": "^17.15.1",
     "vite": "^5.4.0"
   },
   "dependencies": {
