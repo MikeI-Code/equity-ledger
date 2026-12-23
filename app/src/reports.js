@@ -3,6 +3,7 @@
 // (a period for transaction reports) and months (for the vesting distribution).
 import { todayLocal, deriveState, capTable, vestingSchedule, vestedShares, addMonths, fmvAt } from './model.js';
 import { effectiveLedger } from './corrections.js';
+import { offerStatus } from './awardEvents.js';
 import { multiplyMoney, roundTo, sumMoney } from './money.js';
 import { personDetails, detailColumns } from './awardViews.js';
 import { asIssued } from './ocfEvents.js';
@@ -131,6 +132,18 @@ export const REPORTS = [
     },
   },
   {
+    id: 'offer-acceptance', category: 'Equity awards', name: 'Offer and acceptance status', period: false,
+    blurb: 'Every award that was offered: awaiting acceptance, accepted, declined or expired, with the dates.',
+    columns: () => OFFER_COLUMNS,
+    rows: (data, o) => offerRows(data, o.asOf),
+  },
+  {
+    id: 'exercise-payments', category: 'Equity awards', name: 'Exercise payments and cash-outs', period: true,
+    blurb: 'Payments recorded for exercises and cash-outs in the period, with their references.',
+    columns: () => PAYMENT_COLUMNS,
+    rows: (data, o) => paymentRows(data, o),
+  },
+  {
     id: 'share-issuance', category: 'Transactions', name: 'Share issuance report', period: true,
     blurb: 'Shares issued in the period, to whom, in which class, at what price, and how they were paid for.',
     columns: () => [['date', 'Date'], ['certificate', 'Certificate'], ['holder', 'Stakeholder'], ['class', 'Class'], ['shares', 'Shares'], ['price', 'Price per share'], ['amount', 'Amount'], ['source', 'Source']],
@@ -207,6 +220,47 @@ export const EVENT = { anti_dilution: 'Conversion price adjusted', split: 'Stock
 function monthKeys(o) { const n = Math.max(1, Math.min(36, +o.months || 12)); const out = []; let m = o.asOf.slice(0, 7); for (let i = 0; i < n; i++) { m = nextMonth(m); out.push(m); } return out; }
 function nextMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; }
 function prevMonth(m) { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; }
+const OFFER_COLUMNS = [
+  ['grant', 'Award'], ['holder', 'Holder'], ['units', 'Units'], ['status', 'Status'], ['acceptBy', 'Accept by'],
+  ['answered', 'Answered'],
+];
+const OFFER_WORDS = {
+  offered: 'Awaiting acceptance', accepted: 'Accepted', declined: 'Declined', expired: 'Expired',
+};
+
+function offerRows(data, asOf) {
+  const { name } = helpers(data);
+  const state = deriveState(data, asOf);
+  return [...state.grants, ...state.phantoms, ...state.rsaAwards].filter((g) => g.offer).map((g) => ({
+    grant: g.label, holder: name(g.holderId), units: g.shares,
+    status: OFFER_WORDS[offerStatus(g.offer, asOf)] || '', acceptBy: g.offer.expiresOn || '',
+    answered: g.offer.decidedOn || '',
+  }));
+}
+
+const PAYMENT_COLUMNS = [
+  ['date', 'Date'], ['kind', 'Kind'], ['holder', 'Holder'], ['grant', 'Award'], ['units', 'Units'],
+  ['amount', 'Amount'], ['receivedOn', 'Received on'], ['paidOn', 'Paid on'], ['reference', 'Reference'],
+];
+
+/** Only what was recorded as paid: an exercise typed in without a payment is in the exercise report. */
+function paymentRows(data, options) {
+  const { grant, name } = helpers(data);
+  return effectiveLedger(data)
+    .filter((t) => (t.type === 'cash_out' || (t.type === 'exercise' && t.payment)) && inPeriod(t.date, options))
+    .sort(byDate)
+    .map((t) => {
+      const g = grant(t.grantId);
+      return {
+        date: t.date, kind: t.type === 'cash_out' ? 'Cash-out, paid by the company' : 'Exercise, paid to the company',
+        holder: name(g?.holderId), grant: g?.label || '', units: t.shares ?? t.units,
+        amount: t.type === 'cash_out' ? t.amount : t.payment.amount,
+        receivedOn: t.payment?.receivedOn || '', paidOn: t.payment?.paidOn || '',
+        reference: t.payment?.reference || '',
+      };
+    });
+}
+
 function monthEnd(m) { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); }
 function addDays(d, n) { return new Date(new Date(d + 'T00:00:00Z').getTime() + n * 86400000).toISOString().slice(0, 10); }
 

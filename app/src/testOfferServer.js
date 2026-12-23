@@ -17,9 +17,9 @@ export const BASE_ENV = {
 
 /**
  * @param {Row} data the company as saved
- * @param {{ env?: Record<string, string>, signing?: any }} [options]
+ * @param {{ env?: Record<string, string>, signing?: any, notify?: any }} [options]
  */
-export function offerServer(data, { env = {}, signing } = {}) {
+export function offerServer(data, { env = {}, signing, notify = null } = {}) {
   const all = { ...BASE_ENV, ...env };
   const keys = loadKeys(all);
   const accounts = /** @type {any} */ (new MemoryAccountStore());
@@ -43,7 +43,7 @@ export function offerServer(data, { env = {}, signing } = {}) {
     if (token) headers.authorization = `Bearer ${token}`;
     const request = new Request('https://app.test/api/portal' + path,
       { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
-    const deps = /** @type {any} */ ({ store, accounts, signing, now: clock.now, notify: null, mail: null });
+    const deps = /** @type {any} */ ({ store, accounts, signing, now: clock.now, notify, mail: null });
     const response = await handlePortal(request, all, deps);
     return { status: response.status, json: /** @type {any} */ (await response.json()) };
   };

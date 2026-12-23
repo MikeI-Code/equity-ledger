@@ -171,6 +171,8 @@ function recordExercise(/** @type {Change} */ change) {
   const shares = whole(args.shares);
   const date = String(args.date || today);
   if (!['ISO', 'NSO', 'WARRANT'].includes(grant.awardType)) throw invalid('Ask an owner or admin to record this one.');
+  // an award still waiting for its holder's answer, or turned down, cannot be exercised
+  if (!['', undefined, 'accepted'].includes(grant.offerStatus)) throw invalid('Ask an owner or admin about this one.');
   if (!(shares > 0)) throw invalid('Enter how many to exercise.');
   if (!isDay(date) || date > today || date < grant.date) {
     throw invalid('Enter a date between the grant date and today.');

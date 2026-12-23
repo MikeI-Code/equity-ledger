@@ -152,6 +152,17 @@ const seed = company({
     },
   ],
   consents: [{ id: 'cons', title: 'canary consent', resolutions: ['canary'], participants: ['zed'] }],
+  // what the other areas of the app keep in the company record: none of it is part of any custom role's view
+  exerciseSettings: { instructions: 'canary bank account', payDays: 10 },
+  proFormas: [{ id: 'pf', name: 'canary pro forma' }],
+  expenseReports: [{ id: 'er', name: 'canary expense report' }],
+  wordTemplates: [{ id: 'wt', name: 'canary template', purpose: 'other', versions: [] }],
+  wordDocuments: [{ id: 'wd', title: 'canary word document' }],
+  tenderOffers: [{
+    id: 'to', name: 'canary tender', classId: 'common', price: 7.7771, opensOn: '2026-06-01', closesOn: '2026-07-01',
+    maxShares: 31337, buyer: 'company', holders: ['zed'],
+  }],
+  holderValueView: { min: 1, max: 31337 },
   decisions: [{ id: 'dec', at: '2025-01-01T00:00:00Z', actor: 'canary', action: 'issued', summary: 'canary' }],
   documents: [{ id: 'paper', templateId: 't', title: 'canary letter', values: { who: 'Zed Canary' } }],
 });
@@ -266,6 +277,14 @@ const attempts = [
   ['POST', '/roles/preview', { name: 'x', permissions: { people: ['view'] } }],
   ['POST', '/access-invites', { email: 'friend@example.test', roleId }],
 ];
+// routes of the other areas of the app
+attempts.push(
+  ['GET', '/notices'], ['GET', '/notices/preview?kind=vesting'], ['POST', '/notices/test', { kind: 'vesting' }],
+  ['PUT', '/notices/settings', { on: { vesting: true } }], ['POST', '/notices/announcements', { title: 'x' }],
+  ['POST', '/notices/announcements/a/publish', {}], ['GET', '/notices/announcements/a/recipients'],
+  ['POST', '/notices/schedules', {}], ['DELETE', '/notices/schedules/s'], ['GET', '/notices/runs/r'],
+  ['GET', '/word-templates/wt/file'], ['GET', '/api-keys'], ['POST', '/api-keys', { name: 'x' }],
+);
 const beforeAttempts = JSON.stringify(await stored());
 for (const [method, path, body] of attempts) {
   r = await member.call(method, base + path, body);
@@ -275,7 +294,11 @@ r = await member.call('PUT', base + '/data', { data: await stored(), version: aw
 check(r.status === 403, 'a whole-record save is refused, even of an unchanged record');
 r = await member.call('PUT', base + '/data', { data: { company: { name: 'x' }, ledger: [] } }, { 'if-match': '"1"' });
 check(r.status === 403, 'a whole-record save is refused');
-for (const kind of ['documents/doc_seeded1/file', 'package-shares/sh_x/file', 'signed-imports/sgi_x/file/signed']) {
+const rawUploads = [
+  'word-templates/wt/file', 'documents/doc_seeded1/file', 'package-shares/sh_x/file',
+  'signed-imports/sgi_x/file/signed',
+];
+for (const kind of rawUploads) {
   r = await member.call('PUT', base + '/' + kind, new Uint8Array([37, 80, 68, 70, 45]),
     { 'content-type': 'application/octet-stream' });
   check(r.status === 403, `raw upload to ${kind} is refused`);
@@ -288,6 +311,11 @@ for (const [method, path, body] of [
   ['GET', '/admin/status'], ['GET', '/requests'], ['POST', '/publish', { snapshots: [] }],
   ['POST', '/invites', { holderId: 'zed', email: 'member@example.test' }], ['POST', '/revoke', { holderId: 'zed' }],
   ['POST', '/guests', {}], ['GET', '/admin/uploads'], ['GET', '/admin/rooms'], ['POST', '/requests/x/decide', {}],
+  ['GET', '/admin/offers'], ['POST', '/admin/offers/notify', { grantIds: ['g-zed'] }],
+  ['POST', '/admin/requests/x/confirm', {}], ['POST', '/admin/requests/x/complete', {}],
+  ['POST', '/admin/requests/x/reopen', {}], ['POST', '/admin/requests/x/cancel', {}], ['GET', '/admin/tenders/to'],
+  ['GET', '/admin/holder-settings'], ['POST', '/admin/holder-settings', { holderId: 'zed', level: 'full' }],
+  ['GET', '/admin/holder-beneficiaries'],
 ]) {
   r = await member.portal(method, path, co, body);
   check(r.status === 401 || r.status === 403, `portal admin ${method} ${path} is refused (${r.status})`);
