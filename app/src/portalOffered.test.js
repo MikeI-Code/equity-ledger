@@ -2,6 +2,7 @@
 // node src/portalOffered.test.js : on a holder's page, vested and not yet vested units add up to the award, also while
 // the award waits to be accepted.
 import assert from 'node:assert/strict';
+import { deriveState, equityStatement } from './model.js';
 import { holderSnapshot } from './portal.js';
 import { company, tx } from './testCompany.js';
 
@@ -15,7 +16,11 @@ const award = (/** @type {object[]} */ more = []) => {
     }), ...more,
   ] });
   const snapshot = /** @type {any} */ (holderSnapshot(data, 'ada', asOf));
-  return (snapshot.awards || snapshot.grants)[0];
+  const shown = (snapshot.awards || snapshot.grants)[0];
+  // the statement a holder downloads says the same
+  const { options } = equityStatement(data, deriveState(data, asOf), 'ada');
+  assert.deepEqual([options.vested, options.unvested], [shown.vested, shown.unvested]);
+  return shown;
 };
 const offer = tx('o1', 'offer', '2025-12-20', { grantId: 'g1', status: 'offered', expiresOn: '2026-02-01' });
 

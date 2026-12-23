@@ -6,7 +6,7 @@ import { reportingCurrency } from './currency.js';
 import { scrubEins } from './docSensitive.js';
 import { keptHolder, sameHolder } from './corrections.js';
 import { publishIds } from './portalHolderIds.js';
-import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTypeOf, AWARD_LABELS, elections83b, fmvAt } from './model.js';
+import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTypeOf, unvestedLeft, AWARD_LABELS, elections83b, fmvAt } from './model.js';
 import { multiplyMoney } from './money.js';
 import { OFFER_LABELS, offerLabel } from './awardViews.js';
 import { holderExtras } from './holderPublish.js';
@@ -49,15 +49,12 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
     const expires = g.expiresOn || (type === 'WARRANT' ? '' : addMonths(g.date, 120));
     const windowCloses = g.windowClosesOn || '';
     const exercisable = g.expired ? 0 : g.exercisable;
-    // nothing can be exercised while an offer waits for its answer, but what has vested still counts as vested
-    const vestedLeft = g.offerStatus === 'offered' ? Math.max(0, Math.min(g.vested - g.exercised, g.outstanding))
-      : exercisable;
     const status = OFFER_LABELS[g.offerStatus] || (g.expired ? 'Expired' : g.terminatedOn ? 'Service ended' : g.outstanding <= 0 ? (g.exercised ? 'Exercised' : 'Given up') : g.vested >= g.shares ? 'Fully vested' : 'Vesting');
     if (windowCloses && exercisable > 0) tasks.push({ id: 'window-' + g.id, kind: 'exercise', date: windowCloses, title: `${g.label}: exercise window closes`, detail: `${exercisable} vested units can be exercised until ${windowCloses}; after that they lapse.` });
     else if (exercisable > 0 && expires && expires >= asOf && daysBetween(asOf, expires) <= 90) tasks.push({ id: 'expiry-' + g.id, kind: 'exercise', date: expires, title: `${g.label}: expires soon`, detail: `${exercisable} vested units can be exercised until ${expires}.` });
     return {
       id: g.id, label: g.label, type, typeLabel: AWARD_LABELS[type], granted: g.shares, vested: g.vested, exercised: g.exercised, cancelled: g.cancelled || 0, outstanding: g.outstanding,
-      exercisable, unvested: Math.max(0, g.outstanding - vestedLeft), strike: g.strike || 0, costToExercise: type === 'PHANTOM' ? 0 : multiplyMoney(exercisable, g.strike || 0),
+      exercisable, unvested: g.expired ? g.outstanding : unvestedLeft(g), strike: g.strike || 0, costToExercise: type === 'PHANTOM' ? 0 : multiplyMoney(exercisable, g.strike || 0),
       ...(g.offerStatus ? { offer: { status: g.offerStatus, expiresOn: g.offer.expiresOn || '' } } : {}),
       date: g.date, vestStart: g.vestStart, vestEnd: addMonths(g.vestStart, g.months || 0), months: g.months || 0, cliffMonths: g.cliffMonths || 0,
       next, schedule: sched, expires, terminatedOn: g.terminatedOn || '', windowCloses, lapsed: g.windowLapsed || 0, status,

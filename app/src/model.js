@@ -2269,6 +2269,17 @@ export function runScenario(data, s) {
 // what it's worth at the latest 409A value and at the last preferred price, and what it would
 // pay at a few company sale prices (run through the exit payout, so preferences count).
 /**
+ * Units of an award that have not vested. While an offer waits for its answer nothing can be exercised, but what has
+ * vested still counts as vested.
+ * @param {any} g an award from deriveState()
+ * @returns {number}
+ */
+export function unvestedLeft(g) {
+  const vested = g.offerStatus === 'offered' ? Math.min(g.vested - g.exercised, g.outstanding) : g.exercisable;
+  return Math.max(0, g.outstanding - Math.max(0, vested));
+}
+
+/**
  * @param {import('./types.js').CompanyData} data
  * @param {import('./types.js').DerivedState} state
  * @param {string} holderId
@@ -2289,7 +2300,7 @@ export function equityStatement(data, state, holderId, { exitValues = [] } = {})
   const grants = state.grants.filter(g => g.holderId === holderId).map(g => {
     const vestedLeft = g.exercisable;
     const next = g.terminatedOn ? null : vestingSchedule(g, state.changesOfControl).find(r => r.date > state.asOf) || null;
-    return { ...(OFFER_LABELS[g.offerStatus] ? { offer: OFFER_LABELS[g.offerStatus] } : {}), id: g.id, label: g.label, type: g.optionType, granted: g.shares, strike: g.strike, exercised: g.exercised, cancelled: g.cancelled, outstanding: g.outstanding, vested: vestedLeft, unvested: Math.max(0, g.outstanding - vestedLeft), next, vestEnd: addMonths(g.vestStart, g.months || 0), terminatedOn: g.terminatedOn, expires: g.expiresOn || addMonths(g.date, 120),
+    return { ...(OFFER_LABELS[g.offerStatus] ? { offer: OFFER_LABELS[g.offerStatus] } : {}), id: g.id, label: g.label, type: g.optionType, granted: g.shares, strike: g.strike, exercised: g.exercised, cancelled: g.cancelled, outstanding: g.outstanding, vested: g.outstanding - unvestedLeft(g), unvested: unvestedLeft(g), next, vestEnd: addMonths(g.vestStart, g.months || 0), terminatedOn: g.terminatedOn, expires: g.expiresOn || addMonths(g.date, 120),
       costToExercise: multiplyMoney(vestedLeft, g.strike),
       spreadAtFmv: multiplyMoney(g.outstanding, roundDiff(Math.max(0, fmv - g.strike))),
       spreadAtRound: multiplyMoney(g.outstanding, roundDiff(Math.max(0, roundPrice - g.strike))) };

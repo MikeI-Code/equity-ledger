@@ -1,7 +1,7 @@
 // @ts-check
 // "Person leaves": one action that ends service on every award and unvested share a holder has, shown before it is
 // saved and reversible as a whole. It records one departure entry per award, tied together by departureId.
-import { deriveState, uid } from './model.js';
+import { deriveState, uid, unvestedLeft } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { previewEntries } from './ledgerCheck.js';
 
@@ -43,7 +43,7 @@ function served(/** @type {State} */ state, /** @type {State} */ ever, /** @type
 
 /** @returns {Effect} */
 function grantEffect(/** @type {Row} */ g, /** @type {Row} */ was) {
-  const unvested = Math.max(0, g.outstanding - g.exercisable);
+  const unvested = unvestedLeft(g);
   return {
     id: g.id, label: g.label || g.id, kind: g.awardType || 'ISO', vested: g.vested,
     returned: g.cancelled - was.cancelled, held: g.pendingUntil ? unvested : 0, heldUntil: g.pendingUntil || '',

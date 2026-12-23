@@ -2,7 +2,7 @@
 // The part of a holder's snapshot that serves the value view, the investor figures and the downloads. Runs in the
 // administrator's browser. Everything here is about the one holder: no other person's record is copied.
 
-import { capTable, conversionOf, equityStatement } from './model.js';
+import { capTable, conversionOf, equityStatement, unvestedLeft } from './model.js';
 import { offerLabel } from './awardViews.js';
 import { certificateDoc, equityStatementsDoc } from './docs.js';
 import { valueRange } from './holderValue.js';
@@ -59,7 +59,7 @@ function valueView(data, state, holderId, range) {
     type: g.awardType || g.optionType,
     strike: g.strike || 0,
     vested: g.exercisable,
-    unvested: Math.max(0, g.outstanding - g.exercisable),
+    unvested: unvestedLeft(g),
   });
   const held = (/** @type {any[]} */ list) => list.filter((g) => g.holderId === holderId && g.outstanding > 0);
   const fmv = equityStatement(data, state, holderId).fmv;
