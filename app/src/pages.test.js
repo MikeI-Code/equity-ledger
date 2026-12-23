@@ -200,7 +200,7 @@ await printed();
 const source = appSource();
 assert.deepEqual(
   unhandled(namesOnScreen('data-act'), source, {
-    exact: [/\b(?:act|a|what) === '([\w-]+)'/g, /^\s*'?([\w-]+)'?: (?:on|click)\w*,?$/gm],
+    exact: [/\b(?:act|a|what) === '([\w-]+)'/g, /^\s*'?([\w-]+)'?: (?:\([\w, ]*\) => )?(?:on|click)\w*(?:\(.*\))?,?$/gm],
     prefix: [/act\.startsWith\('([\w-]+-)'\)/g],
   }),
   [],
@@ -213,7 +213,7 @@ assert.deepEqual(
       /kind [!=]== '([\w-]+)'/g,
       /data-form="([\w-]+)"\]/g,
       /dataset\.form [!=]== '([\w-]+)'/g,
-      /^\s*'?([\w-]+)'?: (?:save|submit)\w*,?$/gm,
+      /^\s*'?([\w-]+)'?: (?:\([\w, ]*\) => )?(?:save|submit)\w*(?:\(.*\))?,?$/gm,
     ],
     prefix: [/kind\.startsWith\('([\w-]+-)'\)/g],
   }),

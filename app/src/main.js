@@ -39,6 +39,8 @@ import { buildCatalog, resolveItems } from './packageSources.js';
 import { valuationReportHtml } from './valuationReport.js';
 import { checkGrantStrike, valuationAlerts, fmvTypeLabel, fmvDetail, recordFmv, FMV_TYPES } from './valuation.js';
 import { multiplyMoney, roundPrice, sumMoney } from './money.js';
+import { createRegistry, liveContext } from './registry.js';
+import { appFeatures } from './features.js';
 
 const app = document.getElementById('app');
 installUi();
@@ -93,7 +95,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, slips: slipsView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView };
+  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView, ...features.pages() };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -198,7 +200,7 @@ function security() {
 // Sidebar: every page, grouped by the job it does. NAV stays the flat list of [route, label].
 const NAV_GROUPS = [
   ['Overview', [['dashboard', 'Overview']]],
-  ['Ownership', [['captable', 'Ownership table'], ['voting', 'Voting power'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity'], ['slips', 'Equity statements']]],
+  ['Ownership', [['captable', 'Ownership table'], ['voting', 'Voting power'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity']]],
   ['Equity', [['issue', 'Issue equity'], ['waiting', 'Equity in waiting'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Deal room']]],
   ['Modeling', [['safemodel', 'Model SAFEs'], ['round', 'Model a round'], ['waterfall', 'Exit payout'], ['sale', 'Sale & acceleration'], ['scenarios', 'Scenarios'], ['valuation', 'Valuation']]],
@@ -206,20 +208,31 @@ const NAV_GROUPS = [
   ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
   ['Company', [['entity', 'Company profile'], ['settings', 'Share classes & plans'], ['setup', 'Company setup'], ['companies', 'Companies'], ['security', 'Security'], ['how', 'How it works']]],
 ];
-const NAV = NAV_GROUPS.flatMap(g => g[1]);
+// Feature modules (features.js) add their own pages, navigation entries, actions and forms.
+const features = createRegistry();
+const context = liveContext(() => ({
+  data, user, ui, app, esc, num, money, price, pct, holderName, clsName, today, query, route, go, withQuery, render,
+  keepFocus, save, addTx, sure, alert, toast, kpi, emptyState, rowMenu, asOfBar, selAttrs, splitView, protectiveNote,
+  sigCell, sigFor, sigEnvs, sigWriter, menuFor, pillOf, signSendBtn, sigMenu, signaturesSection, showHtml, download,
+  downloadRows, openDoc, drafts, DRAFT_STATUS, uploadInbox, uploadsSection,
+  portalUploadsWaiting: () => waitingUploads(portalLoaded).length > 0,
+}));
+for (const feature of appFeatures(context)) features.register(feature);
+const navGroups = features.navigation(NAV_GROUPS);
+const NAV = navGroups.flatMap(g => g[1]);
 // Detail pages light up the list page they belong to.
-const NAV_PARENT = { stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', consent: 'consents', report: 'reports', 'report-builder': 'reports', scenario: 'scenarios' };
+const NAV_PARENT = { ...features.parents(), stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', consent: 'consents', report: 'reports', 'report-builder': 'reports', scenario: 'scenarios' };
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '?';
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
 function shell(page, body) {
   const active = NAV_PARENT[page] || page;
   const here = NAV.find(([p]) => p === active);
-  const group = NAV_GROUPS.find(g => g[1].some(([p]) => p === active));
+  const group = navGroups.find(g => g[1].some(([p]) => p === active));
   document.title = (here ? here[1] + ' · ' : '') + 'Equity Ledger';
   const coName = data?.company?.name || '';
   const past = ui.asOf !== today();
   const dates = data ? milestoneDates(data).slice(0, 14) : [];
-  const rail = NAV_GROUPS.map(([g, items]) => `<div class="rail-group${items.some(([p]) => p === active) ? ' has-on' : ''}" data-group="${g.toLowerCase()}" role="group" aria-label="${g}">
+  const rail = navGroups.map(([g, items]) => `<div class="rail-group${items.some(([p]) => p === active) ? ' has-on' : ''}" data-group="${g.toLowerCase()}" role="group" aria-label="${g}">
       <a class="rail-ico" href="#/${items[0][0]}" title="${g}" aria-label="${g}">${ICON[g.toLowerCase()]}<span class="rail-gl">${g}</span></a>
       <div class="rail-fly"><p class="rail-flyh">${g}</p>${items.map(([p, l]) => `<a href="#/${p}" ${active === p ? 'class="on" aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</div></div>`).join('');
   const asOf = data ? `<div class="ctx-asof${past ? ' past' : ''}" title="${past ? 'Reading the past: every figure is as it stood on this day' : 'Every figure is read as of this day'}"><span>As of</span><input type="date" name="asof" data-asof value="${ui.asOf}" aria-label="As-of date">
@@ -701,31 +714,6 @@ function consentView(id) {
     ${!c.circulated ? '<p class="muted">Responses can be recorded once the consent is sent for approval. Sending records today\'s date; share the consent document with each signer yourself.</p>' : ''}</section>
   <section class="card scroll"><h2>${board ? 'Directors' : 'Stockholders'}</h2><table><thead><tr><th>Name</th>${board ? '' : '<th class="r">Votes</th><th class="r">%</th>'}<th>Response</th><th>Date</th><th></th></tr></thead><tbody>
   ${t.voters.map(v => { const r = (c.responses || {})[v.holderId] || {}; return `<tr><td>${holderName(v.holderId)}</td>${board ? '' : `<td class="r">${num(v.weight)}</td><td class="r">${pct(v.weight / t.total)}</td>`}<td>${r.answer === 'approve' ? 'Approves' : r.answer === 'reject' ? 'Does not approve' : '<span class="muted">Waiting</span>'}</td><td>${r.date || ''}</td><td>${c.circulated && !c.withdrawn ? `<form class="row" data-form="cs-resp" data-id="${c.id}" data-holder="${v.holderId}"><input name="date" type="date" value="${r.date || today()}" aria-label="Response date"><button class="btn small" name="answer" value="approve">Approve</button><button class="btn small" name="answer" value="reject">Reject</button>${r.answer ? '<button class="btn ghost small" name="answer" value="">Clear</button>' : ''}</form>` : ''}</td></tr>`; }).join('')}</tbody></table></section>`;
-}
-
-// Equity statements: a plain statement for each person of what they hold, what has vested,
-// what it costs to exercise and what it's worth, ready to print or send.
-const slipUi = { exits: [25000000, 100000000, 500000000] };
-function slipPeople(st) {
-  const held = new Set([...st.certs.map(c => c.holderId), ...st.grants.filter(g => g.outstanding > 0).map(g => g.holderId)]);
-  return data.stakeholders.filter(s => held.has(s.id));
-}
-function slipsView() {
-  const st = deriveState(data, ui.asOf); const people = slipPeople(st);
-  const id = query().get('holder') || people.find(s => st.grants.some(g => g.holderId === s.id))?.id || people[0]?.id;
-  const es = id ? equityStatement(data, st, id, { exitValues: slipUi.exits }) : null;
-  return `<div class="head"><h1>Equity statements</h1>${asOfBar()}</div>
-  <p class="muted">A one-page statement for each person: shares and options held, what has vested, the next vesting date, the cost to exercise, and what it's worth at your latest 409A value, at the last round price and at a few sale prices. Useful for offer letters, reviews and year-end.</p>
-  ${people.length ? `<section class="card"><div class="grid-form"><label>Person<select data-slip-holder>${people.map(s => `<option value="${s.id}" ${s.id === id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label></div>
-    <form class="grid-form" data-form="slip-exits">${slipUi.exits.map((v, i) => `<label>Sale price ${i + 1}<input name="e${i}" type="number" min="0" step="1000000" value="${v}"></label>`).join('')}</form>
-    <div class="row"><button class="btn primary" data-act="slip-open" data-id="${id}">Open statement</button><button class="btn" data-act="slip-all">Open statements for the team (${people.filter(s => TEAM_RELATIONSHIPS.includes((s.relationship || '').toLowerCase())).length})</button></div></section>
-  ${es ? `<div class="kpis">${kpi('Shares held', num(es.shares))}${kpi('Options vested', num(es.options.vested))}${kpi('Options unvested', num(es.options.unvested))}${kpi('Cost to exercise vested', money(es.options.costToExercise))}${kpi('Value at 409A price', es.fmv ? money(es.value.sharesAtFmv + es.value.optionsAtFmv) : '—')}${kpi('Value at last round price', es.roundPrice ? money(es.value.sharesAtRound + es.value.optionsAtRound) : '—')}</div>
-  <section class="card scroll doc-preview">${statementBody(data, es, data.stakeholders.find(s => s.id === id)?.name || '')}</section>` : ''}` : '<p class="muted">Nobody holds shares or options yet.</p>'}`;
-}
-function openSlips(ids) {
-  const st = deriveState(data, ui.asOf);
-  const items = ids.map(id => ({ name: data.stakeholders.find(s => s.id === id)?.name || '', es: equityStatement(data, st, id, { exitValues: slipUi.exits }) }));
-  if (items.length) showHtml(equityStatementsDoc(data, items), items.length === 1 ? 'Equity statement ' + items[0].name : 'Equity statements');
 }
 
 // Scenarios: save named "what if" models (a sale, or a priced round), reopen them later
@@ -2202,6 +2190,7 @@ function how() {
 function holderOptions() { return '<option value="">Choose…</option>' + data.stakeholders.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join(''); }
 
 // ---------------- Events ----------------
+for (const type of /** @type {const} */ (['click', 'change', 'input'])) app.addEventListener(type, ev => features.emit(type, ev));
 // Report builder: [data-bld] controls change the working definition, then the page redraws.
 const BLD_CLICK = new Set(['col-up', 'col-down', 'f-add', 'f-del', 'csv']);
 app.addEventListener('click', (ev) => {
@@ -2253,6 +2242,8 @@ app.addEventListener('click', async (ev) => {
   const act = b.dataset.act;
   if (act.startsWith('pkg-') && await handlePackagesAct(act, b, pkgCtx())) return;
   if (act.startsWith('val-') && await handleValuationAct(act, b, valCtx())) return;
+  const featureAction = features.action(act);
+  if (featureAction) return featureAction(b, ev);
   if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render(); }); }
   else if (act === 'menu') { const side = document.getElementById('side'); const open = side?.classList.toggle('open'); app.querySelector('.menu')?.setAttribute('aria-expanded', String(!!open)); if (open) side.querySelector('a.on, a')?.focus(); }
   else if (act === 'dash-custom') { const hidden = new Set(data.dashboard?.hidden || []); openDrawer({ title: 'Customize the overview', root: app, sticky: true, html: `<p class="muted">Choose what the overview shows. Changes apply straight away and are saved with the company.</p><div class="stack">${DASH_WIDGETS.map(([k, l]) => `<label class="check"><input type="checkbox" data-dashw="${k}" ${hidden.has(k) ? '' : 'checked'}> ${l}</label>`).join('')}</div>` }); }
@@ -2395,8 +2386,6 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'ocf-import') startOcfImport();
   else if (act === 'bld-csv-saved') { const c = (data.customReports || []).find(x => x.id === b.dataset.id); if (c) { const r = runCustom(data, c); download((c.name || 'report') + '.csv', toCSV(r.columns, r.rows), 'text/csv'); } }
   else if (act === 'rp-del') { data.customReports = (data.customReports || []).filter(x => x.id !== b.dataset.id); save(); render(); }
-  else if (act === 'slip-open') openSlips([b.dataset.id]);
-  else if (act === 'slip-all') { const st = deriveState(data, ui.asOf); openSlips(slipPeople(st).filter(s => TEAM_RELATIONSHIPS.includes((s.relationship || '').toLowerCase())).map(s => s.id)); }
 });
 app.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-pkgsel]') || ev.target.closest('form[data-form="pkg-filter"]') || ev.target.matches('form[data-form="pkg"] [name="includeEin"]')) { const pc = onPackagesChange(pkgCtx(), ev.target); if (pc === 'render') keepFocus(render); return; }
@@ -2446,8 +2435,6 @@ app.addEventListener('change', (ev) => {
   }
   if (ev.target.matches('[data-rpcol]')) { const o = reportOpts(ev.target.dataset.id); o.columns = [...app.querySelectorAll('[data-rpcol]')].filter(x => x.checked).map(x => x.dataset.rpcol); render(); app.querySelector('details.pop')?.setAttribute('open', ''); }
   if (ev.target.closest('form')?.dataset.form === 'rp-opts') { const f = ev.target.closest('form'); const d = Object.fromEntries(new FormData(f)); Object.assign(reportOpts(f.dataset.id), { asOf: d.asOf || today(), from: d.from || '', to: d.to || '', months: +d.months || 12 }); keepFocus(render); }
-  if (ev.target.matches('[data-slip-holder]')) location.hash = withQuery('slips', { holder: ev.target.value });
-  if (ev.target.closest('form')?.dataset.form === 'slip-exits') { const d = new FormData(ev.target.closest('form')); slipUi.exits = slipUi.exits.map((v, i) => Math.max(0, +d.get('e' + i) || 0)); keepFocus(render); }
   if (ev.target.matches('[data-dashw]')) {
     const hidden = new Set(data.dashboard?.hidden || []); ev.target.checked ? hidden.delete(ev.target.dataset.dashw) : hidden.add(ev.target.dataset.dashw);
     data.dashboard = { ...(data.dashboard || {}), hidden: [...hidden] }; save(); render();
@@ -2484,6 +2471,8 @@ app.addEventListener('submit', async (ev) => {
   const d = Object.fromEntries(new FormData(f));
   const err = (m) => { const e = f.closest('.overlay')?.querySelector('[data-formerr]') || app.querySelector('#formerr'); if (e) { e.textContent = m; e.scrollIntoView({ block: 'nearest' }); } else alert(m); };
   if (kind === 'val-inputs') return; // the valuation inputs recalculate as they change
+  const submit = features.form(kind);
+  if (submit) { if (submit({ fields: d, form: f, error: err, event: ev }) !== false) formSaved(kind); return; }
   if (handlePackagesForm(kind, d, f, pkgCtx(), err)) return;
   if (handleValuationForm(kind, d, f, valCtx(), err)) return;
   switch (kind) {
@@ -2537,7 +2526,6 @@ app.addEventListener('submit', async (ev) => {
     }
     case 'saveview': { const q = query(); q.set('cols', capCols().join(',')); (data.savedViews || (data.savedViews = [])).push({ id: uid('view'), page: route()[0], name: d.name.trim(), query: q.toString() }); save(); break; }
     case 'raise-in': return;
-    case 'slip-exits': return;
     case 'rp-opts': return;
     case 'scn-edit': return;
     case 'scn-new': { const s = { id: uid('scn'), type: f.dataset.type, created: new Date().toISOString(), ...scenarioFields(f.dataset.type, d, f) }; (data.scenarios || (data.scenarios = [])).push(s); save(); go('scenario/' + s.id); return; }
@@ -2745,9 +2733,12 @@ app.addEventListener('submit', async (ev) => {
     case 'transfer': addTx({ type: 'transfer', date: d.date, certId: f.dataset.id, toHolderId: d.toHolderId, shares: +d.shares }); break;
     default: return;
   }
-  render();
-  if (!QUIET_FORMS.has(kind)) toast(SAVED[kind] || 'Saved.');
+  formSaved(kind);
 });
+function formSaved(kind) {
+  render();
+  if (!QUIET_FORMS.has(kind)) toast(SAVED[kind] || features.savedText(kind) || 'Saved.');
+}
 
 function transferDialog(certId) {
   const c = deriveState(data, '9999-12-31').certs.find(x => x.id === certId);
@@ -3050,10 +3041,11 @@ function paletteItems() {
     act('Customize the overview', () => { go('dashboard'); setTimeout(() => app.querySelector('[data-act="dash-custom"]')?.click(), 80); }, { keywords: 'widgets dashboard' }),
     act('Sign out', () => app.querySelector('[data-act="signout"]')?.click(), { keywords: 'log out' }),
   ];
-  for (const [g, pages] of NAV_GROUPS) for (const [p, l] of pages) items.push({ title: l, group: 'Go to', hint: g, keys: GO_KEYS[p] ? 'G ' + GO_KEYS[p].toUpperCase() : '', idle: ['captable', 'documents', 'ledger'].includes(p), run: () => go(p) });
+  for (const [g, pages] of navGroups) for (const [p, l] of pages) items.push({ title: l, group: 'Go to', hint: g, keys: GO_KEYS[p] ? 'G ' + GO_KEYS[p].toUpperCase() : '', idle: ['captable', 'documents', 'ledger'].includes(p), run: () => go(p) });
   for (const sh of data.stakeholders) { const r = ct.rows.find(x => x.holderId === sh.id); items.push({ title: sh.name, group: 'Stakeholders', hint: [sh.relationship, r ? pct(r.pctFD) + ' fully diluted' : ''].filter(Boolean).join(' · '), keywords: `${sh.email || ''} ${sh.jobTitle || ''}`, run: () => go('stakeholder/' + sh.id) }); }
   for (const g of st.grants) items.push({ title: `Grant ${g.label}`, group: 'Grants', hint: `${rawName(g.holderId)} · ${num(g.outstanding)} outstanding`, keywords: rawName(g.holderId), run: () => go('grant/' + g.id) });
   for (const r of REPORTS) items.push({ title: r.name, group: 'Reports', hint: r.category, run: () => go('report/' + r.id) });
+  items.push(...features.commands());
   for (const t of TEMPLATES) items.push({ title: t.name, group: 'Agreement templates', hint: t.category, run: () => go('template/' + t.id) });
   for (const m of milestoneDates(data).slice(0, 30)) items.push({ title: `As of ${m.date}`, group: 'Key dates', hint: m.label, keywords: 'date history ' + m.label, run: () => setAsOf(m.date) });
   return items;
