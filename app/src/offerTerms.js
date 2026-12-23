@@ -88,14 +88,16 @@ const at = (/** @type {unknown} */ v) => (typeof v === 'number' ? v : Date.parse
  * @param {Row} data
  * @param {string} grantId
  * @param {number} since when the notice was made
+ * @param {string} [through] splits and new prices dated after this day are left out: they apply to what the terms have
+ *   become by then, not to them. A correction always counts, whatever it is dated.
  * @returns {boolean}
  */
-export function termsChangedSince(data, grantId, since) {
+export function termsChangedSince(data, grantId, since, through = '9999-12-31') {
   const ledger = /** @type {Row[]} */ (data.ledger);
   const touches = (/** @type {Row | undefined} */ e) => !!e
     && (e.type === 'split' || e.id === grantId || (e.type === 'reprice' && e.grantId === grantId));
   return ledger.some((e) => at(e.recorded) > since && (
     e.type === 'correction' ? touches(ledger.find((t) => t.id === e.targetId)) || touches(e.entry)
-      : e.type === 'split' || (e.type === 'reprice' && e.grantId === grantId)
+      : String(e.date) <= through && (e.type === 'split' || (e.type === 'reprice' && e.grantId === grantId))
   ));
 }

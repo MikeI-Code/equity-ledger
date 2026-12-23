@@ -33,7 +33,8 @@ export async function requestServer(data) {
   const env = { ...BASE_ENV, APP_ORIGIN: ORIGIN, NODE_ENV: 'production', DATABASE_URL: '' };
   const handle = (/** @type {Request} */ req) => handleAccount(req, env,
     { store: server.accounts, portalStore: server.store, now: server.clock.now });
-  const owner = await accountClient(handle, env, server.accounts).signUp(OWNER);
+  const client = accountClient(handle, env, server.accounts);
+  await client.signUp(OWNER);
   const user = await server.accounts.getUserByEmail(OWNER);
   await server.accounts.putMembership({ userId: user.id, companyId: COMPANY, role: 'owner', createdAt: 1 });
 
@@ -48,7 +49,9 @@ export async function requestServer(data) {
     const next = now.data;
     next.ledger.push(...entries.map((entry) => (
       { ...entry, recorded: new Date(server.clock.now).toISOString(), by: OWNER })));
-    const res = await owner.put(`/companies/${COMPANY}/data`, { data: next, version: now.version });
+    // signed in afresh each time: the test clock runs past the end of a session
+    const { cookie } = await client.person().post('/login', { email: OWNER, password: 'a-long-password' });
+    const res = await client.person(cookie).put(`/companies/${COMPANY}/data`, { data: next, version: now.version }, {});
     if (res.status === 200) data.ledger.splice(0, data.ledger.length, ...next.ledger);
     return res;
   };
@@ -66,5 +69,5 @@ export async function requestServer(data) {
     return String(sent.json.request.id);
   };
   const row = async (/** @type {string} */ id) => /** @type {Row} */ (await server.store.get('requests', id));
-  return { ...server, data, owner, saved, put, post, admin, decide, act, ask, row };
+  return { ...server, data, saved, put, post, admin, decide, act, ask, row };
 }

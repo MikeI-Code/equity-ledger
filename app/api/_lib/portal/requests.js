@@ -273,20 +273,57 @@ const overdue = (/** @type {RequestContext} */ ctx, /** @type {Row} */ row) => (
   row.tracked && row.status === 'awaiting_payment' && !row.confirmed && row.payBy < todayOf(ctx)
 );
 
-/** Cancels a request whose payment deadline has passed without the holder reporting a payment. */
-async function expire(/** @type {RequestContext} */ ctx, /** @type {Row} */ row) {
-  if (!overdue(ctx, row)) return row;
-  const next = await move(ctx, row, {
-    status: 'cancelled', decidedAt: ctx.now, reason: 'payment_deadline',
-    decisionNote: `No payment was reported by ${row.payBy}.`,
-  });
-  await tellCancelled(ctx, next, 'payment_deadline');
+/** Cancels a request the holder can no longer be asked to pay. */
+async function lapse(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {string} */ reason,
+  /** @type {string} */ decisionNote) {
+  const next = await move(ctx, row, { status: 'cancelled', decidedAt: ctx.now, reason, decisionNote });
+  await tellCancelled(ctx, next, reason);
   return next;
 }
 
-/** A row brought up to date: completed if its entry is saved, cancelled if its deadline has passed. */
+/** Cancels a request whose payment deadline has passed without the holder reporting a payment. */
+async function expire(/** @type {RequestContext} */ ctx, /** @type {Row} */ row) {
+  if (!overdue(ctx, row)) return row;
+  const closed = row.chosenPayBy && row.payBy < row.chosenPayBy;
+  return lapse(ctx, row, 'payment_deadline', closed
+    ? `The exercise window closed on ${row.payBy}, before a payment was reported.`
+    : `No payment was reported by ${row.payBy}.`);
+}
+
+/** Every recorded event applied, departures dated ahead included: worked out once for the records at hand. */
+const finalStates = new WeakMap();
+/**
+ * The days on which the award of a request closes, as the records now stand; null when it is gone from them.
+ * @param {RequestContext} ctx
+ * @param {Row} row
+ * @returns {(string | undefined)[] | null}
+ */
+function closingDays(ctx, row) {
+  if (!finalStates.has(ctx.data)) finalStates.set(ctx.data, stateOn(ctx, '9999-12-31'));
+  const g = ownAward(ctx, finalStates.get(ctx.data), row.holderId, row.grantId);
+  return g ? [g.windowClosesOn, g.expiresOn] : null;
+}
+
+/**
+ * The last day to pay is never past the day the award closes, which a departure recorded after the approval can
+ * bring forward. The day first chosen is kept, and comes back if the departure is corrected. A payment already
+ * reported or confirmed is left for the company to settle.
+ */
+async function keepDeadline(/** @type {RequestContext} */ ctx, /** @type {Row} */ row) {
+  if (!row.tracked || row.status !== 'awaiting_payment' || row.confirmed) return row;
+  const closing = closingDays(ctx, row);
+  if (!closing) return lapse(ctx, row, 'award_closed', 'The award is no longer on the ledger.');
+  const chosen = row.chosenPayBy || row.payBy;
+  const payBy = paymentDeadline(chosen, 0, ...closing);
+  if (payBy === row.payBy) return row;
+  const next = await move(ctx, row, { payBy, chosenPayBy: chosen });
+  if (payBy >= todayOf(ctx)) await tell(ctx, 'exercise.payment_due', next, { payBy });
+  return next;
+}
+
+/** A row brought up to date: completed if its entry is saved, cancelled if it can no longer be paid. */
 const fresh = async (/** @type {RequestContext} */ ctx, /** @type {Row} */ row) => (
-  expire(ctx, await settle(ctx, row))
+  expire(ctx, await keepDeadline(ctx, await settle(ctx, row)))
 );
 
 /**
@@ -317,10 +354,10 @@ async function tracked(/** @type {RequestContext} */ ctx, /** @type {string} */ 
 // ---------- the admin's decisions ----------
 /** Refuses when what the holder signed is no longer what the records give on that day. */
 function checkStillTrue(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {Row} */ g,
-  /** @type {string} */ date) {
+  /** @type {string} */ date, /** @type {string | undefined} */ through) {
   const signed = row.signed.terms;
   // a split, repricing or correction changes what a unit is, even where the price happens to read the same
-  const changed = termsChangedSince(ctx.data, row.grantId, row.createdAt)
+  const changed = termsChangedSince(ctx.data, row.grantId, row.createdAt, through)
     || (g.strike || 0) !== row.strike || g.label !== row.grantLabel
     || (row.method === 'net' && fmvAt(/** @type {any} */ (ctx.data), date)?.value !== signed.valuePerShare);
   if (changed) {
@@ -333,13 +370,14 @@ function checkStillTrue(/** @type {RequestContext} */ ctx, /** @type {Row} */ ro
  * The award of a request as it stood on a day: still there, open and unchanged. The day is today for an approval, and
  * the day the money arrived for a confirmation, so a payment made in time still counts when it is confirmed late.
  */
-function checkedAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {string} */ date) {
+function checkedAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {string} */ date,
+  /** @type {string | undefined} */ through = undefined) {
   const g = ownAward(ctx, stateOn(ctx, date), row.holderId, row.grantId);
   if (!g) throw conflict('That award is no longer on the ledger.', 'no_award');
   if (requestKind(row) === 'exercise' && g.windowClosesOn && date > g.windowClosesOn) {
     throw conflict(`The exercise window for this award closed on ${g.windowClosesOn}.`, 'window_closed');
   }
-  checkStillTrue(ctx, row, g, date);
+  checkStillTrue(ctx, row, g, date, through);
   return g;
 }
 
@@ -353,14 +391,15 @@ async function checkRoom(/** @type {RequestContext} */ ctx, /** @type {Row} */ r
 }
 
 /** The last day to pay: the one the admin chose, or the company's usual, never past the award's own dates. */
-function chosenDeadline(/** @type {RequestContext} */ ctx, /** @type {Row} */ g, /** @type {unknown} */ wanted) {
+function chosenDeadline(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {unknown} */ wanted) {
   const today = todayOf(ctx);
-  const latest = paymentDeadline(today, 366, g.windowClosesOn, g.expiresOn);
+  const closing = closingDays(ctx, row) || [];
+  const latest = paymentDeadline(today, 366, ...closing);
   if (latest < today) {
     throw conflict('This award can no longer be exercised, so no new payment can be asked for. Cancel the request.',
       'window_closed');
   }
-  if (!wanted) return paymentDeadline(today, exerciseSettings(ctx.data).payDays, g.windowClosesOn, g.expiresOn);
+  if (!wanted) return paymentDeadline(today, exerciseSettings(ctx.data).payDays, ...closing);
   const payBy = String(wanted);
   if (!DAY.test(payBy) || payBy < today || payBy > latest) {
     throw bad(`Give a last day to pay between ${today} and ${latest}.`);
@@ -396,7 +435,7 @@ export async function decide(ctx, id, { decision, note, payBy }, by) {
   const due = !cash && row.cost > 0;
   const next = await move(ctx, row, {
     ...decided, status: due ? 'awaiting_payment' : 'approved',
-    ...(due ? { payBy: chosenDeadline(ctx, g, payBy) } : {}),
+    ...(due ? { payBy: chosenDeadline(ctx, row, payBy), chosenPayBy: undefined } : {}),
   });
   await audit(ctx, by, 'approved', next);
   if (cash) await tell(ctx, 'cashout.decided', next, { status: 'approved' });
@@ -451,7 +490,12 @@ function receivedDay(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, 
 export async function confirmPayment(ctx, id, body, by) {
   const row = await tracked(ctx, id);
   if (row.status === 'completed') return { request: row, entry: null };
-  if (row.confirmed) return { request: row, entry: ledgerEntry(row) };
+  if (row.confirmed) {
+    // the save may have failed and the records moved on since. A split after the money arrived does not matter here:
+    // the entry is dated before it and replays on the figures the holder signed.
+    checkedAward(ctx, row, row.confirmed.receivedOn, row.confirmed.receivedOn);
+    return { request: row, entry: ledgerEntry(row) };
+  }
   if (!['approved', 'awaiting_payment', 'payment_reported'].includes(row.status)) {
     throw conflict(`This request is ${row.status}.`, 'not_allowed');
   }
@@ -506,11 +550,10 @@ export async function reopen(ctx, id, body, by) {
   if (row.status === 'approved' || (row.confirmed && row.payment)) {
     return changed({ confirmed: null, undone: undone({ confirmed: row.confirmed }) });
   }
-  // today's award, so that the new day never falls after its window
-  const g = ownAward(ctx, stateOn(ctx, todayOf(ctx)), row.holderId, row.grantId);
-  if (!g) throw conflict('That award is no longer on the ledger. Cancel the request.', 'no_award');
+  if (!closingDays(ctx, row)) throw conflict('That award is no longer on the ledger. Cancel the request.', 'no_award');
   const next = await changed({
-    status: 'awaiting_payment', confirmed: null, payment: null, payBy: chosenDeadline(ctx, g, body.payBy),
+    status: 'awaiting_payment', confirmed: null, payment: null, payBy: chosenDeadline(ctx, row, body.payBy),
+    chosenPayBy: undefined,
     decisionNote: clip(body.note, 500), undone: undone({ confirmed: row.confirmed, payment: row.payment }),
   });
   await tell(ctx, 'exercise.payment_due', next, { payBy: next.payBy });
