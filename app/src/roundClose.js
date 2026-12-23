@@ -18,6 +18,16 @@ export const needsPlan = (/** @type {CompanyData} */ data, /** @type {RoundModel
 );
 
 /**
+ * What the person agreed to when they confirmed: the price, the shares and whether a plan is made.
+ * @param {CompanyData} data
+ * @param {RoundModel} r
+ * @returns {string} equal for two rounds that would record the same figures
+ */
+export const terms = (data, r) => JSON.stringify([
+  roundPrice(r.price), r.newShares, r.poolAdd, needsPlan(data, r), r.safes.map((s) => [s.safe.id, s.shares]),
+]);
+
+/**
  * The preferred class the round creates.
  * @param {CompanyData} data
  * @param {Round} round

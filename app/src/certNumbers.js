@@ -6,8 +6,8 @@
 // recorded, so a backdated issue takes the next free number instead of renumbering what came after its date.
 //
 // Saved entries never change, so the numbers can be worked out again from the ledger every time. That needs no replay
-// of the whole company per correction: a correction can only change the certificates of the securities it touches, and
-// only those entries are replayed, as they read just before and just after it.
+// of the whole company per correction: a correction, or a backdated entry, can only change the certificates of the
+// securities it touches, and only those entries are replayed, as they read just before and just after it.
 //
 // This module must not import model.js: model.js imports it and passes the replay in.
 import { activeCorrections, META_TYPES } from './corrections.js';
@@ -54,11 +54,14 @@ export function numberedFrom(data) {
   return Number.isInteger(from) && from >= 0 ? Math.min(from, length) : length;
 }
 
+/** Entries that act on securities whatever their date: a sale of the company, new vesting terms, a merge. */
+const ANY_DATE = ['change_of_control', 'vesting_amend', 'holder_merge'];
+
 /** Whether counting certificates as the replay creates them would give a number that is not the lasting one. */
 function needsHistory(/** @type {Entry[]} */ ledger, /** @type {number} */ from) {
   let latest = '';
   return ledger.some((e, i) => {
-    if (e.type === 'correction') return true;
+    if (e.type === 'correction' || (i >= from && ANY_DATE.includes(e.type))) return true;
     if (META_TYPES.includes(e.type)) return false;
     if (i >= from && e.date < latest) return true;
     if (e.date > latest) latest = e.date;
@@ -123,9 +126,9 @@ function related(/** @type {Entry[]} */ ledger) {
 }
 
 /**
- * For each correction, the positions that have to be replayed to see what it changed.
+ * For each entry, the positions that have to be replayed to see what it changed.
  * @param {Entry[]} ledger
- * @returns {(at: number) => number[]} positions in the order recorded
+ * @returns {{ scope: (at: number) => number[], groupOf: (at: number) => string }} positions in the order recorded
  */
 function scopes(ledger) {
   const { root, subject } = related(ledger);
@@ -141,10 +144,29 @@ function scopes(ledger) {
       /** @type {number[]} */ (members.get(key)).push(i);
     }
   });
-  return (at) => {
+  const groupOf = (/** @type {number} */ at) => root(ledger[at].id);
+  const scope = (/** @type {number} */ at) => {
     if (subject(ledger[at]).type === 'change_of_control') return ledger.map((e, i) => i);
-    return [...(members.get(root(ledger[at].id)) || []), ...shared].sort((a, b) => a - b);
+    return [...(members.get(groupOf(at)) || []), ...shared].sort((a, b) => a - b);
   };
+  return { scope, groupOf };
+}
+
+/**
+ * Which entries can change the certificates of entries recorded before them: corrections and, among the newer
+ * entries, those that act whatever their date and those dated before something they depend on.
+ * @type {(ledger: Entry[], from: number, groupOf: (at: number) => string) => boolean[]}
+ */
+function changers(ledger, from, groupOf) {
+  /** @type {Map<string, string>} */
+  const latest = new Map();
+  return ledger.map((e, i) => {
+    if (e.type === 'correction') return true;
+    const group = groupOf(i);
+    const before = latest.get(group) || '';
+    if (e.date > before) latest.set(group, e.date);
+    return i >= from && (ANY_DATE.includes(e.type) || e.date < before);
+  });
 }
 
 /** @typedef {{ turn: number, date: string, at: number, seq: number, classId: string }} Seen */
@@ -187,9 +209,10 @@ export function keptNumbers(data, replay) {
     });
   };
   const usual = turns(ledger, from);
-  const scope = scopes(ledger);
-  ledger.forEach((e, i) => {
-    if (e.type !== 'correction') return;
+  const { scope, groupOf } = scopes(ledger);
+  changers(ledger, from, groupOf).forEach((changes, i) => {
+    if (!changes) return;
+    // what it brings into being is numbered when it is recorded, not where the older entry that holds it stands
     const positions = scope(i);
     note(positions.filter((p) => p < i).map((p) => ledger[p]), usual);
     note(positions.filter((p) => p <= i).map((p) => ledger[p]), () => i);

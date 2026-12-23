@@ -45,3 +45,21 @@ assert(c.email === '' && c.title === 'Adviser' && c.address === '1 Test Road',
   'the details of the unmerged record leave the final record; the others stay');
 assert(firstOnly.promised[0].holderId === 'a' && firstOnly.promised[1].holderId === 'c',
   'its promises return to it');
+
+{
+  // A into B, undone, made again, then B into C: undoing the last keeps what the second A-into-B gave B
+  const undo = (/** @type {any} */ data, /** @type {any} */ merge, /** @type {string} */ id) => {
+    const out = unmerge(data, merge);
+    out.ledger = [...out.ledger, tx(id, 'correction', '2025-01-01', {
+      targetId: merge.id, action: 'void', reason: 'x',
+    })];
+    return out;
+  };
+  const merges = (/** @type {any} */ d) => d.ledger.filter((/** @type {any} */ e) => e.type === 'holder_merge');
+  let data = mergeStakeholders(start(), 'b', 'a');
+  data = undo(data, merges(data)[0], 'v1');
+  data = mergeStakeholders(mergeStakeholders(data, 'b', 'a'), 'c', 'b');
+  data = undo(data, merges(data)[2], 'v2');
+  const b = data.stakeholders.find((/** @type {any} */ s) => s.id === 'b');
+  assert(b.email === 'a@example.test' && b.title === 'Engineer', 'a merge undone earlier does not strip the record');
+}

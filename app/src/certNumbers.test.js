@@ -42,6 +42,14 @@ const older = (/** @type {any[]} */ ledger) => ({ ...company({ classes }), numbe
     'keeping my version numbers my entry after theirs');
 }
 {
+  const data = older([issue('b', '2024-02-01'), issue('a', '2024-01-01')]);
+  const mine = normalizeData(structuredClone(data));
+  const merged = /** @type {any} */ (rebase(data, mine, { ...data, ledger: [] }));
+  assert(merged.numberedFrom === 2, `over an emptied company my file keeps its numbering: ${merged.numberedFrom}`);
+  const odd = { ...data, numberedFrom: 99 };
+  assert(!checkSave(odd, normalizeData(structuredClone(odd))).length, 'a marker beyond the end can still be saved');
+}
+{
   const fresh = /** @type {any} */ (emptyCompany('Acme Test Inc.'));
   const cls = fresh.classes[0].id;
   fresh.ledger.push(issue('x', '2024-02-01', { classId: cls }), issue('y', '2024-01-01', { classId: cls }));
@@ -85,39 +93,77 @@ function replayedAround(/** @type {any} */ data) {
   return byId;
 }
 
-/** An invented ledger of issues, transfers, repurchases, exercises, departures and corrections of all of them. */
-function randomLedger(/** @type {number} */ seed) {
+/** A source of invented but repeatable choices. */
+function chooser(/** @type {number} */ seed) {
   let state = seed;
   const random = (/** @type {number} */ n) => {
     state = (state * 48271) % 2147483647;
     return state % n;
   };
   const day = () => `2024-${String(1 + random(12)).padStart(2, '0')}-${String(1 + random(28)).padStart(2, '0')}`;
+  const vesting = () => ({
+    vestStart: '2024-01-01', months: 24, cliffMonths: random(2) * 12, every: 1,
+    ...(random(2) ? { acceleration: random(2) ? 'single' : 'double', accelPct: 100 } : {}),
+  });
+  return { random, day, vesting };
+}
+/** @typedef {ReturnType<typeof chooser> & { id: string, from: any }} Choice */
+
+const newIssue = (/** @type {Choice} */ { id, day, random, vesting }) => (
+  issue(id, day(), { shares: 100, ...(random(2) ? { restricted: vesting() } : {}) })
+);
+
+/** One maker for each kind of entry: acting on a certificate, a grant, a person or the whole company. */
+/** @type {((c: Choice) => any)[]} */
+const KINDS = [
+  newIssue, newIssue, newIssue,
+  ({ id, day, random, from }) => (
+    tx(id, 'transfer', day(), { certId: from.id, toHolderId: 'bo', shares: 10 + random(100) })
+  ),
+  ({ id, day, random, from }) => (
+    tx(id, 'transfer', day(), { certId: from.id, toHolderId: 'bo', shares: 10 + random(100) })
+  ),
+  ({ id, day, random, from }) => tx(id, 'repurchase', day(), { certId: from.id, shares: 1 + random(20) }),
+  ({ id, day, random }) => tx(id, 'exercise', day(), { grantId: 'g', shares: 1 + random(500) }),
+  ({ id, day, random }) => (
+    tx(id, 'terminate', day(), { holderId: random(2) ? 'bo' : 'ada', reason: 'without_cause' })
+  ),
+  ({ id, day, from }) => tx(id, 'repurchase', day(), { certId: from.id }),
+  ({ id, day }) => tx(id, 'settle', day(), { grantId: 'r' }),
+  // from here on: what acts whatever its date
+  ({ id, day }) => tx(id, 'change_of_control', day()),
+  ({ id, day, from, vesting }) => tx(id, 'vesting_amend', day(), { certId: from.id, restricted: vesting() }),
+  ({ id, day }) => tx(id, 'holder_merge', day(), { fromId: 'bo', toId: 'ada', fromName: 'Bo Example' }),
+];
+/** How many of the kinds are ordinary, dated entries. */
+const DATED = 10;
+
+/** A void or replacement of any earlier entry, a correction included. */
+function newCorrection(/** @type {Choice} */ { id, day, random }, /** @type {any[]} */ ledger) {
+  const target = ledger[random(ledger.length)];
+  const body = { ...target, shares: 1 + random(120), date: day() };
+  return random(2) || ['correction', 'holder_merge'].includes(target.type)
+    ? tx(id, 'correction', day(), { targetId: target.id, action: 'void', reason: 'x' })
+    : tx(id, 'correction', day(), { targetId: target.id, action: 'replace', reason: 'x', entry: body });
+}
+
+/** An invented ledger of the kinds above and corrections of them. */
+function randomLedger(/** @type {number} */ seed, kinds = KINDS.length) {
+  const choose = chooser(seed);
   const data = company({ classes, pools: [{ id: 'plan', name: 'Plan', classId: 'common' }] });
+  const terms = { holderId: 'bo', poolId: 'plan', shares: 10000, strike: 1, vestStart: '2023-01-01', months: 1 };
   /** @type {any[]} */
-  const ledger = [tx('g', 'grant', '2023-02-01', {
-    holderId: 'bo', poolId: 'plan', shares: 10000, strike: 1, vestStart: '2023-01-01', months: 1, label: 'ES-1',
-  })];
-  const makers = () => ledger.filter((e) => ['issue', 'transfer'].includes(e.type));
+  const ledger = [
+    tx('g', 'grant', '2023-02-01', { ...terms, label: 'ES-1' }),
+    tx('r', 'grant', '2023-02-01', { ...terms, months: 24, awardType: 'RSU', label: 'RSU-1' }),
+  ];
   for (let i = 0; i < 30; i += 1) {
-    const id = 'e' + i;
-    const kind = random(10);
-    const from = makers()[random(makers().length)];
-    if (kind < 3 || !from) {
-      const restricted = random(2) ? { vestStart: '2024-01-01', months: 24, cliffMonths: 0, every: 1 } : undefined;
-      ledger.push(issue(id, day(), { shares: 100, ...(restricted ? { restricted } : {}) }));
-    } else if (kind < 5) {
-      ledger.push(tx(id, 'transfer', day(), { certId: from.id, toHolderId: 'bo', shares: 10 + random(100) }));
-    } else if (kind === 5) ledger.push(tx(id, 'repurchase', day(), { certId: from.id, shares: 1 + random(20) }));
-    else if (kind === 6) ledger.push(tx(id, 'exercise', day(), { grantId: 'g', shares: 1 + random(500) }));
-    else if (kind === 7 && random(3) === 0) ledger.push(tx(id, 'terminate', day(), { holderId: 'bo' }));
-    else {
-      const target = ledger[random(ledger.length)];
-      const body = target.type === 'correction' ? {} : { ...target, shares: 1 + random(120), date: day() };
-      ledger.push(random(2) || target.type === 'correction'
-        ? tx(id, 'correction', day(), { targetId: target.id, action: 'void', reason: 'x' })
-        : tx(id, 'correction', day(), { targetId: target.id, action: 'replace', reason: 'x', entry: body }));
-    }
+    const makers = ledger.filter((e) => ['issue', 'transfer'].includes(e.type));
+    const c = { ...choose, id: 'e' + i, from: makers[choose.random(makers.length || 1)] };
+    // a third of the draws are corrections; the rest one of the kinds, or a first issue when there is nothing to act on
+    const kind = choose.random(kinds + 5);
+    if (kind >= kinds) ledger.push(newCorrection(c, ledger));
+    else ledger.push((c.from ? KINDS[kind] : newIssue)(c));
     // as the server would: an entry that leaves any entry unable to take effect is not saved
     /** @type {any[]} */
     const problems = [];
@@ -129,7 +175,9 @@ function randomLedger(/** @type {number} */ seed) {
 {
   let differing = 0;
   for (let seed = 1; seed <= 300; seed += 1) {
-    const data = randomLedger(seed);
+    // Without sales, new vesting terms and merges: those act on earlier entries from anywhere in an old ledger, where
+    // no released version wrote corrections beside them. The test below covers them as entries are added.
+    const data = randomLedger(seed, DATED);
     const want = replayedAround(data);
     const got = labels(data);
     const wrong = Object.keys(got).filter((id) => got[id] !== want.get(id));
@@ -139,6 +187,40 @@ function randomLedger(/** @type {number} */ seed) {
     }
   }
   assert(!differing, `300 invented ledgers number as a full replay would (${differing} differ)`);
+}
+
+// ---------- numbers stay as entries are added, whatever their dates ----------
+{
+  let moved = 0;
+  let checked = 0;
+  for (let seed = 1; seed <= 600; seed += 1) {
+    const data = randomLedger(seed);
+    const marker = seed % 3 ? seed % data.ledger.length : 0;
+    /** @type {Map<string, string>} */
+    const shown = new Map();
+    /** @type {Map<string, string>} */
+    const owner = new Map();
+    let before = {};
+    for (let k = marker; k <= data.ledger.length; k += 1) {
+      const now = labels({ ...data, numberedFrom: marker, ledger: data.ledger.slice(0, k) });
+      const wrong = Object.entries(now).filter(([id, label]) => (
+        (shown.has(id) && shown.get(id) !== label) || (owner.has(label) && owner.get(label) !== id)
+      ));
+      for (const [id, label] of Object.entries(now)) {
+        shown.set(id, label);
+        owner.set(label, id);
+      }
+      if (wrong.length) {
+        moved += 1;
+        const e = data.ledger[k - 1];
+        if (moved < 4) console.error('seed', seed, 'marker', marker, 'entry', k - 1, e.type, wrong, before);
+        break;
+      }
+      checked += 1;
+      before = now;
+    }
+  }
+  assert(!moved && checked > 3000, `numbers already shown stay (${moved} ledgers moved one, ${checked} steps)`);
 }
 
 // ---------- cost of corrections ----------

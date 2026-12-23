@@ -6,6 +6,7 @@
 // everything is compared before and after, so faults already in the saved data never lock an owner out.
 import { deriveState } from './model.js';
 import { effectiveLedger } from './corrections.js';
+import { numberedFrom } from './certNumbers.js';
 import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledgerRules.js';
 import { limitProblems, recordDays } from './ledgerLimits.js';
 import { outsideProblems } from './ledgerOutside.js';
@@ -105,7 +106,8 @@ function numberingProblems(previous, next) {
   if (!previous.ledger.length) return [];
   const stored = previous.numberedFrom;
   const sent = next.numberedFrom;
-  if (sent === stored || (stored === undefined && sent === previous.ledger.length)) return [];
+  // the app reads a missing or unusable marker as numberedFrom() does, so that is accepted too
+  if (sent === stored || sent === numberedFrom(previous)) return [];
   return [problem('numbering_changed', 'This save would renumber certificates already issued. Reload the company and '
     + 'try again.')];
 }

@@ -89,14 +89,18 @@ export function unmerge(data, merge) {
   const corrections = activeCorrections(ledger);
   const isVoid = (/** @type {Entry} */ e) => corrections.get(e.id)?.action === 'void';
   const merges = ledger.filter((e) => e.type === 'holder_merge' && e.id !== merge.id);
-  const hops = laterMerges(merges.filter((m) => !isVoid(m)), merge.toId);
+  const at = ledger.findIndex((e) => e.id === merge.id);
+  const later = ledger.slice(at + 1).filter((e) => e.type === 'holder_merge' && !isVoid(e));
+  const hops = laterMerges(later, merge.toId);
+  // a merge undone before this one was made had already been taken back out of what this one noted
+  const undoneSince = merges.filter((m) => isVoid(m) && ledger.indexOf(corrections.get(m.id) || m) > at);
   const liveId = hops.length ? hops[hops.length - 1].toId : merge.toId;
   const carried = Object.fromEntries(Object.entries(merge.copied || {})
     .filter(([key, value]) => hops.every((hop) => same(hop.copied?.[key], value))));
   const record = merge.removed || { id: merge.fromId, name: merge.fromName, type: 'individual', relationship: '' };
   const kept = data.stakeholders.map((/** @type {Entry} */ s) => (s.id === liveId ? without(s, carried) : s));
   /** @type {Data} */
-  const out = { ...data, stakeholders: [...kept, restoredRecord(merges.filter(isVoid), record)] };
+  const out = { ...data, stakeholders: [...kept, restoredRecord(undoneSince, record)] };
   if (merge.movedRows) out.drafts = returnRows(data.drafts || [], merge, liveId);
   if (merge.movedPromised && data.promised) {
     out.promised = data.promised.map((/** @type {Entry} */ p) => (

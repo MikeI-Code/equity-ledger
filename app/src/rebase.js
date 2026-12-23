@@ -78,6 +78,8 @@ export function rebase(base, mine, theirs) {
   const added = ledgerOf(mine).filter((e) => !known.has(e.id)).map((e) => relabel(e, used));
   const merged = merge(base || {}, mine, theirs);
   // where numbering by date ends is theirs: their entries are the saved ones (certNumbers.js)
-  const marked = merged.numberedFrom === undefined ? {} : { numberedFrom: numberedFrom(theirs) };
+  // with nothing saved there is nothing of theirs to keep, so my file's numbering stands
+  const marked = merged.numberedFrom === undefined ? {}
+    : { numberedFrom: numberedFrom(ledgerOf(theirs).length ? theirs : mine) };
   return { ...merged, ...marked, ledger: [...ledgerOf(theirs), ...added] };
 }

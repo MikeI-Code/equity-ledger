@@ -3,7 +3,7 @@
 // side by side), the round modeller and the exit payout.
 import { capTable, deriveState, modelRound, proRataRights, runScenario, uid, waterfall } from './model.js';
 import { checkSave } from './ledgerCheck.js';
-import { closedRound, needsPlan } from './roundClose.js';
+import { closedRound, needsPlan, terms } from './roundClose.js';
 
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
@@ -436,8 +436,9 @@ function waterfallView(ctx) {
  * @param {PageContext} ctx
  */
 async function onApplyRound(ctx) {
-  const { alert, go, num, price, sure, today, ui } = ctx;
+  const { alert, go, num, price, render, sure, today, ui } = ctx;
   const asked = modelled(ctx).r;
+  const agreed = terms(ctx.data, asked);
   const plan = needsPlan(ctx.data, asked)
     ? ` There is no equity plan yet, so one is created for the ${num(asked.poolAdd)}-share pool top-up.`
     : '';
@@ -445,6 +446,11 @@ async function onApplyRound(ctx) {
   // worked out again: the company may have been reloaded while the question was open
   const { data } = ctx;
   const { st, f, r } = modelled(ctx);
+  if (terms(data, r) !== agreed) {
+    alert('The round changed while you were deciding, so it was not recorded. Check the figures and close it again.');
+    render();
+    return;
+  }
   const next = closedRound(data, { st, f, r, date: today(), by: ctx.user.email });
   const problems = checkSave(data, next);
   if (problems.length) {

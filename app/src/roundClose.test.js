@@ -11,7 +11,7 @@ const start = (/** @type {object} */ over = {}) => company({
   ...over,
 });
 /** Presses "Close this round" on a company and returns what happened. */
-const close = async (/** @type {any} */ data) => {
+const close = async (/** @type {any} */ data, /** @type {any} */ reloaded = undefined) => {
   const seen = { saves: 0, asked: '', told: '' };
   const ui = { asOf: '2026-01-01', roundForm: {
     preMoney: 1e6, investment: 2e5, targetPoolPct: 10, includeSafes: true,
@@ -24,9 +24,13 @@ const close = async (/** @type {any} */ data) => {
       data.ledger.push({ id: 'n' + data.ledger.length, ...entry });
       seen.saves += 1;
     },
-    sure: async (/** @type {string} */ message) => { seen.asked = message; return true; },
+    sure: async (/** @type {string} */ message) => {
+      seen.asked = message;
+      if (reloaded) ctx.data = reloaded;
+      return true;
+    },
     alert: (/** @type {string} */ message) => { seen.told = message; },
-    go: () => {},
+    go: () => {}, render: () => {},
   });
   try {
     await /** @type {any} */ (scenarioFeature(ctx).actions).applyround();
@@ -55,4 +59,14 @@ const close = async (/** @type {any} */ data) => {
   const seen = await close(data);
   assert(seen.told && !seen.saves, `a refused round says why and saves nothing: ${seen.told} ${seen.saves}`);
   assert(JSON.stringify(data) === before, 'and leaves no class, investor or entry behind');
+}
+{
+  // the company is reloaded with more shares while the question is open: the price is no longer the one agreed to
+  const other = start({ ledger: [tx('a', 'issue', '2024-01-01', {
+    holderId: 'ada', classId: 'common', shares: 1500000,
+  })] });
+  const kept = JSON.stringify(other);
+  const seen = await close(start(), other);
+  assert(/changed/.test(seen.told) && !seen.saves && JSON.stringify(other) === kept,
+    `a price nobody agreed to is not recorded: ${seen.told}`);
 }
