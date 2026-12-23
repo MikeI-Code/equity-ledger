@@ -131,7 +131,7 @@ export const TEMPLATES = [
       // Election text: sample language from IRS Rev. Proc. 2012-29, section 6.02 (public domain); only the blanks are filled.
       return `<h1>Section 83(b) Election</h1>
     <p>The undersigned taxpayer hereby elects, pursuant to § 83(b) of the Internal Revenue Code of 1986, as amended, to include in gross income as compensation for services the excess (if any) of the fair market value of the shares described below over the amount paid for those shares.</p>
-    <ol><li>The name, taxpayer identification number, address of the undersigned, and the taxable year for which this election is being made are:<br>TAXPAYER’S NAME: ${esc(party)}<br>TAXPAYER’S SOCIAL SECURITY NUMBER: ${esc(v.tin)}<br>ADDRESS: ${esc(v.address)}<br>TAXABLE YEAR: Calendar Year ${esc(v.year)}</li>
+    <ol><li>The name, taxpayer identification number, address of the undersigned, and the taxable year for which this election is being made are:<br>Taxpayer’s name: ${esc(party)}<br>Taxpayer’s Social Security number: ${esc(v.tin)}<br>Address: ${esc(v.address)}<br>Taxable year: calendar year ${esc(v.year)}</li>
     <li>The property which is the subject of this election is ${n(v.shares)} shares of ${esc(cls)} of ${esc(co.name).replace(/\.$/, '')}.</li>
     <li>The property was transferred to the undersigned on ${esc(v.date)}.</li>
     <li>The property is subject to the following restrictions: ${esc(v.restrictions)}.</li>
