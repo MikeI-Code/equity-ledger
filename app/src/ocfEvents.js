@@ -2,6 +2,7 @@
 // How what the replay works out, and the newer ledger events, are written to and read from Open Cap Table Format.
 import { deriveState, todayLocal, addDays } from './model.js';
 import { effectiveLedger } from './corrections.js';
+import { mark } from './ocfMarkers.js';
 
 /** @typedef {import('./types.js').CompanyData} CompanyData */
 /** @typedef {import('./types.js').ExerciseWindow} ExerciseWindow */
@@ -28,7 +29,7 @@ export function lapseTransactions(data, asOf) {
     return [{
       object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + g.id + '_lapse', date,
       security_id: 'sec_' + g.id, quantity: String(then?.windowLapsed || g.windowLapsed),
-      reason_text: 'Exercise window closed: vested options lapsed',
+      reason_text: 'Exercise window closed: vested options lapsed', comments: [mark('derived', { by: 'lapse' })],
     }];
   });
 }
@@ -56,6 +57,7 @@ export function refusalTransactions(data, asOf) {
       id: 'tx_' + g.id + '_refused', date, security_id: 'sec_' + g.id,
       quantity: String(then?.refused || (stock ? g.shares : g.refused)),
       reason_text: g.offerStatus === 'expired' ? 'Offer expired' : 'Offer declined',
+      ...(stock ? { comments: [mark('refused')] } : {}),
     };
   });
 }
@@ -88,18 +90,14 @@ export function departedGrants(data, events, e) {
 }
 
 /**
- * Units of a grant that ending service cancelled. After a split, a result, an early exercise or a cash-out the grant
- * entry no longer says what was left, so the ledger is read with and without the departure.
+ * Units of a grant that ending service cancelled: the ledger read with and without the departure, so that splits,
+ * results, early exercises, forfeits and acceleration are all counted.
  * @param {CompanyData} data
  * @param {Record<string, any>} e the terminate entry
- * @returns {number | null} null when the grant entry's own figures are still right
+ * @returns {number}
  */
 export function cancelledByDeparture(data, e) {
   const ledger = /** @type {Record<string, any>[]} */ (effectiveLedger(data));
-  const changed = ledger.some((x) => x.date <= e.date && (x.type === 'split'
-    || (x.grantId === e.grantId && (x.type === 'cash_out' || x.type === 'performance' || x.early))
-    || (x.id === e.grantId && x.conditions)));
-  if (!changed) return null;
   const at = (/** @type {Record<string, any>[]} */ entries) => deriveState(
     { ...data, ledger: /** @type {any} */ (entries) }, e.date,
   ).grants.find((g) => g.id === e.grantId)?.cancelled || 0;
@@ -114,7 +112,8 @@ export function compensationOf(
   const price = money(e.strike || 0);
   if (award === 'RSU') return { compensation_type: 'RSU' };
   if (award === 'SAR') return { compensation_type: e.settleIn === 'shares' ? 'SSAR' : 'CSAR', base_price: price };
-  const option = e.optionType === 'ISO' || e.optionType === 'NSO' ? `OPTION_${e.optionType}` : 'OPTION';
+  const kind = e.optionType || award;
+  const option = kind === 'ISO' || kind === 'NSO' ? `OPTION_${kind}` : 'OPTION';
   return { compensation_type: option, exercise_price: price };
 }
 
@@ -147,18 +146,24 @@ export const asIssued = (/** @type {Record<string, any>} */ c) => (c.issued?.id 
 /**
  * A buyback by the company (a repurchase of unvested stock, or a tender offer), with what the holder keeps.
  * @param {Record<string, any>} e the repurchase entry
- * @param {{ certs: Record<string, any>, repurchases: Record<string, any>[] }} held
+ * @param {{ certs: Record<string, any>, repurchases: Record<string, any>[], offers?: Record<string, any>[] }} held
  * @param {string} currency the company's reporting currency
  * @returns {Record<string, unknown>[]} [] when the repurchase did not take effect
  */
-export function repurchaseTransactions(e, { certs, repurchases }, currency) {
+export function repurchaseTransactions(e, { certs, repurchases, offers = [] }, currency) {
   const done = repurchases.find((r) => r.id === e.id);
   if (!done) return [];
   const kept = certs[e.id + '_r'];
+  // a tender offer buys shares that are the holder's own; a departure may be recorded with the repurchase
+  const marks = [
+    // the offer goes along: a save that adds to a company refuses a buyback of vested stock without one
+    ...(e.tenderId ? [mark('tender', { id: e.tenderId, offer: offers.find((o) => o.id === e.tenderId) })] : []),
+    ...(e.terminated ? [mark('left', { on: e.date, reason: e.terminationReason || 'other' })] : []),
+  ];
   const out = [{
     object_type: 'TX_STOCK_REPURCHASE', id: 'tx_' + e.id, date: e.date, security_id: 'sec_' + e.certId,
     quantity: String(done.shares), price: { amount: String(done.price), currency },
-    ...(kept ? { balance_security_id: 'sec_' + kept.id } : {}),
+    ...(kept ? { balance_security_id: 'sec_' + kept.id } : {}), ...(marks.length ? { comments: marks } : {}),
   }];
   if (!kept) return out;
   return [...out, {
@@ -169,10 +174,17 @@ export function repurchaseTransactions(e, { certs, repurchases }, currency) {
   }];
 }
 
+/** A figure a split gives for one class: by class id, or bare when only that class is split. */
+const forClass = (/** @type {Record<string, any>} */ e, /** @type {any} */ values, /** @type {string} */ id) => {
+  if (values && typeof values === 'object') return values[id];
+  return e.classId === 'all' ? undefined : values;
+};
+
 /**
  * The OCF transactions for a split, a class conversion or a repricing; [] for any other entry.
  * @param {Record<string, any>} e ledger entry
- * @param {{ certs: Record<string, any>, classes: { id: string, issuePrice?: number }[] }} held the certificates by id
+ * @param {{ certs: Record<string, any>, classes: { id: string, conversionRatio?: number }[] }} held the certificates by
+ *   id, and the classes as they stand just after this entry
  * @param {string} [currency] the company's reporting currency
  * @returns {Record<string, unknown>[]}
  */
@@ -192,16 +204,24 @@ export function eventTransactions(e, { certs, classes }, currency = 'USD') {
     return classes.filter((c) => e.classId === 'all' || c.id === e.classId).map((c) => ({
       ...base, object_type: 'TX_STOCK_CLASS_SPLIT', id: `tx_${e.id}_${c.id}`, stock_class_id: c.id,
       split_ratio: { numerator: String(e.numerator), denominator: String(e.denominator) },
+      // OCF splits one class at a time and has no place for the figures the split restated
+      comments: [mark('split', {
+        id: e.id, all: e.classId === 'all' ? 1 : undefined,
+        authorizedBefore: forClass(e, e.authorizedBefore, c.id),
+        authorizedAfter: forClass(e, e.authorizedAfter, c.id),
+        parBefore: forClass(e, e.parBefore, c.id), parAfter: forClass(e, e.parAfter, c.id),
+      })],
     }));
   }
   if (e.type === 'anti_dilution') {
     const cls = classes.find((c) => c.id === e.classId);
     if (!cls) return [];
-    // the class's ratio after the change: the issue price over the new conversion price
+    // the class's ratio after the change, as the replay has it: splits and earlier adjustments are part of it
     return [{
       ...base, object_type: 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', stock_class_id: e.classId,
+      comments: [mark('antidilution', { before: e.priceBefore, after: e.priceAfter })],
       new_ratio_conversion_mechanism: {
-        type: 'RATIO_CONVERSION', ratio: { numerator: String(cls.issuePrice), denominator: String(e.priceAfter) },
+        type: 'RATIO_CONVERSION', ratio: { numerator: String(cls.conversionRatio || 1), denominator: '1' },
         conversion_price: { amount: String(e.priceAfter), currency }, rounding_type: 'FLOOR',
       },
     }];

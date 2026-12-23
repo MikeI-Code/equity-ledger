@@ -2,6 +2,7 @@
 // The ownership table as Excel: a summary by holder, the holders by share class, and every holding. The figures are
 // those of the table on screen, at the same date.
 import { deriveState, capTable, conversionOf } from './model.js';
+import { classesAt } from './equityEvents.js';
 import { multiplyMoney, sumMoney } from './money.js';
 import { writeXlsx } from './xlsx.js';
 import { saveWorkbook } from './sheetExport.js';
@@ -41,8 +42,8 @@ function summarySheet(/** @type {Read} */ { data, table }) {
 }
 
 /** Holders against share classes, and the classes themselves. */
-function classSheets(/** @type {Read} */ { data, table }) {
-  const classes = data.classes;
+function classSheets(/** @type {Read} */ { data, state, table }) {
+  const classes = classesAt(data, state); // a split restates what is authorized and the price
   const rows = table.rows.map((r) => [holderOf(data, r.holderId)?.name || '',
     ...classes.map((c) => r.byClass[c.id] || 0), r.options, r.fd, r.pctFD]);
   const pool = table.poolAvailable;

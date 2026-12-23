@@ -347,6 +347,7 @@ export function companyFromDraft(draft, name, { by = '', files = [], report, for
     company: { ...draft.company, name, state: draft.company.state || '', incorporated: draft.company.incorporated || '' },
     stakeholders: draft.stakeholders, classes: draft.classes, pools: draft.plans, fmvs: draft.fmvs,
     ledger: draft.entries.map(e => ({ recorded: now, by, ...e })),
+    ...(draft.tenderOffers ? { tenderOffers: draft.tenderOffers } : {}),
     imports: [{ id: uid('imp'), at: now, by, format, files, mapped: report?.mapped || 0, skipped: report?.skipped?.length || 0, mismatches: report?.reconciliation?.mismatches || 0 }],
   };
   return normalizeData(co);
@@ -356,6 +357,7 @@ export function companyFromDraft(draft, name, { by = '', files = [], report, for
 export function applyDraftToData(data, draft, meta, { by = '', format = 'ocf' } = {}) {
   data.stakeholders.push(...draft.stakeholders); data.classes.push(...draft.classes); data.pools.push(...draft.plans); (data.fmvs || (data.fmvs = [])).push(...draft.fmvs);
   const now = new Date().toISOString();
+  if (draft.tenderOffers) data.tenderOffers = [...(data.tenderOffers || []), ...draft.tenderOffers.filter((o) => !(data.tenderOffers || []).some((had) => had.id === o.id))];
   for (const e of draft.entries) data.ledger.push({ ...e, recorded: now, by });
   (data.imports || (data.imports = [])).push({ id: uid('imp'), at: now, by, format, files: meta.files, mapped: meta.report.mapped, skipped: meta.report.skipped.length, mismatches: meta.report.reconciliation.mismatches });
   recordDecision(data, { actor: by, action: 'accepted', source: 'ocf', at: now, summary: `Imported ${(meta.files || []).join(', ') || 'an Open Cap Table file'}: ${draft.entries.length} ledger entr${draft.entries.length === 1 ? 'y' : 'ies'}, ${draft.stakeholders.length} stakeholder${draft.stakeholders.length === 1 ? '' : 's'}${format === 'assistant' ? ' (staged by an assistant)' : ''}`, ledgerIds: draft.entries.map((e) => e.id) });

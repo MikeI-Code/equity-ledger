@@ -5,6 +5,7 @@
 // applied to the ledger until an owner or admin accepts it in the app.
 import { deriveState, capTable, todayLocal } from '../../../src/model.js';
 import { toOCF } from '../../../src/ocf.js';
+import { omissions } from '../../../src/ocfLimits.js';
 import { parseOCF, ocfToLedger, OCFImportError } from '../../../src/ocfImport.js';
 import { validateStaged, ENTRY_TYPES, entrySchemas, listSchemas } from '../../../src/pendingImport.js';
 import { decryptJson } from '../accounts/datakey.js';
@@ -166,7 +167,9 @@ export const TOOLS = [
       checkDate(args.asOf, 'asOf');
       const { data } = await load(ctx);
       const files = Object.entries(toOCF(data, { asOf: args.asOf })).map(([name, json]) => ({ name, json }));
-      return { summary: `Exported ${files.length} OCF files: ${files.map(f => f.name).join(', ')}.`, data: { files } };
+      const left = omissions(data, args.asOf);
+      const gaps = left.length ? ` OCF cannot hold: ${left.join(' ')}` : '';
+      return { summary: `Exported ${files.length} OCF files: ${files.map(f => f.name).join(', ')}.${gaps}`, data: { files, notIncluded: left } };
     },
   },
   {

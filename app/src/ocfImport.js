@@ -9,6 +9,12 @@
 // 'YYYY-MM-DD' strings, never Date objects, so no time zone can move them.
 import { deriveState, capTable } from './model.js';
 import { windowFromOcf, fromComments } from './ocfEvents.js';
+import { marksOf, isMark } from './ocfMarkers.js';
+import { statedOmissions } from './ocfLimits.js';
+import {
+  markedVesting, markedWindow, markedRepurchase, markedTender, restrictedAward, splitEntry, markedAdjustment, markedSar, restoreEvents,
+  followsFromReplay, markedTerms,
+} from './ocfRestore.js';
 
 export class OCFImportError extends Error {
   constructor(message, file) { super(message); this.name = 'OCFImportError'; if (file) this.file = file; }
@@ -28,7 +34,7 @@ const monetary = (m) => (m && typeof m === 'object') ? numOf(m.amount) : numOf(m
 const posInt = (x) => { const n = numOf(x); return Number.isInteger(n) && n > 0 ? n : NaN; };
 const ratioOf = (r) => { const n = numOf(r?.numerator), d = numOf(r?.denominator); return d > 0 && n > 0 ? { n, d } : null; };
 const arr = (x) => Array.isArray(x) ? x : [];
-const txt = (o) => [...arr(o?.comments), o?.consideration_text, o?.reason_text].filter(s => typeof s === 'string' && s).join('; ');
+const txt = (o) => [...arr(o?.comments).filter(c => !isMark(c)), o?.consideration_text, o?.reason_text].filter(s => typeof s === 'string' && s).join('; ');
 
 // ---------- minimal ZIP reader ----------
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -230,13 +236,14 @@ export function ocfToLedger(input, { existing = null } = {}) {
   const skip = (o, reason) => skipped.push({ object_type: o?.object_type || 'UNKNOWN', id: o?.id ?? null, reason });
   const ok = (o) => { mapped++; byType[o.object_type] = (byType[o.object_type] || 0) + 1; };
   const warn = (m) => { if (!warnings.includes(m)) warnings.push(m); };
-  const taken = new Set([...arr(existing?.stakeholders), ...arr(existing?.classes), ...arr(existing?.pools || existing?.plans), ...arr(existing?.ledger)].map(x => x.id));
+  const taken = new Set([...arr(existing?.stakeholders), ...arr(existing?.classes), ...arr(existing?.pools || existing?.plans), ...arr(existing?.ledger), ...arr(existing?.tenderOffers)].map(x => x.id));
   const mint = (id) => { let n = String(id), k = 1; while (taken.has(n)) n = (k === 1 ? 'ocf_' : 'ocf' + k + '_') + id, k++; taken.add(n); return n; };
 
   // --- company ---
   const iss = O.issuer || P.manifest?.issuer || {};
   const sub = [iss.country_subdivision_of_formation, iss.state_of_formation].find(x => typeof x === 'string' && x) || '';
   const company = { name: iss.legal_name || 'Imported company', state: sub === 'US-DE' ? 'Delaware' : sub, incorporated: normDate(iss.formation_date) || '' };
+  for (const gap of statedOmissions(iss)) warn(gap);
   if (!iss.legal_name) warn('The OCF file has no issuer name; the company is called "Imported company".');
 
   // --- stakeholders ---
@@ -267,6 +274,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
     if (numOf(c.votes_per_share) === 0) cls.voting = false;
     if (c.participation_cap_multiple != null && numOf(c.participation_cap_multiple) > 0) { cls.participating = true; cls.participationCap = numOf(c.participation_cap_multiple); }
     if (pref && c.liquidation_preference_multiple == null) warn(`Class "${cls.name}" has no liquidation preference in the OCF file; it is set to 0x. Set it before running an exit waterfall.`);
+    if (monetary(c.par_value) > 0) cls.par = monetary(c.par_value);
     clsMap.set(c.id, cls.id); classes.push(cls); ok(c);
   }
   const commonCls = classes.find(c => c.kind === 'common');
@@ -283,7 +291,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
     const res = numOf(p.initial_shares_reserved);
     if (!Number.isInteger(res) || res < 0) { skip(p, 'initial_shares_reserved is not a whole number'); continue; }
     const id = mint(p.id); planMap.set(p.id, id);
-    plans.push({ id, name: p.plan_name || p.id, classId });
+    plans.push({ id, name: p.plan_name || p.id, classId, ...(marksOf(p).plan?.recycle === '0' ? { recycle: false } : {}) });
     planInfo.set(p.id, { cancel: p.default_cancellation_behavior, reserved: res, last: res });
     let d = normDate(p.board_approval_date) || normDate(p.stockholder_approval_date);
     if (!d) { d = allDates[0] || company.incorporated || ''; if (res) warn(`Plan "${p.plan_name || p.id}" has no approval date; its initial reserve is dated ${d || 'unknown'} (the earliest transaction).`); }
@@ -319,11 +327,16 @@ export function ocfToLedger(input, { existing = null } = {}) {
     else if (t.object_type === 'TX_STOCK_CONVERSION') { claim(t.resulting_security_ids, t, 'result'); if (t.balance_security_id) claim([t.balance_security_id], t, 'balance'); }
     else if (t.object_type === 'TX_STOCK_REPURCHASE' && t.balance_security_id) claim([t.balance_security_id], t, 'balance');
   }
+  const refused = new Set(tx.filter(t => marksOf(t).refused).map(t => t.security_id));
   const convResult = new Set(); for (const t of tx) if (t.object_type === 'TX_CONVERTIBLE_CONVERSION') for (const id of arr(t.resulting_security_ids)) convResult.add(id);
   const ordered = [...tx].map((t, i) => ({ t, i, d: normDate(t.date) })).sort((a, b) => ((a.d || '9') < (b.d || '9') ? -1 : (a.d || '9') > (b.d || '9') ? 1 : rank(a.t.object_type) - rank(b.t.object_type) || a.i - b.i)).map(x => x.t);
 
   // --- transactions: main pass ---
   const secs = new Map(); // OCF security id -> tracker
+  const made = new Map(); // the same, kept after a security is used up
+  const splits = new Map();
+  const tenders = new Map(); // tender offers the buybacks in this file settle
+  const track = (id, sec) => { secs.set(id, sec); made.set(id, { tx: issBySec.get(id), kind: sec.kind, entryId: sec.entryId }); };
   const origin = (t) => ({ format: 'ocf', id: t.id, object_type: t.object_type });
   const note = (t) => { const s = txt(t); return s ? { note: s } : {}; };
   const classUpdates = [];
@@ -331,6 +344,8 @@ export function ocfToLedger(input, { existing = null } = {}) {
   let noVestWarn = false;
 
   const vestingFor = (t) => {
+    const exact = markedVesting(t);
+    if (exact) return exact;
     if (!t.vesting_terms_id) return { none: true };
     const v = vtMap.get(t.vesting_terms_id);
     if (!v) return { error: `vesting terms ${t.vesting_terms_id} were not provided` };
@@ -364,9 +379,9 @@ export function ocfToLedger(input, { existing = null } = {}) {
         if (t.stock_plan_id) { const pid = planMap.get(t.stock_plan_id); if (pid) e.poolId = pid; else warn(`Issuance ${t.id} refers to plan ${t.stock_plan_id}, which was not imported; it is not counted against a plan.`); }
         const vf = vestingFor(t);
         if (vf.error) warn(`Issuance ${t.id}: ${vf.error}; the shares are imported as fully vested.`);
-        else if (!vf.none) e.restricted = { vestStart: vf.vestStart, months: vf.months, cliffMonths: vf.cliffMonths, every: vf.every };
+        else if (!vf.none) e.restricted = { vestStart: vf.vestStart, months: vf.months, cliffMonths: vf.cliffMonths, every: vf.every, ...markedTerms(t).acceleration };
         if (arr(t.vestings).length) warn(`Issuance ${t.id} lists dated vestings; the ledger recomputes vesting from the schedule instead.`);
-        entries.push(e); secs.set(t.security_id, { kind: 'cert', entryId: e.id, holderId, classId, shares, restricted: !!e.restricted }); ok(t); continue;
+        entries.push(restrictedAward(e, t, refused.has(t.security_id))); track(t.security_id, { kind: 'cert', entryId: e.id, holderId, classId, shares, restricted: !!e.restricted }); ok(t); continue;
       }
       if (GRANT_ISS.has(T) || T === 'TX_WARRANT_ISSUANCE') {
         const warrant = T === 'TX_WARRANT_ISSUANCE';
@@ -387,21 +402,22 @@ export function ocfToLedger(input, { existing = null } = {}) {
         if (vf.error) { skip(t, `vesting cannot be represented: ${vf.error}`); continue; }
         let strike = award === 'SAR' ? monetary(t.base_price ?? t.exercise_price) : monetary(t.exercise_price);
         if (!(strike >= 0)) { strike = 0; if (award !== 'RSU' && award !== 'WARRANT') warn(`Grant ${t.id} has no exercise price; it is imported with a strike of 0.`); }
-        const e = { id: mint(t.id), type: 'grant', date, label: t.custom_id || t.id, holderId, shares, strike, optionType, origin: origin(t), ...note(t), ...windowFromOcf(t.termination_exercise_windows) };
+        const e = { id: mint(t.id), type: 'grant', date, label: t.custom_id || t.id, holderId, shares, strike, optionType, origin: origin(t), ...note(t), ...windowFromOcf(t.termination_exercise_windows), ...markedWindow(t) };
         if (award !== optionType || award === 'RSU' || award === 'SAR' || award === 'WARRANT') e.awardType = award;
         if (t.compensation_type === 'CSAR') e.settleIn = 'cash'; if (t.compensation_type === 'SSAR') e.settleIn = 'shares';
         if (t.stock_plan_id) { const pid = planMap.get(t.stock_plan_id); if (pid) e.poolId = pid; else warn(`Grant ${t.id} refers to plan ${t.stock_plan_id}, which was not imported.`); }
         else if (!warrant) warn(`Grant ${t.id} has no stock plan; it is not counted against any plan's reserve.`);
         if (t.stock_class_id && clsMap.get(t.stock_class_id)) e.classId = clsMap.get(t.stock_class_id);
-        if (warrant) warn(`Warrant ${t.id} names no stock class; exercises are issued as ${commonCls ? 'the common class' : 'the first class'}.`);
+        if (warrant && !e.classId) warn(`Warrant ${t.id} names no stock class; exercises are issued as ${commonCls ? 'the common class' : 'the first class'}.`);
         const exp = normDate(warrant ? t.warrant_expiration_date : t.expiration_date); if (exp) e.expiresOn = exp;
-        if (vf.none) { if (!warrant) { e.vestStart = date; e.months = 1; e.cliffMonths = 0; e.every = 1; if (!noVestWarn) { noVestWarn = true; warn('Some grants have no vesting terms; the ledger needs a schedule, so they are imported as vesting in full one month after the grant date.'); } } }
+        if (vf.none) { if (warrant) { e.vestStart = date; e.months = 0; e.cliffMonths = 0; e.every = 1; } else { e.vestStart = date; e.months = 1; e.cliffMonths = 0; e.every = 1; if (!noVestWarn) { noVestWarn = true; warn('Some grants have no vesting terms; the ledger needs a schedule, so they are imported as vesting in full one month after the grant date.'); } } }
         else { e.vestStart = vf.vestStart; e.months = vf.months; e.cliffMonths = vf.cliffMonths; e.every = vf.every; }
         if (t.early_exercisable) e.allowEarlyExercise = true;
+        Object.assign(e, markedTerms(t).acceleration, markedTerms(t).conditions);
         if (arr(t.termination_exercise_windows).length) warn('Termination exercise windows are not imported (the ledger does not track them).');
         entries.push(e); // the class a split of it goes by: its own, else its plan's, else common
         const classId = e.classId || plans.find(p => p.id === e.poolId)?.classId || commonCls?.id;
-        secs.set(t.security_id, { kind: 'grant', entryId: e.id, holderId, shares, used: 0, award, plan: t.stock_plan_id, classId }); ok(t); continue;
+        track(t.security_id, { kind: 'grant', entryId: e.id, holderId, shares, used: 0, award, plan: t.stock_plan_id, classId }); ok(t); continue;
       }
       if (T === 'TX_CONVERTIBLE_ISSUANCE') {
         const amount = monetary(t.investment_amount);
@@ -411,7 +427,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
         let mech = arr(t.conversion_triggers).map(g => g?.conversion_right?.conversion_mechanism).find(m => m?.type === want);
         if (!mech && want === 'SAFE_CONVERSION') { const g = arr(t.conversion_triggers).find(x => x && (x.conversion_valuation_cap || x.conversion_discount != null)); if (g) mech = { type: want, conversion_valuation_cap: g.conversion_valuation_cap, conversion_discount: g.conversion_discount }; } // terms written directly on the trigger
         if (!mech) { skip(t, `no ${want} conversion mechanism (other mechanisms are not modelled)`); continue; }
-        const e = { id: mint(t.id), type: 'safe', kind: t.convertible_type === 'SAFE' ? 'safe' : 'note', date, holderId, amount, cap: monetary(mech.conversion_valuation_cap) || 0, discount: numOf(mech.conversion_discount) || 0, rate: 0, maturity: '', label: t.custom_id || t.id, mfn: !!mech.conversion_mfn, origin: origin(t), ...note(t) };
+        const e = { id: mint(t.id), type: 'safe', kind: t.convertible_type === 'SAFE' ? 'safe' : 'note', date, holderId, amount, cap: monetary(mech.conversion_valuation_cap) || 0, discount: numOf(mech.conversion_discount) || 0, rate: 0, maturity: normDate(marksOf(t).note?.maturity) || '', label: t.custom_id || t.id, mfn: !!mech.conversion_mfn, origin: origin(t), ...note(t) };
         if (e.kind === 'note') {
           const rates = arr(mech.interest_rates);
           if (rates.length !== 1 || (mech.compounding_type && mech.compounding_type !== 'SIMPLE')) { skip(t, 'only a single simple interest rate is modelled for notes'); continue; }
@@ -440,14 +456,14 @@ export function ocfToLedger(input, { existing = null } = {}) {
       if (posInt(ri.quantity) !== q) warn(`Transfer ${t.id}: the resulting security's quantity differs from the transfer quantity; the transfer quantity is used.`);
       const e = { id: mint(t.id), type: 'transfer', date, certId: sec.entryId, toHolderId: to, shares: q, ...note(t), origin: origin(t) };
       entries.push(e); settle(resIds[0], true);
-      secs.set(resIds[0], { kind: 'cert', entryId: e.id, holderId: to, classId: sec.classId, shares: q, restricted: sec.restricted });
+      track(resIds[0], { kind: 'cert', entryId: e.id, holderId: to, classId: sec.classId, shares: q, restricted: sec.restricted });
       const bal = sec.shares - q;
       if (t.balance_security_id) {
         const bi = issBySec.get(t.balance_security_id);
         if (bal > 0) {
           if (bi) { if (shMap.get(bi.stakeholder_id) !== sec.holderId || posInt(bi.quantity) !== bal) warn(`Transfer ${t.id}: the balance security does not match the shares left with the transferor; the ledger keeps ${bal.toLocaleString('en-US')} shares with the transferor.`); settle(t.balance_security_id, true); }
           else warn(`Transfer ${t.id}: no issuance was given for the balance security; the remaining shares are kept with the transferor.`);
-          secs.set(t.balance_security_id, { kind: 'cert', entryId: e.id + '_r', holderId: sec.holderId, classId: sec.classId, shares: bal, restricted: sec.restricted });
+          track(t.balance_security_id, { kind: 'cert', entryId: e.id + '_r', holderId: sec.holderId, classId: sec.classId, shares: bal, restricted: sec.restricted });
         } else if (bi) settle(t.balance_security_id, false, 'a balance security was issued although nothing is left');
       }
       sec.shares = 0; sec.gone = true; secs.delete(t.security_id); ok(t); continue;
@@ -455,6 +471,10 @@ export function ocfToLedger(input, { existing = null } = {}) {
     if (T === 'TX_STOCK_CANCELLATION') {
       if (!sec || sec.kind !== 'cert') { gone(); continue; }
       const q = posInt(t.quantity);
+      if (marksOf(t).refused) {
+        entries.push({ id: mint(t.id), type: 'offer', date, grantId: sec.entryId, status: 'declined', origin: origin(t) });
+        secs.delete(t.security_id); ok(t); continue;
+      }
       if (q !== sec.shares) { skip(t, 'partial cancellation: the ledger can only cancel a whole certificate'); continue; }
       entries.push({ id: mint(t.id), type: 'cancel_cert', date, certId: sec.entryId, ...(t.reason_text ? { note: t.reason_text } : {}), origin: origin(t) }); secs.delete(t.security_id); ok(t); continue;
     }
@@ -463,15 +483,20 @@ export function ocfToLedger(input, { existing = null } = {}) {
       const kept = (okFlag) => { if (t.balance_security_id) settle(t.balance_security_id, okFlag, `balance of ${t.id}, which was skipped`); };
       if (!sec || sec.kind !== 'cert') { gone(); kept(false); continue; }
       const q = posInt(t.quantity), px = monetary(t.price);
-      if (!sec.restricted) { skip(t, 'the ledger can only repurchase unvested restricted stock, and this certificate has no vesting'); kept(false); continue; }
+      const extra = markedRepurchase(t);
+      const offer = markedTender(t, clsMap);
+      if (offer && !tenders.has(offer.id)) tenders.set(offer.id, { ...offer, id: mint(offer.id) });
+      if (offer) extra.tenderId = tenders.get(offer.id).id;
+      if (!sec.restricted && !offer) { skip(t, 'the ledger can only repurchase unvested restricted stock, and this certificate has no vesting'); kept(false); continue; }
       if (!(q > 0) || q > sec.shares || !(px >= 0)) { skip(t, 'quantity or price is invalid'); kept(false); continue; }
-      entries.push({ id: mint(t.id), type: 'repurchase', date, certId: sec.entryId, shares: q, price: px, ...note(t), origin: origin(t) });
-      if (q < sec.shares) { const nid = t.balance_security_id; if (nid) { secs.set(nid, { ...sec, entryId: entries[entries.length - 1].id + '_r', shares: sec.shares - q }); } warn(`Repurchase ${t.id} leaves a balance; later transactions on it are only imported if the balance security id is given.`); }
+      entries.push({ id: mint(t.id), type: 'repurchase', date, certId: sec.entryId, shares: q, price: px, ...extra, ...note(t), origin: origin(t) });
+      if (q < sec.shares) { const nid = t.balance_security_id; if (nid) { track(nid, { ...sec, entryId: entries[entries.length - 1].id + '_r', shares: sec.shares - q }); } warn(`Repurchase ${t.id} leaves a balance; later transactions on it are only imported if the balance security id is given.`); }
       kept(q < sec.shares);
       secs.delete(t.security_id); ok(t); continue;
     }
     if (GRANT_CANCEL.has(T)) {
       if (!sec || sec.kind !== 'grant') { gone(); continue; }
+      if (followsFromReplay(t, issBySec.get(t.security_id))) { ok(t); continue; }
       const q = posInt(t.quantity), left = sec.shares - sec.used;
       if (!(q > 0) || q > left) { skip(t, 'quantity is not a positive whole number within the outstanding units'); continue; }
       const paid = fromComments(t.comments).cashOut;
@@ -493,14 +518,17 @@ export function ocfToLedger(input, { existing = null } = {}) {
       if (ri) {
         if (ri.object_type !== 'TX_STOCK_ISSUANCE') { failC('the resulting security is not a stock issuance'); continue; }
         if (shMap.get(ri.stakeholder_id) !== sec.holderId) { failC('the shares were issued to someone other than the option holder'); continue; }
-        if (posInt(ri.quantity) !== q && !fromComments(t.comments).net) warn(`Exercise ${t.id}: the resulting stock quantity differs from the exercised quantity; the exercised quantity is used.`);
+        if (posInt(ri.quantity) !== q && !fromComments(t.comments).net && !markedSar(t)) warn(`Exercise ${t.id}: the resulting stock quantity differs from the exercised quantity; the exercised quantity is used.`);
       } else if (resIds.length) warn(`Exercise ${t.id}: no issuance was found for the resulting security; the ledger issues the shares itself.`);
       const e = { id: mint(t.id), type: 'exercise', date, grantId: sec.entryId, shares: q, ...note(t), origin: origin(t) };
       const how = fromComments(t.comments);
       if (how.early) e.early = true;
       if (how.net) Object.assign(e, { method: 'net', fmv: how.net.fmv, withheldToPool: how.net.returned });
+      Object.assign(e, markedSar(t));
+      if (sec.award === 'RSU') e.type = 'settle';
       entries.push(e); sec.used += q;
-      if (resIds[0]) { if (ri) settle(resIds[0], true); secs.set(resIds[0], { kind: 'cert', entryId: e.id, holderId: sec.holderId, classId: ri ? clsMap.get(ri.stock_class_id) : undefined, shares: q, restricted: false }); }
+      // a net or SAR exercise issues fewer shares than the units it uses
+      if (resIds[0]) { if (ri) settle(resIds[0], true); track(resIds[0], { kind: 'cert', entryId: e.id, holderId: sec.holderId, classId: ri ? clsMap.get(ri.stock_class_id) : undefined, shares: (ri && posInt(ri.quantity)) || q, restricted: !!how.early }); }
       ok(t); continue;
     }
     if (T === 'TX_CONVERTIBLE_CONVERSION') {
@@ -535,12 +563,17 @@ export function ocfToLedger(input, { existing = null } = {}) {
     if (T === 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT') {
       const cid = clsMap.get(t.stock_class_id), r = ratioOf(t.new_ratio_conversion_mechanism?.ratio);
       if (!cid || !r) { skip(t, !cid ? `stock class ${t.stock_class_id} was not imported` : 'the new ratio is missing or invalid'); continue; }
-      classUpdates.push({ cid, date, field: 'conversionRatio', value: r.n / r.d, t }); ok(t); continue;
+      const adjusted = markedAdjustment(t);
+      // our own files say what the adjustment was, so it is entered on its date and replayed among the splits
+      if (adjusted) entries.push({ id: mint(t.id), type: 'anti_dilution', date, classId: cid, ...adjusted, origin: origin(t) });
+      else classUpdates.push({ cid, date, field: 'conversionRatio', value: r.n / r.d, t });
+      ok(t); continue;
     }
     if (T === 'TX_STOCK_CLASS_SPLIT') {
       const cid = clsMap.get(t.stock_class_id), r = ratioOf(t.split_ratio);
       if (!cid || !Number.isInteger(r?.n) || !Number.isInteger(r?.d) || !(r.n > 0 && r.d > 0)) { skip(t, !cid ? `stock class ${t.stock_class_id} was not imported` : 'the split ratio is missing or not in whole numbers'); continue; }
-      entries.push({ id: mint(t.id), type: 'split', date, classId: cid, numerator: r.n, denominator: r.d, rounding: 'down', origin: origin(t) });
+      const split = splitEntry(t, { classId: cid, numerator: r.n, denominator: r.d }, splits, () => ({ id: mint(t.id), type: 'split', date, numerator: r.n, denominator: r.d, rounding: 'down', origin: origin(t) }));
+      if (split) entries.push(split);
       const times = (n) => Math.floor(n * r.n / r.d);
       // exercised and still outstanding units are rounded separately, as the split of an award does
       for (const s of secs.values()) if (s.classId === cid && s.shares) {
@@ -559,6 +592,8 @@ export function ocfToLedger(input, { existing = null } = {}) {
     }
     if (T === 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT') { skip(t, 'the company-wide authorized total is not tracked; authorized shares are kept per class'); continue; }
     if (T === 'TX_VESTING_START') {
+      // shares bought early started vesting before the exercise that made them
+      if (child.has(t.security_id)) { ok(t); continue; }
       if (!sec || (sec.kind !== 'grant' && sec.kind !== 'cert')) { gone(); continue; }
       ok(t); continue; // applied as the vesting start of the security when it was imported
     }
@@ -568,18 +603,18 @@ export function ocfToLedger(input, { existing = null } = {}) {
     if (T === 'TX_STOCK_CONVERSION') {
       const resIds = arr(t.resulting_security_ids), ri = issBySec.get(resIds[0]), q = posInt(t.quantity_converted);
       const to = ri && classes.find(c => c.id === clsMap.get(ri.stock_class_id));
-      const made = ri && posInt(ri.quantity);
-      if (!sec || sec.kind !== 'cert' || resIds.length !== 1 || to?.kind !== 'common' || !(q > 0) || q > sec.shares || !(made > 0)) {
+      const issued = ri && posInt(ri.quantity);
+      if (!sec || sec.kind !== 'cert' || resIds.length !== 1 || to?.kind !== 'common' || !(q > 0) || q > sec.shares || !(issued > 0)) {
         skip(t, 'only preferred shares converting into one common security is modelled');
         for (const id of [...resIds, t.balance_security_id]) if (id) settle(id, false, `result of ${t.id}, which was skipped`);
         continue;
       }
-      const e = { id: mint(t.id), type: 'convert_class', date, certId: sec.entryId, shares: q, toClassId: to.id, ratio: made / q, origin: origin(t) };
+      const e = { id: mint(t.id), type: 'convert_class', date, certId: sec.entryId, shares: q, toClassId: to.id, ratio: issued / q, origin: origin(t) };
       entries.push(e); ok(t); settle(resIds[0], true);
-      secs.set(resIds[0], { kind: 'cert', entryId: e.id, holderId: sec.holderId, classId: to.id, shares: made });
+      track(resIds[0], { kind: 'cert', entryId: e.id, holderId: sec.holderId, classId: to.id, shares: issued });
       if (t.balance_security_id && sec.shares > q) {
         settle(t.balance_security_id, true);
-        secs.set(t.balance_security_id, { kind: 'cert', entryId: e.id + '_r', holderId: sec.holderId, classId: sec.classId, shares: sec.shares - q });
+        track(t.balance_security_id, { kind: 'cert', entryId: e.id + '_r', holderId: sec.holderId, classId: sec.classId, shares: sec.shares - q });
       }
       continue;
     }
@@ -598,7 +633,8 @@ export function ocfToLedger(input, { existing = null } = {}) {
 
   // sort entries by date (stable)
   entries.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-  const draft = { company, stakeholders, classes, plans, fmvs, entries };
+  restoreEvents(entries, made, iss, mint);
+  const draft = { company, stakeholders, classes, plans, fmvs, entries, ...(tenders.size ? { tenderOffers: [...tenders.values()] } : {}) };
   const asOf = [...allDates, normDate(P.manifest?.as_of)].filter(Boolean).sort().pop() || '';
   const reconciliation = reconcile(O, draft, asOf, { shMap, clsMap, planMap, warn });
   const counts = {}; for (const e of entries) counts[e.type] = (counts[e.type] || 0) + 1;
@@ -610,6 +646,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
 // The expected side is worked out from the OCF alone (its own quantities), never from the converted draft:
 // stock held per stakeholder and class, units outstanding per stakeholder, unused plan reserve, SAFE money.
 function expectedFromOCF(O, asOf, plansById) {
+  const keeps = new Set(O.stockPlans.filter(p => marksOf(p).plan?.recycle === '0').map(p => p.id));
   const planClasses = new Map(O.stockPlans.map(p => [p.id, arr(p.stock_class_ids)[0] ?? p.stock_class_id]));
   const txs = O.transactions.filter(t => t && t.id), d = (t) => normDate(t.date) || '9999-12-31';
   const ord = txs.map((t, i) => ({ t, i })).sort((a, b) => d(a.t) < d(b.t) ? -1 : d(a.t) > d(b.t) ? 1 : rank(a.t.object_type) - rank(b.t.object_type) || a.i - b.i).map(x => x.t);
@@ -622,20 +659,31 @@ function expectedFromOCF(O, asOf, plansById) {
     const T = t.object_type; if (d(t) > asOf) continue;
     if (ISSUANCE.has(T)) {
       if (!t.security_id || retracted.has(t.security_id)) continue;
-      if (T === 'TX_STOCK_ISSUANCE') { sec.set(t.security_id, { kind: 'stock', holder: t.stakeholder_id, cls: t.stock_class_id, qty: numOf(t.quantity) || 0 }); if (t.stock_plan_id && pool.has(t.stock_plan_id) && !exResults.has(t.security_id)) pool.get(t.stock_plan_id).granted += numOf(t.quantity) || 0; }
+      if (T === 'TX_STOCK_ISSUANCE') { sec.set(t.security_id, { kind: 'stock', holder: t.stakeholder_id, cls: t.stock_class_id, plan: t.stock_plan_id, qty: numOf(t.quantity) || 0 }); if (t.stock_plan_id && pool.has(t.stock_plan_id) && !exResults.has(t.security_id)) pool.get(t.stock_plan_id).granted += numOf(t.quantity) || 0; }
       else if (T === 'TX_CONVERTIBLE_ISSUANCE') sec.set(t.security_id, { kind: 'safe', holder: t.stakeholder_id, amount: monetary(t.investment_amount) || 0 });
-      else { const q = numOf(t.quantity) || 0; const exp = normDate(t.expiration_date || t.warrant_expiration_date); sec.set(t.security_id, { kind: 'unit', holder: t.stakeholder_id, cls: t.stock_class_id, plan: t.stock_plan_id, qty: q, exp }); if (t.stock_plan_id && pool.has(t.stock_plan_id)) pool.get(t.stock_plan_id).granted += q; }
+      else { const q = numOf(t.quantity) || 0; const exp = normDate(t.expiration_date || t.warrant_expiration_date); sec.set(t.security_id, { kind: 'unit', holder: t.stakeholder_id, cls: t.stock_class_id, plan: t.stock_plan_id, qty: q, exp, left: !!marksOf(t).left }); if (t.stock_plan_id && pool.has(t.stock_plan_id)) pool.get(t.stock_plan_id).granted += q; }
     } else if (T === 'TX_STOCK_TRANSFER' || T === 'TX_STOCK_CANCELLATION' || T === 'TX_STOCK_REPURCHASE') {
       const s = sec.get(t.security_id); if (!s) continue; const q = numOf(t.quantity) || 0;
       const balIssued = t.balance_security_id && issBySec.has(t.balance_security_id);
+      // plan stock that is bought back returns to the plan, as does a declined restricted stock award
+      const plan = pool.get(s.plan);
+      if (plan && T === 'TX_STOCK_REPURCHASE') plan.returned += q;
+      if (plan && marksOf(t).refused) plan.granted -= q;
+      // what a transfer or repurchase leaves is still stock of the same plan
+      for (const id of [...arr(t.resulting_security_ids), t.balance_security_id]) if (sec.has(id)) sec.get(id).plan = s.plan;
       s.qty = balIssued ? 0 : Math.max(0, s.qty - q);
     } else if (GRANT_CANCEL.has(T)) {
       const s = sec.get(t.security_id); if (!s) continue; const q = numOf(t.quantity) || 0;
-      const retire = plansById.get(s.plan)?.cancel === 'RETIRE'; s.qty = Math.max(0, s.qty - q); if (!retire && pool.has(s.plan)) pool.get(s.plan).returned += q;
+      const retire = plansById.get(s.plan)?.cancel === 'RETIRE' || (keeps.has(s.plan) && marksOf(t).derived?.by === 'lapse'); s.qty = Math.max(0, s.qty - q); if (!retire && pool.has(s.plan)) pool.get(s.plan).returned += q;
     } else if (EXERCISE.has(T)) {
       const s = sec.get(t.security_id); if (!s) continue;
-      let q = numOf(t.quantity); if (T === 'TX_WARRANT_EXERCISE') q = numOf(issBySec.get(arr(t.resulting_security_ids)[0])?.quantity);
+      const result = arr(t.resulting_security_ids)[0], shares = numOf(issBySec.get(result)?.quantity) || 0;
+      let q = numOf(t.quantity); if (T === 'TX_WARRANT_EXERCISE') q = shares;
       s.qty = Math.max(0, s.qty - (q || 0));
+      // units a net or SAR exercise did not turn into shares go back to the plan when the file says so
+      const how = fromComments(t.comments);
+      if (pool.has(s.plan) && (how.net?.returned || markedSar(t))) pool.get(s.plan).returned += Math.max(0, (q || 0) - shares);
+      if (how.early && sec.has(result)) sec.get(result).plan = s.plan;
     } else if (T === 'TX_CONVERTIBLE_CONVERSION' || T === 'TX_CONVERTIBLE_CANCELLATION') { const s = sec.get(t.security_id); if (s) s.amount = 0; }
     else if (T === 'TX_STOCK_CONVERSION') { const s = sec.get(t.security_id); if (s) s.qty = t.balance_security_id && issBySec.has(t.balance_security_id) ? 0 : Math.max(0, s.qty - (numOf(t.quantity_converted) || 0)); }
     else if (T === 'TX_STOCK_CLASS_SPLIT') { const r = ratioOf(t.split_ratio); if (r) for (const s of sec.values()) if ((s.cls || (s.kind === 'unit' && planClasses.get(s.plan))) === t.stock_class_id) s.qty = Math.floor(s.qty * r.n / r.d);
@@ -643,7 +691,7 @@ function expectedFromOCF(O, asOf, plansById) {
     else if (T === 'TX_STOCK_PLAN_POOL_ADJUSTMENT') { const p = pool.get(t.stock_plan_id); if (p) p.reserved = numOf(t.shares_reserved) || 0; }
     else if (T === 'TX_STOCK_PLAN_RETURN_TO_POOL') { const p = pool.get(t.stock_plan_id); if (p) p.returned += numOf(t.quantity) || 0; }
   }
-  for (const s of sec.values()) if (s.kind === 'unit' && s.exp && s.exp < asOf && s.qty > 0) { if (pool.has(s.plan)) pool.get(s.plan).returned += s.qty; s.qty = 0; }
+  for (const s of sec.values()) if (s.kind === 'unit' && s.exp && s.exp < asOf && s.qty > 0) { if (pool.has(s.plan) && !(s.left && keeps.has(s.plan))) pool.get(s.plan).returned += s.qty; s.qty = 0; }
   return { sec, pool };
 }
 

@@ -188,6 +188,18 @@ There is no bulk re-encrypt command yet.
   generates it on first install and never prints it.
 - Losing the key loses all company data. Users can also export the company as JSON from the app.
 
+### Rolling back to an earlier release
+
+**Restore the database backup taken before the upgrade.** Take one before every upgrade, and keep
+`DATA_ENCRYPTION_KEY` with it. Do not run an earlier release against data the newer one has saved: a release that does
+not know an entry type ignores it, so it shows wrong holdings (a voided grant comes back, a split is not applied) and
+saves over them. Restoring the backup loses what was entered after it; note those entries first and re-enter them.
+Restoring an earlier company version inside the app is not a substitute.
+
+Company data with entry types added after the first release is stored with `dataFormat`. A server refuses to read or save a format newer than it knows, which protects
+a rollback from a later release to this one. Releases from before the mark ignore it, so for them the backup is the
+only protection.
+
 ## Moving from the browser-only version
 
 Signed in on the server, open **Companies > Import from this browser** (or the button on the welcome screen). It

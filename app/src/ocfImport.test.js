@@ -333,7 +333,7 @@ function compareCapTables(orig, r, label) {
   const rb = ocfToLedger(toOCF(busy));
   compareCapTables(busy, rb, 'busier ledger');
   assert(rb.report.reconciliation.ok && rb.report.skipped.length === 0, `busier ledger: reconciliation clean (${rb.report.skipped.map(s => s.id + ': ' + s.reason).join('; ')})`);
-  assert(rb.draft.entries.some(e => e.type === 'transfer' && e.shares === 500000) && rb.draft.entries.some(e => e.type === 'forfeit') && rb.draft.entries.some(e => e.type === 'exercise' && e.shares === 50000), 'busier ledger: transfer, forfeit and exercise come back');
+  assert(rb.draft.entries.some(e => e.type === 'transfer' && e.shares === 500000) && rb.draft.entries.some(e => e.type === 'terminate') && rb.draft.entries.some(e => e.type === 'exercise' && e.shares === 50000), 'busier ledger: transfer, departure and exercise come back');
   // moving a vesting start away from the grant date is preserved through TX_VESTING_START
   const late = sampleCompany(); late.ledger.find(e => e.type === 'grant' && e.label === 'ES-2').vestStart = '2024-10-01';
   const rl = ocfToLedger(toOCF(late));

@@ -42,4 +42,13 @@ const body = detail.rows.slice(1, -2);
 assert.equal(body.length, 4);
 assert.equal(body.reduce((sum, r) => sum + Number(r[5] || 0), 0) + screen.poolAvailable, screen.fullyDiluted);
 assert.equal(detail.rows.at(-1)?.[7], 26500.4);
+
+// after a split the class sheet states the terms in force on the date, not the ones first entered
+const splitDay = tx('sp', 'split', '2025-01-01', { classId: 'all', numerator: 2, denominator: 1, rounding: 'down',
+  authorizedBefore: { common: 10000, pref: 5000 }, authorizedAfter: { common: 20000, pref: 10000 } });
+const after = { ...data, ledger: [...data.ledger, splitDay] };
+const [, later] = await readXlsx(writeXlsx(capTableSheets(after, 'classes', date)));
+assert.deepEqual(later.rows[2], ['Series A', 10000, 1000, 9000, 2000, 1.5]);
+const [, earlier] = await readXlsx(writeXlsx(capTableSheets(after, 'classes', '2024-12-31')));
+assert.deepEqual(earlier.rows[2], ['Series A', 5000, 500, 4500, 1000, 3]);
 console.log('cap table export ok');
