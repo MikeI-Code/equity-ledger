@@ -64,6 +64,8 @@ export interface ShareClass {
   name: string;
   kind: 'common' | 'preferred';
   prefix?: string;
+  /** The prefix made up from the first name when none was entered (certNumbers.js). */
+  autoPrefix?: string;
   authorized: number;
   issuePrice: number;
   par?: number;
@@ -738,6 +740,8 @@ export interface Election83bRecord {
 /** One company's whole file. Lists added over time are optional: normalizeData fills the ones it must. */
 export interface CompanyData {
   company: Company;
+  /** How many ledger entries are numbered by date; later ones in the order recorded (certNumbers.js). */
+  numberedFrom?: number;
   stakeholders: Stakeholder[];
   classes: ShareClass[];
   pools: Pool[];

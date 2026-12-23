@@ -2,7 +2,8 @@
 // Pure functions only (no DOM), so they can be tested on their own.
 
 import { normalizeOcrText } from './ocrText.js';
-import { effectiveLedger, mergedName, META_TYPES } from './corrections.js';
+import { effectiveLedger, mergedName } from './corrections.js';
+import { keptNumbers, certPrefix, withPrefix, numberedFrom, UNNUMBERED } from './certNumbers.js';
 import { allocate, multiplyMoney, roundCents, roundTo, sumMoney } from './money.js';
 import { unusedReserve } from './reserve.js';
 import { mergeNotes } from './mergeUndo.js';
@@ -264,8 +265,7 @@ export function describeAcceleration(t) {
  */
 export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const note = (e, code, missing) => { if (opts.problems && missing > 0) opts.problems.push({ entryId: e.id, type: e.type, code, amount: missing }); };
-  const corrected = !opts.labels && (data.ledger || []).some(e => META_TYPES.includes(e.type));
-  const kept = opts.labels || (corrected ? originalLabels(data) : null);
+  const kept = opts.labels || keptNumbers(data, (part) => deriveState(part, '9999-12-31', { labels: UNNUMBERED }).allCerts);
   const certs = [];      // share certificates
   const grants = [];     // option, RSU, SAR and warrant grants
   const safes = [];      // SAFEs
@@ -275,7 +275,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const nextCert = (cls, certId) => {
     const before = kept?.byId.get(certId);
     if (before) return before;
-    const prefix = cls.prefix || (cls.kind === 'common' ? 'CS' : 'P' + cls.name.replace(/[^A-Z]/g, '').slice(0, 2));
+    const prefix = certPrefix(cls);
     counters[prefix] = (counters[prefix] || 0) + 1;
     return prefix + '-' + counters[prefix];
   };
@@ -502,27 +502,6 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   }
   for (const p of pools) p.available = p.reservedTotal - p.granted + p.returned;
   return { changesOfControl: cocs, certs: certs.filter(c => c.status === 'outstanding'), allCerts: certs, grants, safes, pools, repurchases, forfeits, payouts, asOf };
-}
-
-// A certificate keeps the number it got when it first appeared, and no number is given out twice: the ledger is
-// numbered as it read just before and just after each correction, in the order recorded.
-function originalLabels(data) {
-  const ledger = data.ledger || [];
-  const labels = { byId: new Map(), counters: {} };
-  const number = (entries) => {
-    for (const c of deriveState({ ...data, ledger: entries }, '9999-12-31', { labels }).allCerts) {
-      if (labels.byId.has(c.id)) continue;
-      labels.byId.set(c.id, c.label);
-      const [, prefix, n] = /^(.*)-(\d+)$/.exec(c.label) || [];
-      if (prefix !== undefined) labels.counters[prefix] = Math.max(labels.counters[prefix] || 0, +n);
-    }
-  };
-  ledger.forEach((e, i) => {
-    if (e.type !== 'correction') return;
-    if (ledger[i - 1]?.type !== 'correction') number(ledger.slice(0, i));
-    number(ledger.slice(0, i + 1));
-  });
-  return labels;
 }
 
 // ---------- Cap table ----------
@@ -2061,6 +2040,8 @@ export function checkVestingTemplate(t) {
  */
 export function normalizeData(data) {
   if (!data) return data;
+  data.numberedFrom = numberedFrom(data);
+  if (Array.isArray(data.classes)) data.classes = data.classes.map(withPrefix);
   if (!Array.isArray(data.vestingTemplates)) data.vestingTemplates = DEFAULT_VESTING_TEMPLATES.map(t => ({ ...t }));
   if (!Array.isArray(data.elections83b)) data.elections83b = [];
   if (!Array.isArray(data.valuationEvents)) data.valuationEvents = []; // material events that can make a value out of date (valuation.js)

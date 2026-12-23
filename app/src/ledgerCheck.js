@@ -53,7 +53,7 @@ const replay = (/** @type {Data} */ data, /** @type {string} */ date,
 );
 
 /** The company with every list present, so that replay never trips on a missing one. */
-const shaped = (/** @type {Data} */ data) => ({
+const shaped = (/** @type {Data} */ data) => /** @type {Data} */ ({
   ...data, company: data?.company || {}, stakeholders: list(data?.stakeholders), classes: list(data?.classes),
   pools: list(data?.pools), ledger: list(data?.ledger), fmvs: list(data?.fmvs),
 });
@@ -94,6 +94,20 @@ function historyProblems(previous, next) {
     break;
   }
   return out;
+}
+
+/**
+ * Where numbering by date ends (certNumbers.js) is fixed once there are entries: moving it would renumber
+ * certificates. A stored company that does not say was saved by an older version, and all of it is numbered by date.
+ */
+/** @type {(previous: Data, next: Data) => Problem[]} */
+function numberingProblems(previous, next) {
+  if (!previous.ledger.length) return [];
+  const stored = previous.numberedFrom;
+  const sent = next.numberedFrom;
+  if (sent === stored || (stored === undefined && sent === previous.ledger.length)) return [];
+  return [problem('numbering_changed', 'This save would renumber certificates already issued. Reload the company and '
+    + 'try again.')];
 }
 
 // ---------- (b) shape of each new entry ----------
@@ -346,9 +360,13 @@ export function checkSave(previousData, nextData) {
   const container = containerProblems(nextData);
   if (container.length) return container;
   const previous = shaped(previousData);
-  const next = shaped(nextData);
-  const history = historyProblems(previous.ledger, next.ledger);
+  let next = shaped(nextData);
+  const history = [...historyProblems(previous.ledger, next.ledger), ...numberingProblems(previous, next)];
   if (history.length) return history;
+  // a client that leaves the marker out of both is read the way the stored company is
+  if (previous.ledger.length && next.numberedFrom === undefined) {
+    next = { ...next, numberedFrom: previous.ledger.length };
+  }
   const shape = shapeProblems(next.ledger, previous.ledger.length);
   if (shape.length) return shape.slice(0, MAX_PROBLEMS);
   return ruleProblems(previous, next).slice(0, MAX_PROBLEMS);

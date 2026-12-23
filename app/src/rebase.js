@@ -2,6 +2,7 @@
 // "Keep my version" after someone else saved first. The ledger is append-only, so their entries are never replaced:
 // the entries I added go on top of theirs. Everything else is a three-way merge (what I changed wins).
 import { canonical } from './ledgerCheck.js';
+import { numberedFrom } from './certNumbers.js';
 
 /** @typedef {import('./types.js').RawData} Data */
 /** @typedef {import('./types.js').RawEntry} Entry */
@@ -76,5 +77,7 @@ export function rebase(base, mine, theirs) {
   const used = new Set(ledgerOf(theirs).map((e) => e.label).filter(Boolean));
   const added = ledgerOf(mine).filter((e) => !known.has(e.id)).map((e) => relabel(e, used));
   const merged = merge(base || {}, mine, theirs);
-  return { ...merged, ledger: [...ledgerOf(theirs), ...added] };
+  // where numbering by date ends is theirs: their entries are the saved ones (certNumbers.js)
+  const marked = merged.numberedFrom === undefined ? {} : { numberedFrom: numberedFrom(theirs) };
+  return { ...merged, ...marked, ledger: [...ledgerOf(theirs), ...added] };
 }

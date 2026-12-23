@@ -31,6 +31,7 @@ import { newSecret, otpauthUri } from './totp.js';
 import { mergedName, lastUndoable, effectiveLedger } from './corrections.js';
 import { importCompanyFile } from './companyImport.js';
 import { signed } from './attribution.js';
+import { withPrefix } from './certNumbers.js';
 import { installCorrections, undoLast, correctionTag, correctionDetail, correctionPanel } from './correctionsUi.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
@@ -1965,7 +1966,7 @@ app.addEventListener('click', async (ev) => {
     for (const k of p.classes) {
       const hit = data.classes.find(x => x.name.toLowerCase() === k.name.toLowerCase() || (k.name.toLowerCase() === 'common' && x.kind === 'common' && data.classes.filter(y => y.kind === 'common').length === 1));
       if (hit) { hit.authorized = k.authorized; if (k.par != null) hit.par = k.par; }
-      else data.classes.push({ id: uid('cls'), name: k.name, kind: k.kind, authorized: k.authorized, par: k.par ?? undefined, issuePrice: k.kind === 'common' ? 0.0001 : 1, liqPref: k.kind === 'preferred' ? 1 : 0, participating: false, participationCap: 0, seniority: k.kind === 'preferred' ? data.classes.length : 0, conversionRatio: 1 });
+      else data.classes.push(withPrefix({ id: uid('cls'), name: k.name, kind: k.kind, authorized: k.authorized, par: k.par ?? undefined, issuePrice: k.kind === 'common' ? 0.0001 : 1, liqPref: k.kind === 'preferred' ? 1 : 0, participating: false, participationCap: 0, seniority: k.kind === 'preferred' ? data.classes.length : 0, conversionRatio: 1 }));
     }
     setupUi.parsed = null; save(); render();
   }
@@ -2260,7 +2261,7 @@ app.addEventListener('submit', async (ev) => {
       save(); break;
     }
     case 'company': Object.assign(data.company, d); save(); break;
-    case 'cls': data.classes.push({ id: uid('cls'), name: d.name, kind: d.kind, prefix: d.prefix || undefined, authorized: +d.authorized, issuePrice: +d.issuePrice, liqPref: +d.liqPref, participating: !!d.participating, participationCap: +d.participationCap, seniority: +d.seniority, conversionRatio: +d.conversionRatio || 1, par: +d.par || 0, proRata: d.kind === 'preferred' && !!d.proRata, infoRights: d.kind === 'preferred' && !!d.infoRights, majorInvestorMin: +d.majorInvestorMin || 0 }); save(); break;
+    case 'cls': data.classes.push(withPrefix({ id: uid('cls'), name: d.name, kind: d.kind, prefix: d.prefix || undefined, authorized: +d.authorized, issuePrice: +d.issuePrice, liqPref: +d.liqPref, participating: !!d.participating, participationCap: +d.participationCap, seniority: +d.seniority, conversionRatio: +d.conversionRatio || 1, par: +d.par || 0, proRata: d.kind === 'preferred' && !!d.proRata, infoRights: d.kind === 'preferred' && !!d.infoRights, majorInvestorMin: +d.majorInvestorMin || 0 })); save(); break;
     case 'board-add': (data.board || (data.board = { seats: [] })).seats.push({ id: uid('seat'), label: d.label.trim(), electedBy: d.electedBy, directorId: d.directorId || null, since: d.since || '' }); save(); break;
     case 'board-seat': { const s = (data.board?.seats || []).find(x => x.id === f.dataset.id); if (s) { Object.assign(s, { label: (d.label || s.label).trim(), electedBy: d.electedBy, directorId: d.directorId || null, since: d.since || '' }); save(); } break; }
     case 'protective': data.company.protective = { threshold: +d.threshold || 50, actions: new FormData(f).getAll('actions') }; save(); break;

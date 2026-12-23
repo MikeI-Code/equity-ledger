@@ -82,6 +82,13 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
   with broken rules still import and show in the health checks.
 - **Restore and clear** are the only ways entries leave the current version. Both are owner-only, audited
   (`data.restored` with the restored version, `data.cleared`), and cannot be requested through a normal save.
+- New entries must carry the name of the person saving and a time close to the server's clock, also while the ledger is
+  still empty. A company file loaded over an empty ledger keeps its own names and times: the app asks for this with
+  `importHistory: true` on the save, the server allows it only when no entry is stored, and audits it as
+  `data.history_imported` with the number of entries.
+- Certificate numbers already issued do not change. `numberedFrom` in the company data says how many entries are
+  numbered in date order (everything an older version saved); later entries are numbered in the order recorded. The
+  server refuses a save that moves it.
 - **Not verified by the server**: the `by` and `recorded` fields inside an entry come from the client. The audit log
   records the signed-in user for each version.
 - **History and audit**: the last 20 versions are kept for restore. `audit_log` records who did what and when (sign-ins,

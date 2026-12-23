@@ -3,6 +3,7 @@
 // outstanding on later dates too, not only on its own date and today.
 import { deriveState } from './model.js';
 import { effectiveLedger } from './corrections.js';
+import { UNNUMBERED } from './certNumbers.js';
 import { unusedReserve } from './reserve.js';
 
 /** @typedef {import('./types.js').RawData} Data */
@@ -117,7 +118,7 @@ function poolProblems(before, after, from) {
   const found = new Map();
   for (const date of [END, ...suspectDates(before, after, from, increased)]) {
     const at = (/** @type {Side} */ side) => (
-      date === END ? side.state : deriveState(/** @type {CompanyData} */ (side.data), date)
+      date === END ? side.state : deriveState(/** @type {CompanyData} */ (side.data), date, { labels: UNNUMBERED })
     );
     const was = new Map(at(before).pools.map((p) => [p.id, -p.available]));
     for (const p of at(after).pools) {

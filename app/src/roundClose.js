@@ -3,6 +3,7 @@
 // that cannot be saved leaves nothing behind.
 import { proRataRights, uid } from './model.js';
 import { roundPrice } from './money.js';
+import { withPrefix } from './certNumbers.js';
 
 /** @typedef {import('./types.js').CompanyData} CompanyData */
 /** @typedef {import('./types.js').DerivedState} State */
@@ -24,7 +25,7 @@ export const needsPlan = (/** @type {CompanyData} */ data, /** @type {RoundModel
  */
 function newClass(data, { f, r }) {
   const seniority = Math.max(0, ...data.classes.map((c) => c.seniority || 0)) + 1;
-  return {
+  return withPrefix({
     id: uid('cls'),
     name: f.className,
     kind: 'preferred',
@@ -35,7 +36,7 @@ function newClass(data, { f, r }) {
     participationCap: 0,
     seniority,
     conversionRatio: 1,
-  };
+  });
 }
 
 /**
