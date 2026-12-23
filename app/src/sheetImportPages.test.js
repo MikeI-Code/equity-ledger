@@ -24,6 +24,7 @@ await app.click({ act: 'imp-template', kind: 'people' });
 assert.deepEqual(app.record.downloads, ['import-people.xlsx']);
 const sheets = await readXlsx(new Uint8Array(await app.record.blobs[app.record.blobs.length - 1].arrayBuffer()));
 assert.deepEqual([sheets[0].name, sheets[0].rows[0][0], sheets[1].name], ['Import', 'Name', 'Help']);
+await app.click({ act: 'imp-template', kind: 'people', format: 'records' });
 
 await upload([['Name', 'Email'], ['Ada Example', 'ada@example.test'], ['<b>Bo</b>', 'nope']]);
 await until(() => html().includes('rows are wrong'));
@@ -31,11 +32,19 @@ assert(html().includes('1 of 2 rows are wrong') && !html().includes('data-act="i
 assert.equal(app.data().stakeholders.length, 0);
 app.record.downloads.length = 0;
 await app.click({ act: 'imp-errors' });
-assert.deepEqual(app.record.downloads, ['wrong-rows-people.xlsx']);
+assert.deepEqual(app.record.downloads, ['import-problems-people.xlsx']);
 
 await upload([['Name', 'Email'], ['Ada Example', 'ada@example.test'], ['<b>Bo</b>', 'bo@example.test']]);
-await until(() => html().includes('This will be added'));
-assert(html().includes('Add &lt;b&gt;Bo&lt;/b&gt;') && app.data().stakeholders.length === 0, 'preview only');
+await until(() => html().includes('Records that will be added'));
+assert(html().includes('name: &lt;b&gt;Bo&lt;/b&gt;') && app.data().stakeholders.length === 0, 'preview only');
+app.decline();
 await app.click({ act: 'imp-apply' });
-assert.equal(app.data().stakeholders.length, 2);
+assert.equal(app.data().stakeholders.length, 0, 'saying no adds nothing');
+await Promise.all([app.click({ act: 'imp-apply' }), app.click({ act: 'imp-apply' })]);
+await until(() => !html().includes('Records that will be added'));
+assert.equal(app.data().stakeholders.length, 2, 'a second click adds nothing more');
+
+await upload([['Name', 'Email'], ['<b>Bo</b>', 'bo@example.test'], ['Ada Example', 'ada@example.test']]);
+await until(() => html().includes('cannot be imported'));
+assert(html().includes('already added'));
 console.log('sheet import pages ok');

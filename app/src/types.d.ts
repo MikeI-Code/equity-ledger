@@ -928,6 +928,10 @@ export interface CapTable {
   poolAvailable: number;
   fullyDiluted: number;
   classTotals: Record<string, number>;
+  /** The same figures with preferred shares counted as the common they convert into. */
+  converted: Record<string, Record<string, number>>;
+  convertedTotals: Record<string, number>;
+  convertedOutstanding: number;
 }
 
 export interface RoundInput {

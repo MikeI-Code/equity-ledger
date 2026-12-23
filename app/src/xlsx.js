@@ -13,6 +13,7 @@ import { MAX_ROWS, MAX_COLUMNS } from './csv.js';
  * @property {string} header
  * @property {'text' | 'number' | 'whole' | 'money' | 'date' | 'percent'} [type] text when left out
  * @property {number} [width] in characters
+ * @property {string} [list] cells a dropdown offers, such as "Lists!$A$2:$A$9"; our own reference, never user text
  */
 /** @typedef {{ name: string, columns: Column[], rows: unknown[][] }} SheetToWrite */
 
@@ -185,6 +186,20 @@ function cellXml(ref, value, type) {
   return `<c r="${ref}" t="inlineStr" s="${style}"><is><t xml:space="preserve">${escapeXml(text)}</t></is></c>`;
 }
 
+/** Rows below the headings that get a dropdown. */
+const LIST_ROWS = 2001;
+
+/** Dropdowns for the columns that name a list of allowed values. */
+function validations(/** @type {Column[]} */ columns) {
+  const found = columns.flatMap((column, i) => {
+    if (!column.list) return [];
+    const cells = `${letters(i)}2:${letters(i)}${LIST_ROWS}`;
+    return [`<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="${cells}">`
+      + `<formula1>${escapeXml(column.list)}</formula1></dataValidation>`];
+  });
+  return found.length ? `<dataValidations count="${found.length}">${found.join('')}</dataValidations>` : '';
+}
+
 /** @type {(sheet: SheetToWrite) => string} */
 function sheetXml(sheet) {
   const widths = sheet.columns.map((column, i) => {
@@ -197,7 +212,7 @@ function sheetXml(sheet) {
   const rows = [line(sheet.columns.map((c) => c.header), 1, true), ...sheet.rows.map((v, i) => line(v, i + 2, false))];
   return `${HEAD}<worksheet xmlns="${MAIN}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" `
     + 'topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
-    + `<cols>${widths.join('')}</cols><sheetData>${rows.join('')}</sheetData></worksheet>`;
+    + `<cols>${widths.join('')}</cols><sheetData>${rows.join('')}</sheetData>${validations(sheet.columns)}</worksheet>`;
 }
 
 /** Sheet names Excel accepts: 31 characters, a few characters excluded, no two alike. */

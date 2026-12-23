@@ -16,6 +16,7 @@ import {
   uid,
 } from './model.js';
 import { FMV_TYPES, fmvDetail, fmvTypeLabel, recordFmv, valuationAlerts } from './valuation.js';
+import { saveRows } from './sheetExport.js';
 
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
@@ -418,15 +419,27 @@ async function onValueDelete(ctx, button) {
   ctx.render();
 }
 
-/** @param {PageContext} ctx */
-function onForm3921Csv(ctx) {
+/** The 3921 figures as a file name, headings and rows, for either download. */
+function form3921Table(/** @type {PageContext} */ ctx) {
   const rows = form3921(ctx.data, comp.year).map((r) => {
     const h = ctx.data.stakeholders.find((s) => s.id === r.holderId);
     const fmv = r.fmvOnExercise ?? '';
     return [h?.name, h?.address, r.grantLabel, r.grantDate, r.exerciseDate, r.exercisePrice, fmv, r.shares];
   });
   const head = ['Employee', 'Employee address', 'Grant', 'Grant date', 'Exercise date', 'Exercise price'];
-  ctx.downloadRows(`form3921-${comp.year}.csv`, [...head, 'FMV on exercise', 'Shares'], rows);
+  return /** @type {[string, string[], unknown[][]]} */ ([
+    `form3921-${comp.year}.csv`, [...head, 'FMV on exercise', 'Shares'], rows,
+  ]);
+}
+
+/** @param {PageContext} ctx */
+function onForm3921Csv(ctx) {
+  ctx.downloadRows(...form3921Table(ctx));
+}
+
+/** @param {PageContext} ctx */
+function onForm3921Xlsx(ctx) {
+  saveRows(...form3921Table(ctx));
 }
 
 /**
@@ -513,6 +526,7 @@ export function complianceFeature(ctx) {
     actions: {
       'fmv-del': (button) => onValueDelete(ctx, button),
       'f3921-csv': () => onForm3921Csv(ctx),
+      'f3921-xlsx': () => onForm3921Xlsx(ctx),
       'task-done': (button) => onTaskDone(ctx, button),
       'task-del': (button) => onTaskDelete(ctx, button),
     },

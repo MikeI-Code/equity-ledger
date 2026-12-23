@@ -39,6 +39,19 @@ export function reportWorkbook(name, { columns, rows }, percentKeys = new Set())
 }
 
 /**
+ * A table given as headings and rows, saved as a workbook. Takes what the CSV download takes.
+ * @param {string} name the CSV file's name
+ * @param {string[]} head
+ * @param {unknown[][]} rows
+ */
+export function saveRows(name, head, rows) {
+  const sheet = name.replace(/\.csv$/, '');
+  const columns = head.map((label) => [label, label]);
+  const named = rows.map((row) => Object.fromEntries(head.map((label, i) => [label, row[i] ?? ''])));
+  saveWorkbook(sheet, reportWorkbook(sheet, { columns, rows: named }));
+}
+
+/**
  * Saves a workbook as a download.
  * @param {string} name without the extension
  * @param {Uint8Array} bytes

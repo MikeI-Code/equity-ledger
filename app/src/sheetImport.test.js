@@ -33,10 +33,16 @@ const wrong = run(data, 'people', people);
 assert.deepEqual(wrong.errors.map((e) => e.row), [6, 21, 61, 62, 200], JSON.stringify(wrong.errors));
 assert.equal(wrong.rows, 200);
 same(data, before);
+// the whole file comes back with the messages beside the wrong rows, and can be checked again as it is
 const file = errorTable(people, wrong.errors);
-assert.equal(file.length, 6);
-assert.deepEqual(file[1].slice(0, 1), ['6']);
-assert.deepEqual(readCsv(writeCsv(file))[2].slice(2), ['Ada Example', '', '']);
+assert.equal(file.length, 201);
+assert.deepEqual(file.flatMap((r, i) => (i && r[3] ? [i + 1] : [])), [6, 21, 61, 62, 200]);
+assert.deepEqual(file[20].slice(0, 3), ['Ada Example', '', '']);
+const returned = readCsv(writeCsv(file));
+assert.deepEqual(checkImport(data, 'people', returned, 'a').errors.map((e) => e.row), [6, 21, 61, 62, 200]);
+for (const [i, row] of returned.entries()) if (i && row[3]) row.splice(0, 3, ...good[i]);
+assert.deepEqual(checkImport(data, 'people', returned, 'a').errors, []);
+assert.equal(errorTable(returned, []).at(0)?.length, 4, 'one message column, however often it goes round');
 const fixed = run(data, 'people', good);
 assert.equal(fixed.errors.length, 0);
 assert.equal(data.stakeholders.length, 202);
@@ -119,3 +125,64 @@ const twins = checkImport(make(), 'people', [['Name', 'Email', 'Relationship'],
 assert.deepEqual(twins.errors.map((e) => e.row), [4, 5]);
 assert.equal(twins.people[0].relationship, 'employee');
 console.log('sheet import with corrections ok');
+
+// once only: the same rows are refused, in any order; an import taken back can be added again
+const issueHead = ['Stakeholder', 'Share class', 'Shares', 'Issue date', 'Price per share'];
+const issueRows = Array.from({ length: 200 }, (_, i) => ['Bo Example', 'Common', String(100 + i), '2024-03-01', '1']);
+const issueBook = make();
+const bad = [issueHead, ...issueRows.map((r) => [...r])];
+bad[2][0] = 'Nobody';
+bad[40][1] = 'Gold';
+bad[41][2] = '0';
+bad[90][3] = '2024-13-01';
+bad[200][2] = '2,000,000';
+const issueWas = JSON.stringify(issueBook);
+const issueWrong = run(issueBook, 'issues', bad);
+assert.deepEqual(issueWrong.errors.map((e) => e.row), [3, 41, 42, 91, 201], JSON.stringify(issueWrong.errors));
+assert.equal(issueWrong.unchecked.length, 0);
+same(issueBook, issueWas);
+const issueTable = [issueHead, ...issueRows];
+assert.equal(run(issueBook, 'issues', issueTable).errors.length, 0);
+const added = JSON.stringify(issueBook);
+const again = run(issueBook, 'issues', [issueHead, ...[...issueRows].reverse()]);
+assert.match(again.fileProblems[0], /already added on 2026|already added on \d{4}/);
+same(issueBook, added);
+for (const [i, entry] of issueBook.ledger.filter((/** @type {{ type: string }} */ e) => e.type === 'issue').entries()) {
+  issueBook.ledger.push(/** @type {any} */ (tx(`void${i}`, 'correction', '2024-04-01',
+    { targetId: entry.id, action: 'void', reason: 'wrong file' })));
+}
+assert.deepEqual(checkImport(issueBook, 'issues', issueTable, 'a').fileProblems, []);
+
+// a row like one on record or higher up is pointed out, and is not an error
+const likeBook = make();
+run(likeBook, 'issues', [issueHead, issueRows[0]]);
+const like = checkImport(likeBook, 'issues', [issueHead, issueRows[0], issueRows[1], issueRows[1]], 'a');
+assert.deepEqual([like.errors, like.warnings.map((w) => w.row)], [[], [2, 4]]);
+
+// 200 exercises with 5 wrong
+const optionBook = make();
+run(optionBook, 'grants', [columns, ...Array.from({ length: 200 }, grant)]);
+const exerciseHead = ['Grant ID', 'Exercise date', 'Shares'];
+const exerciseList = [exerciseHead, ...Array.from({ length: 200 }, (_, i) => [`ES-${i + 1}`, '2026-01-05', '10'])];
+for (const [at, column, text] of /** @type {[number, number, string][]} */ ([
+  [1, 0, 'ES-999'], [50, 1, 'today'], [51, 2, '-3'], [120, 2, '500'], [200, 1, '2024-02-01']])) {
+  exerciseList[at][column] = text;
+}
+const optionWas = JSON.stringify(optionBook);
+const exerciseWrong = run(optionBook, 'exercises', exerciseList);
+assert.deepEqual(exerciseWrong.errors.map((e) => e.row), [2, 51, 52, 121, 201], JSON.stringify(exerciseWrong.errors));
+same(optionBook, optionWas);
+
+// a transfer that hangs on a wrong row is not counted as wrong itself
+const chainBook = make();
+run(chainBook, 'issues', [issueHead, ['Bo Example', 'Common', '100', '2024-03-01', '1']]);
+const [held] = deriveState(chainBook, '2026-12-23').certs;
+const chain = checkImport(chainBook, 'transfers', [['Certificate', 'To', 'Shares', 'Transfer date'],
+  [held.label, 'Nobody', '50', '2024-04-01'], ['CS-3', 'Bo Example', '10', '2024-05-01']], 'a');
+const rowsIn = (/** @type {{ row: number }[]} */ list) => list.map((e) => e.row);
+assert.deepEqual([rowsIn(chain.errors), rowsIn(chain.unchecked)], [[2], [3]]);
+
+// blank lines and a quoted value over two lines keep the row numbers a spreadsheet shows
+const spaced = readCsv('Name,Email,Address\r\nAda B,,"1 Road\nTown"\r\n\r\nCy B,wrong,\r\n');
+assert.deepEqual(checkImport(make(), 'people', spaced, 'a').errors.map((e) => e.row), [4]);
+console.log('sheet import once only and dependencies ok');

@@ -9,6 +9,7 @@ import { isDay } from './ledgerRules.js';
 import { LEAVING_REASONS } from './exerciseWindow.js';
 import { effectiveLedger } from './corrections.js';
 import { RELATIONSHIPS } from './personPages.js';
+import { importKey, importedBefore, similarRows } from './sheetDuplicates.js';
 
 /** @typedef {import('./types.js').CompanyData} CompanyData */
 /** @typedef {Record<string, any>} Row */
@@ -23,6 +24,11 @@ import { RELATIONSHIPS } from './personPages.js';
  * @property {Row[]} people new stakeholder records
  * @property {Row[]} entries new ledger entries
  * @property {string[][]} summary what each good row will do, as [row number, words]
+ * @property {number[]} lines the file line behind each of the entries
+ * @property {number[]} personLines and behind each of the people
+ * @property {{ row: number, message: string }[]} warnings good rows that look like something already there
+ * @property {{ row: number, message: string }[]} unchecked rows that hang on a wrong row and could not be checked
+ * @property {string} key marks everything the file adds, so that it is added only once
  */
 
 const col = (/** @type {string} */ key, /** @type {string} */ header, /** @type {string} */ help,
@@ -32,7 +38,7 @@ const day = { type: /** @type {const} */ ('date') };
 const whole = { type: /** @type {const} */ ('whole') };
 const money = { type: /** @type {const} */ ('money') };
 const HOLDER = 'name or email address, as on record';
-const AWARDS = ['ISO', 'NSO', 'RSU', 'SAR', 'WARRANT'];
+export const AWARDS = ['ISO', 'NSO', 'RSU', 'SAR', 'WARRANT'];
 
 /** @type {Record<string, { label: string, columns: Column[] }>} */
 export const IMPORT_KINDS = {
@@ -120,6 +126,9 @@ class RowProblem extends Error {
     this.column = column;
   }
 }
+
+/** A certificate that is not on record at all may be one an earlier row of the file would have created. */
+class MissingCertificate extends RowProblem {}
 
 /** @typedef {{ data: CompanyData, user: string, stamp: () => Row, named: Set<string>, taken: Set<string> }} Context
  *  named holds the grant IDs written in the file, so that a numbered one never takes one of them; taken holds those
@@ -246,6 +255,10 @@ const BUILD = {
 
   transfers(c, v) {
     const held = deriveState(c.data, v.date).certs;
+    const known = deriveState(c.data, '9999-12-31').allCerts;
+    if (!known.some((k) => fold(k.label) === fold(v.certificate))) {
+      throw new MissingCertificate('Certificate', `There is no certificate "${v.certificate}".`);
+    }
     const cert = one(held, v.certificate, ['label'], `certificate held on ${v.date}`);
     const to = holderOf(c, v.to);
     if (to.id === cert.holderId) throw new RowProblem('To', `${to.name} already holds ${cert.label}.`);
@@ -274,6 +287,8 @@ const BUILD = {
   },
 };
 
+const PROBLEM_COLUMN = 'Problem';
+
 /**
  * Where each known column sits in the file's heading row.
  * @returns {{ at: Map<Column, number>, problems: string[] }}
@@ -283,7 +298,8 @@ function headings(/** @type {Column[]} */ columns, /** @type {string[]} */ head)
   /** @type {string[]} */
   const problems = [];
   head.forEach((text, index) => {
-    if (!text.trim()) return;
+    // the messages of a returned error file are not data
+    if (!text.trim() || fold(text) === fold(PROBLEM_COLUMN)) return;
     const column = columns.find((c) => fold(c.header) === fold(text));
     // a column that would be silently ignored may hold something the person expects to be recorded
     if (!column) problems.push(`"${text}" is not a column of this template.`);
@@ -335,9 +351,90 @@ function settle(plan, working, rows) {
   working.ledger.push(...entries);
   plan.entries.push(...entries);
   for (const { line, made } of rows) {
-    if (made.person) plan.people.push(made.person);
+    plan.lines.push(...(made.entries || []).map(() => line));
+    if (made.person) {
+      plan.people.push(made.person);
+      plan.personLines.push(line);
+    }
     plan.summary.push([String(line), made.words]);
   }
+}
+
+/** The rows with something in them, or why the file as a whole cannot be read. */
+function readTable(/** @type {string} */ kind, /** @type {string[][]} */ table) {
+  const spec = IMPORT_KINDS[kind];
+  const none = { at: new Map(), lines: /** @type {{ row: string[], line: number }[]} */ ([]) };
+  if (!spec) return { ...none, problems: ['Choose what the file holds.'] };
+  if (!table.length) return { ...none, problems: ['The file is empty.'] };
+  const { at, problems } = headings(spec.columns, table[0]);
+  const lines = table.slice(1).map((row, index) => ({ row, line: index + 2 }))
+    .filter(({ row }) => [...at.values()].some((i) => String(row[i] ?? '').trim()));
+  const most = ONE_BY_ONE.has(kind) ? 200 : 2000; // beyond this the check holds up the browser too long
+  if (lines.length > most) problems.push(`A file may hold ${most} ${spec.label.toLowerCase()} rows. Split it.`);
+  else if (!problems.length && !lines.length) problems.push('There are no rows under the headings.');
+  return { at, lines, problems };
+}
+
+/** Each row's values, or what is wrong with its cells. */
+function parseRows(/** @type {Map<Column, number>} */ at, /** @type {{ row: string[], line: number }[]} */ lines) {
+  return lines.map(({ row, line }) => {
+    try {
+      return { line, values: valuesOf(at, row) };
+    } catch (e) {
+      if (!(e instanceof RowProblem)) throw e;
+      return { line, values: /** @type {Row} */ ({}), problem: e };
+    }
+  });
+}
+
+/** Why a file whose content was added before is refused. */
+function repeatProblem(/** @type {CompanyData} */ data, /** @type {string} */ key) {
+  const before = importedBefore(data, key);
+  if (!before.length) return '';
+  const when = before.find((r) => r.recorded)?.recorded.slice(0, 10);
+  return `These rows were already added${when ? ` on ${when}` : ''}. Adding them again would record them twice.`;
+}
+
+/** Sorts a row's problem into an error, or a row that could not be checked because an earlier one is wrong. */
+function report(/** @type {Plan} */ plan, /** @type {number} */ line, /** @type {Error} */ e) {
+  if (e instanceof MissingCertificate && plan.errors.length) {
+    const first = plan.errors[0].row;
+    plan.unchecked.push({
+      row: line, message: `Not checked. ${e.message} Row ${first}, which is wrong, may be the one that creates it.`,
+    });
+    return;
+  }
+  plan.errors.push({ row: line, column: /** @type {any} */ (e).column || '', message: e.message });
+}
+
+/** Checks each row against the ledger as the rows before it leave it. */
+function buildRows(/** @type {Plan} */ plan, /** @type {string} */ kind, /** @type {Context} */ context,
+  /** @type {ReturnType<typeof parseRows>} */ rows) {
+  const working = context.data;
+  // entries are taken in date order, so that a file need not be sorted; errors are reported by line
+  const when = (/** @type {{ values: Row }} */ r) => String(r.values.date ?? '');
+  /** @type {Built[]} */
+  let waiting = [];
+  for (const { line, values, problem } of [...rows].sort((a, b) => when(a).localeCompare(when(b)) || a.line - b.line)) {
+    try {
+      if (problem) throw problem;
+      waiting.push({ line, made: BUILD[kind](context, values) });
+    } catch (e) {
+      if (!(e instanceof Error)) throw e;
+      report(plan, line, e);
+    }
+    // a transfer or a departure is worked out from the ledger as the rows before it leave it
+    if (ONE_BY_ONE.has(kind)) {
+      settle(plan, working, waiting);
+      waiting = [];
+    }
+  }
+  settle(plan, working, waiting);
+}
+
+/** Marks what the file adds with its key. */
+function mark(/** @type {Plan} */ plan) {
+  for (const record of [...plan.people, ...plan.entries]) record.importKey = plan.key;
 }
 
 /**
@@ -350,44 +447,24 @@ function settle(plan, working, rows) {
  */
 export function checkImport(data, kind, table, user) {
   /** @type {Plan} */
-  const plan = { fileProblems: [], errors: [], rows: 0, people: [], entries: [], summary: [] };
-  const spec = IMPORT_KINDS[kind];
-  if (!spec) return { ...plan, fileProblems: ['Choose what the file holds.'] };
-  const { at, problems } = headings(spec.columns, table[0] || []);
-  const lines = table.slice(1).map((row, index) => ({ row, line: index + 2 }))
-    .filter(({ row }) => row.some((v) => String(v ?? '').trim()));
+  const plan = {
+    fileProblems: [], errors: [], rows: 0, people: [], entries: [], summary: [], lines: [], personLines: [],
+    warnings: [], unchecked: [], key: '',
+  };
+  const { at, lines, problems } = readTable(kind, table);
   plan.rows = lines.length;
-  const most = ONE_BY_ONE.has(kind) ? 200 : 2000; // beyond this the check holds up the browser too long
-  if (lines.length > most) {
-    return { ...plan, fileProblems: [`A file may hold ${most} ${spec.label.toLowerCase()} rows. Split it.`] };
-  }
-  plan.fileProblems = !table.length ? ['The file is empty.'] : problems;
-  if (!plan.fileProblems.length && !lines.length) plan.fileProblems = ['There are no rows under the headings.'];
-  if (plan.fileProblems.length) return plan;
+  if (problems.length) return { ...plan, fileProblems: problems };
+  const rows = parseRows(at, lines);
+  plan.key = importKey(kind, rows.map((r) => r.values));
+  // a file with an unreadable cell was never added, so only a readable one can be a repeat
+  const repeat = rows.some((r) => r.problem) ? '' : repeatProblem(data, plan.key);
+  if (repeat) return { ...plan, fileProblems: [repeat] };
   const working = { ...data, stakeholders: [...data.stakeholders], ledger: [...data.ledger] };
   const stamp = () => ({ id: uid('tx'), recorded: new Date().toISOString(), by: user });
-  const labelColumn = [...at].find(([c]) => c.key === 'label')?.[1];
-  const named = new Set(labelColumn === undefined ? [] : lines.map(({ row }) => fold(row[labelColumn])));
-  const context = { data: working, user, stamp, named, taken: new Set() };
-  // entries are taken in date order, so that a file need not be sorted; errors are reported by line
-  const dateColumn = [...at].find(([c]) => c.key === 'date')?.[1];
-  const when = (/** @type {string[]} */ row) => (dateColumn === undefined ? '' : String(row[dateColumn] ?? ''));
-  /** @type {Built[]} */
-  let waiting = [];
-  for (const { row, line } of [...lines].sort((a, b) => when(a.row).localeCompare(when(b.row)) || a.line - b.line)) {
-    try {
-      waiting.push({ line, made: BUILD[kind](context, valuesOf(at, row)) });
-    } catch (e) {
-      if (!(e instanceof Error)) throw e;
-      plan.errors.push({ row: line, column: /** @type {any} */ (e).column || '', message: e.message });
-    }
-    // a transfer or a departure is worked out from the ledger as the rows before it leave it
-    if (ONE_BY_ONE.has(kind)) {
-      settle(plan, working, waiting);
-      waiting = [];
-    }
-  }
-  settle(plan, working, waiting);
+  const named = new Set(rows.map((r) => fold(r.values.label)));
+  buildRows(plan, kind, { data: working, user, stamp, named, taken: new Set() }, rows);
+  mark(plan);
+  plan.warnings = similarRows(data, plan.entries.map((entry, i) => ({ line: plan.lines[i], entry })));
   plan.errors.sort((a, b) => a.row - b.row);
   plan.summary.sort((a, b) => Number(a[0]) - Number(b[0]));
   return plan;
@@ -410,13 +487,17 @@ export function applyImport(data, kind, table, user) {
 }
 
 /**
- * The rows that are wrong, as they were written, with their line numbers and what is wrong.
+ * The whole file again with what is wrong beside each wrong row. Corrected, it can be checked as it is: the message
+ * column is ignored, and the good rows are still there.
  * @param {string[][]} table
- * @param {RowError[]} errors
+ * @param {{ row: number, message: string }[]} problems
  * @returns {string[][]}
  */
-export function errorTable(table, errors) {
+export function errorTable(table, problems) {
   const head = table[0] || [];
-  return [['Row', 'Problem', ...head],
-    ...errors.map((e) => [String(e.row), e.message, ...head.map((_, i) => String(table[e.row - 1]?.[i] ?? ''))])];
+  const kept = head.map((_, i) => i).filter((i) => fold(head[i]) !== fold(PROBLEM_COLUMN));
+  const messages = new Map(problems.map((p) => [p.row, p.message]));
+  const line = (/** @type {string[]} */ row) => kept.map((i) => String(row[i] ?? ''));
+  return [[...line(head), PROBLEM_COLUMN],
+    ...table.slice(1).map((row, index) => [...line(row), messages.get(index + 2) || ''])];
 }

@@ -5,7 +5,10 @@ import { canWrite } from './store.js';
 import { saveBlob } from './docStore.js';
 import { readCsv, writeCsv } from './csv.js';
 import { readXlsx, writeXlsx } from './xlsx.js';
-import { checkImport, applyImport, errorTable, IMPORT_KINDS } from './sheetImport.js';
+import { checkImport, errorTable, IMPORT_KINDS } from './sheetImport.js';
+import { templateSheets } from './sheetTemplate.js';
+import { recordLines, importEffect } from './sheetPreview.js';
+import { addAndSave } from './sheetApply.js';
 import { saveWorkbook } from './sheetExport.js';
 import { OFFICE_LIMITS } from './officeZip.js';
 
@@ -16,6 +19,8 @@ import { OFFICE_LIMITS } from './officeZip.js';
 
 /** @type {Checked | null} */
 let checked = null;
+/** Set while a file is being added, so that a second click does nothing. */
+let adding = false;
 
 const SHOWN = 200;
 
@@ -25,10 +30,13 @@ const columnsOf = (/** @type {{ columns: import('./sheetImport.js').Column[] }} 
 function templateCard(/** @type {PageContext} */ ctx) {
   const rows = Object.entries(IMPORT_KINDS).map(([id, kind]) => `<tr><td>${kind.label}</td><td>
   <button type="button" class="btn small" data-act="imp-template" data-kind="${id}">Excel</button>
+  <button type="button" class="btn small" data-act="imp-template" data-kind="${id}" data-format="records">Excel with
+  current records</button>
   <button type="button" class="btn small" data-act="imp-template" data-kind="${id}" data-format="csv">CSV</button>
   </td><td class="muted">${ctx.esc(columnsOf(kind))}</td></tr>`);
   return `<section class="card scroll"><h2>1. Download a template</h2><p class="muted">Fill one row for each record.
-  Columns marked * must be filled. Dates are written YYYY-MM-DD. Add people before the records that name them.</p>
+  Columns marked * must be filled. Dates are written YYYY-MM-DD. Add people before the records that name them.
+  The Excel template lists the allowed values and offers them as dropdowns.</p>
   <table><thead><tr><th>Records</th><th>Template</th><th>Columns</th></tr></thead><tbody>${rows.join('')}</tbody>
   </table></section>`;
 }
@@ -47,25 +55,44 @@ const table = (/** @type {PageContext} */ ctx, /** @type {string[]} */ head, /**
     .map((r) => `<tr>${r.map((v) => `<td>${ctx.esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
   + (rows.length > SHOWN ? `<p class="muted">The first ${SHOWN} of ${rows.length} are shown.</p>` : '');
 
+const rowsTable = (/** @type {PageContext} */ ctx, /** @type {{ row: number, message: string }[]} */ list,
+  /** @type {string} */ head) => table(ctx, ['Row', head], list.map((e) => [String(e.row), e.message]));
+
+/** What is wrong, and what could not be checked because of it. */
+function wrongPart(/** @type {PageContext} */ ctx, /** @type {Plan} */ plan) {
+  const unchecked = plan.unchecked.length ? `<p>${plan.unchecked.length} more rows could not be checked until those
+    are put right.</p>${rowsTable(ctx, plan.unchecked, 'Why')}` : '';
+  return `<p class="error" role="alert">${plan.errors.length} of ${plan.rows} rows are wrong. Nothing has been added.
+  Download your file with the problems marked, correct it and check it again.</p><p class="row">
+  <button type="button" class="btn primary" data-act="imp-errors">Download the file with problems marked</button></p>
+  ${rowsTable(ctx, plan.errors, 'What is wrong')}${unchecked}`;
+}
+
+/** The records a good file adds, what it changes, and the rows worth a second look. */
+function previewPart(/** @type {PageContext} */ ctx, /** @type {Plan} */ plan) {
+  const effect = importEffect(ctx.data, plan, ctx.today());
+  const changes = (/** @type {{ label: string, before: number, after: number }[]} */ list) =>
+    list.map((c) => [c.label, ctx.num(c.before), ctx.num(c.after)]);
+  const similar = plan.warnings.length ? `<div class="notice" role="alert"><p>${plan.warnings.length} rows look like
+    something already there. Check that they are not recorded twice.</p>${rowsTable(ctx, plan.warnings, 'Why')}</div>`
+    : '';
+  return `<p>All ${plan.rows} rows are fine. Nothing is saved yet.</p>${similar}
+  <h3>Effect as of ${ctx.esc(effect.date)}</h3>${table(ctx, ['', 'Before', 'After'], changes(effect.totals))}
+  ${effect.holders.length ? table(ctx, ['Fully diluted shares of', 'Before', 'After'], changes(effect.holders)) : ''}
+  <h3>Records that will be added</h3>${table(ctx, ['Row', 'Date', 'Entry', 'Details'], recordLines(ctx.data, plan))}
+  <p class="row"><button type="button" class="btn primary" data-act="imp-apply">Add all ${plan.rows} rows</button>
+  <button type="button" class="btn" data-act="imp-clear">Cancel</button></p>`;
+}
+
 function resultCard(/** @type {PageContext} */ ctx) {
   if (!checked) return '';
   const { plan, fileName } = checked;
   const head = `<section class="card scroll"><h2>3. ${ctx.esc(fileName)}</h2>`;
   if (plan.fileProblems.length) {
-    return `${head}<div role="alert"><p class="error">The file cannot be read:</p><ul>${plan.fileProblems
+    return `${head}<div role="alert"><p class="error">The file cannot be imported:</p><ul>${plan.fileProblems
       .map((p) => `<li>${ctx.esc(p)}</li>`).join('')}</ul></div></section>`;
   }
-  if (plan.errors.length) {
-    const rows = plan.errors.map((e) => [String(e.row), e.message]);
-    return `${head}<p class="error" role="alert">${plan.errors.length} of ${plan.rows} rows are wrong. Nothing has been
-    added. Correct them in your file and check it again.</p><p class="row">
-    <button type="button" class="btn primary" data-act="imp-errors">Download the wrong rows</button></p>
-    ${table(ctx, ['Row', 'What is wrong'], rows)}</section>`;
-  }
-  return `${head}<p>All ${plan.rows} rows are fine. This will be added:</p>
-  ${table(ctx, ['Row', 'Change'], plan.summary)}
-  <p class="row"><button type="button" class="btn primary" data-act="imp-apply">Add all ${plan.rows} rows</button>
-  <button type="button" class="btn" data-act="imp-clear">Cancel</button></p></section>`;
+  return `${head}${plan.errors.length ? wrongPart(ctx, plan) : previewPart(ctx, plan)}</section>`;
 }
 
 function view(/** @type {PageContext} */ ctx) {
@@ -74,22 +101,16 @@ function view(/** @type {PageContext} */ ctx) {
   return `${head}${templateCard(ctx)}${uploadCard()}${resultCard(ctx)}`;
 }
 
-function onTemplate(/** @type {HTMLElement} */ button) {
+function onTemplate(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ button) {
   const spec = IMPORT_KINDS[button.dataset.kind || ''];
   if (!spec) return;
   const name = `import-${button.dataset.kind}`;
-  const headers = spec.columns.map((c) => c.header);
   if (button.dataset.format === 'csv') {
-    return saveBlob(new Blob([writeCsv([headers])], { type: 'text/csv' }), `${name}.csv`);
+    return saveBlob(new Blob([writeCsv([spec.columns.map((c) => c.header)])], { type: 'text/csv' }), `${name}.csv`);
   }
-  saveWorkbook(name, writeXlsx([
-    { name: 'Import', columns: spec.columns.map((c) => ({ header: c.header, type: c.type, width: 22 })), rows: [] },
-    {
-      name: 'Help', columns: [{ header: 'Column', width: 26 }, { header: 'Needed', width: 10 },
-        { header: 'What to write', width: 60 }],
-      rows: spec.columns.map((c) => [c.header, c.required ? 'yes' : '', c.help]),
-    },
-  ]));
+  const withRecords = button.dataset.format === 'records' && canWrite();
+  const sheets = templateSheets(ctx.data, String(button.dataset.kind), { today: ctx.today(), withRecords });
+  saveWorkbook(name, writeXlsx(sheets));
 }
 
 /** The first sheet of a workbook, or the rows of a CSV file. */
@@ -108,7 +129,10 @@ async function check(/** @type {PageContext} */ ctx, /** @type {Submission} */ {
   if (!file || typeof file === 'string' || !file.size) return error('Choose an Excel or CSV file.');
   if (file.size > OFFICE_LIMITS.maxFileBytes) return error('The file is larger than 5 MB.');
   checked = null;
-  const empty = { errors: [], rows: 0, people: [], entries: [], summary: [] };
+  const empty = {
+    errors: [], rows: 0, people: [], entries: [], summary: [], lines: [], personLines: [], warnings: [],
+    unchecked: [], key: '',
+  };
   try {
     const rows = await rowsOf(file);
     checked = {
@@ -124,23 +148,36 @@ async function check(/** @type {PageContext} */ ctx, /** @type {Submission} */ {
 
 function onErrors() {
   if (!checked) return;
-  const rows = errorTable(checked.table, checked.plan.errors);
-  const columns = rows[0].map((header, i) => ({ header, width: i === 1 ? 70 : 20 }));
-  saveWorkbook(`wrong-rows-${checked.kind}`, writeXlsx([{ name: 'Wrong rows', columns, rows: rows.slice(1) }]));
+  const rows = errorTable(checked.table, [...checked.plan.errors, ...checked.plan.unchecked]);
+  const columns = rows[0].map((header, i) => ({ header, width: i === rows[0].length - 1 ? 70 : 20 }));
+  saveWorkbook(`import-problems-${checked.kind}`, writeXlsx([{ name: 'Import', columns, rows: rows.slice(1) }]));
 }
 
-function onApply(/** @type {PageContext} */ ctx) {
-  if (!checked || !canWrite()) return;
-  const plan = applyImport(ctx.data, checked.kind, checked.table, ctx.user.email);
-  if (plan.errors.length || plan.fileProblems.length) {
-    checked.plan = plan; // the records changed since the check
-    ctx.toast('The records have changed since the check. Nothing was added.', 'error');
-    return ctx.render();
+/** Asks before writing, as the other imports do. */
+function confirmAdd(/** @type {PageContext} */ ctx, /** @type {Plan} */ plan) {
+  const what = [
+    plan.people.length ? `${plan.people.length} stakeholders` : '',
+    plan.entries.length ? `${plan.entries.length} ledger entries` : '',
+  ].filter(Boolean).join(' and ');
+  const similar = plan.warnings.length
+    ? ` ${plan.warnings.length} rows look like something already there.` : '';
+  return ctx.sure(`Add ${what} to ${ctx.data.company.name}?${similar}`, { confirmLabel: 'Add to this company' });
+}
+
+async function onApply(/** @type {PageContext} */ ctx) {
+  const file = checked;
+  if (!file || adding || !canWrite()) return;
+  adding = true;
+  try {
+    if (!(await confirmAdd(ctx, file.plan)) || checked !== file) return;
+    const result = await addAndSave(ctx, file.kind, file.table);
+    if (result.added) checked = null;
+    else file.plan = result.plan;
+    ctx.render();
+    ctx.toast(result.message, result.added && result.message.startsWith('Added ') ? undefined : 'error');
+  } finally {
+    adding = false;
   }
-  checked = null;
-  ctx.save();
-  ctx.render();
-  ctx.toast(`Added ${plan.rows} rows.`);
 }
 
 /**
@@ -151,12 +188,13 @@ export function sheetImportFeature(ctx) {
   return {
     reset: () => {
       checked = null;
+      adding = false;
     },
     pages: { 'import-sheet': () => view(ctx) },
     parents: { 'import-sheet': 'reports' },
     nav: [{ group: 'Documents', page: 'import-sheet', label: 'Import', after: 'reports' }],
     actions: {
-      'imp-template': (button) => onTemplate(button),
+      'imp-template': (button) => onTemplate(ctx, button),
       'imp-errors': () => onErrors(),
       'imp-apply': () => onApply(ctx),
       'imp-clear': () => onClear(ctx),

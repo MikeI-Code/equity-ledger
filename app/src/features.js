@@ -3,6 +3,7 @@
 // The order matters where one navigation entry is placed after another.
 
 import { awardFeature } from './awardPages.js';
+import { capTableExportFeature } from './capTableExport.js';
 import { complianceFeature } from './compliancePages.js';
 import { departureFeature } from './departurePages.js';
 import { documentFeature } from './documentPages.js';
@@ -39,5 +40,6 @@ export function appFeatures(context) {
     tagFeature(context),
     wordTemplateFeature(context),
     sheetImportFeature(context),
+    capTableExportFeature(context),
   ];
 }
