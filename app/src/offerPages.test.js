@@ -6,6 +6,8 @@ import { addDays, todayLocal } from './model.js';
 import { adminCompany, bootAdmin } from './testAdmin.js';
 import { TOKEN, offerServer } from './testOfferServer.js';
 import { onEvent } from '../api/_lib/events.js';
+import { MemorySigningStore } from '../api/_lib/signing/store.js';
+import { recordCreated } from '../api/_lib/signing/service.js';
 
 const today = todayLocal();
 const later = addDays(today, 8);
@@ -17,17 +19,42 @@ before.drafts = [{
   rows: [{ holderId: 'ada', poolId: 'plan', shares: 10, strike: 4, optionType: 'ISO', vestStart: '2026-12-01',
     months: 48, cliffMonths: 12, every: 1 }],
 }];
+const RealFormData = FormData;
 const { app, show, html, ledger, accepted } = await bootAdmin(structuredClone(before));
+// the screen stand-in reads forms; a FormData built empty, as for an upload, is the real one
+const ScreenFormData = /** @type {any} */ (globalThis.FormData);
+globalThis.FormData = /** @type {any} */ (function AnyFormData(/** @type {unknown} */ form) {
+  return form ? new ScreenFormData(form) : new RealFormData();
+});
 const set = () => app.data().drafts[0];
 const consent = () => app.data().consents[0];
 
 const heard = /** @type {string[]} */ ([]);
 onEvent((_, event) => heard.push(event.kind));
-const server = offerServer(app.data());
+const signing = /** @type {any} */ (new MemorySigningStore());
+const server = offerServer(app.data(), { env: { SIGNUDOC_URL: 'http://127.0.0.1:9', SIGNUDOC_API_KEY: 'k' }, signing });
+/** @type {any[]} */
+const envelopes = [];
+/** Stands in for the signing bridge: keeps the envelope with the reference and signers the app sent. */
+async function sign(/** @type {string} */ url, /** @type {any} */ init) {
+  assert.equal(url, '/api/sign/envelopes');
+  const request = JSON.parse(await init.body.get('data'));
+  const envelope = {
+    id: `env${envelopes.length + 1}`, status: 'sent', title: request.title, createdAt: new Date().toISOString(),
+    signers: request.signers.map((/** @type {any} */ s, /** @type {number} */ i) => (
+      { ...s, id: `s${i}`, status: 'notified' }
+    )),
+  };
+  const docRef = init.headers['x-doc-ref'];
+  envelopes.push({ ...envelope, docRef });
+  await recordCreated(signing, envelope, { companyId: 'co_test', docRef, createdBy: 'admin' });
+  return new Response(JSON.stringify(envelope), { status: 201 });
+}
 sessionStorage.setItem('el_portal_admin_token', TOKEN);
 let down = false;
 globalThis.fetch = /** @type {any} */ (async (/** @type {string} */ url, /** @type {any} */ init = {}) => {
   if (down) throw new TypeError('offline');
+  if (url.startsWith('/api/sign')) return sign(url, init);
   server.save(app.data()); // the server reads what has been saved
   server.clock.now = Date.now(); // the same moment the screens see
   const out = await server.call(url.replace('/api/portal', ''), {
@@ -118,6 +145,32 @@ assert.doesNotMatch(show('offers'), /data-act="offers-record"/);
 await app.click({ act: 'offers-record' });
 await settle();
 assert.equal(ledger().length, count + 1, 'recorded once');
+
+// ---------- the grant notice: what the admin sends is what the server looks for ----------
+show('offers');
+await app.submit({ form: 'offer-new' }, { grantId: 'g1', expiresOn: later });
+await settle();
+const noticed = () => ledger().filter((/** @type {any} */ e) => e.type === 'offer' && e.grantId === 'g1').at(-1);
+assert.equal(noticed()?.envelopeId, envelopes.at(-1)?.id, 'the offer names the notice that was sent');
+assert.equal(envelopes.at(-1).docRef, 'grant:g1');
+await app.click({ act: 'offer-notice', id: 'g1' });
+await settle();
+assert.equal(noticed().envelopeId, envelopes.at(-1).id, 'sending again moves the offer to the new notice');
+assert.equal(noticed().expiresOn, later);
+accepted(before);
+
+server.save(app.data());
+const mine = async () => (
+  (await server.call('/me', { cookie })).json.offers.find((/** @type {any} */ o) => o.grantId === 'g1')
+);
+const take = async () => (await server.call('/offers/g1', { method: 'POST', cookie,
+  body: { response: 'accept', name: 'Ada Example', termsHash: (await mine()).termsHash } }));
+assert.equal((await take()).json.error.code, 'not_signed');
+assert.equal((await mine()).signature.signerId, 's0', 'the holder is found among the signers');
+await signing.mutate(envelopes.at(-1).id, (/** @type {any} */ row) => ({
+  ...row, signers: row.signers.map((/** @type {any} */ s) => ({ ...s, status: 'signed' })),
+}));
+assert.equal((await take()).status, 200);
 
 // ---------- without the portal server ----------
 down = true;

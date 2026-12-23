@@ -100,6 +100,15 @@ assert(both.filter((r) => r.status === 200).length === 1 && both.filter((r) => r
 assert(kinds().filter((k) => k === 'offer.accepted' || k === 'offer.declined').length === 1, 'and said once');
 const taken = String(both.find((r) => r.status === 200)?.json.answer.response);
 
+// an earlier answer that is finished (the award was offered again) is replaced once, not by both of two answers
+const rowNow = await server.store.get('requests', `of_${COMPANY}_g1`);
+await server.store.put('requests', rowNow.id, { ...rowNow, status: 'cancelled' }, { holderId: 'ada' });
+server.clock.now += 1000;
+const again = await Promise.all([answer(ada, 'g1', accept), answer(ada, 'g1', { ...accept, response: 'decline' })]);
+assert(again.map((r) => r.status).sort().join() === '200,409', 'again two answers sent together: one is taken');
+assert((await server.store.get('requests', rowNow.id)).response
+  === again.find((r) => r.status === 200)?.json.answer.response, 'and it is the one kept');
+
 // ---------- requests stay apart from offer answers ----------
 const listed = await server.call('/requests', { token: TOKEN });
 assert(listed.json.requests.length === 0, 'the exercise request list does not show offer answers');
@@ -119,8 +128,14 @@ const lateAccept = { response: 'accept', name: 'Ada Example', termsHash: lateVie
 const onLastDay = await lateServer.call('/offers/g1', { method: 'POST', cookie: lateAda, body: lateAccept });
 assert(onLastDay.status === 200, 'the last day still counts');
 lateServer.clock.now += 3 * DAY;
+heard.length = 0;
 let admin = (await lateServer.call('/admin/offers', { token: TOKEN })).json;
 assert(admin.answers.length === 1 && admin.answers[0].answeredOn === TODAY, 'the answer waits to be recorded');
+assert(!heard.some((e) => e.kind === 'offer.expired' && e.subject === 'g1'),
+  'an answered offer is not announced as expired while it waits to be recorded');
+const shown = offerOverview(late, '2026-12-26').offers.find((o) => o.id === 'g1');
+assert(shown?.status === 'expired' && extensionProblem(shown, '2027-01-31', '2026-12-26') !== '',
+  'and cannot be extended or offered again over the waiting answer');
 assert((await lateServer.call('/admin/offers', { token: 'wrong-token-wrong-token' })).status === 401,
   'the list of answers is for the admin');
 const entry = answerEntry('ada@example.test', admin.answers[0]);
@@ -238,6 +253,8 @@ const pg = new PgStore(pool);
 assert(await pg.putIfAbsent('requests', 'k', { holderId: 'h' }) === true
   && await pg.putIfAbsent('requests', 'k', { holderId: 'h' }) === false
   && /ON CONFLICT \(key\) DO NOTHING/.test(sql[0]), 'Postgres inserts only when the row is new');
+assert(await pg.replaceIf('requests', 'k', { status: 'cancelled', createdAt: 1 }, {}) === false
+  && /data->>'status'=\$5 AND data->>'createdAt'=\$6/.test(sql[2]), 'and replaces only the row that was read');
 
 // ---------- restricted stock accepted and recorded late ----------
 const rsa = company({

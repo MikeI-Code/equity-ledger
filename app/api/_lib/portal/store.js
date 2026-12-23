@@ -22,6 +22,13 @@ export class MemoryStore {
     await this.put(t, key, value, options);
     return true;
   }
+  // Writes over a row only if it is still the one that was read (same status and createdAt). -> true when written.
+  async replaceIf(t, key, was, value, options = {}) {
+    const now = this.t[check(t)][key]?.value;
+    if (!now || now.status !== was.status || now.createdAt !== was.createdAt) return false;
+    await this.put(t, key, value, options);
+    return true;
+  }
   async list(t, { holderId } = {}) { return Object.entries(this.t[check(t)]).filter(([, r]) => holderId == null || r.holderId === String(holderId)).map(([key, r]) => ({ key, value: clone(r.value) })); }
   async sweep(now = Date.now()) { for (const t of TABLES) for (const [k, r] of Object.entries(this.t[t])) if (r.expiresAt && r.expiresAt < now) delete this.t[t][k]; this._changed(); }
   _changed() {}
@@ -52,6 +59,13 @@ export class PgStore {
     const r = await this.pool.query(`INSERT INTO portal_${check(t)} (key, holder_id, data, company_id)
       VALUES ($1,$2,$3,$4) ON CONFLICT (key) DO NOTHING`,
     [key, String(holderId || value?.holderId || ''), JSON.stringify(value), value?.companyId || null]);
+    return r.rowCount === 1;
+  }
+  async replaceIf(t, key, was, value, { holderId = '' } = {}) {
+    const r = await this.pool.query(`UPDATE portal_${check(t)} SET holder_id=$2, data=$3, company_id=$4, updated_at=now()
+      WHERE key=$1 AND data->>'status'=$5 AND data->>'createdAt'=$6`,
+    [key, String(holderId || value?.holderId || ''), JSON.stringify(value), value?.companyId || null,
+      String(was.status), String(was.createdAt)]);
     return r.rowCount === 1;
   }
   async del(t, key) { await this.pool.query(`DELETE FROM portal_${check(t)} WHERE key=$1`, [key]); }

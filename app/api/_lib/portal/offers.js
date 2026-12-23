@@ -134,11 +134,9 @@ async function acceptanceMethod(/** @type {OfferContext} */ ctx, /** @type {Row}
 async function saveAnswer(/** @type {OfferContext} */ ctx, /** @type {Row} */ row) {
   if (await ctx.store.putIfAbsent('requests', row.id, row, { holderId: row.holderId })) return;
   const before = await ctx.store.get('requests', row.id);
-  // an answer that could not be recorded, or that a correction took back out, may be given again
-  if (before && before.status !== 'pending') {
-    await ctx.store.put('requests', row.id, row, { holderId: row.holderId });
-    return;
-  }
+  // an answer that could not be recorded, or that a correction took back out, may be given again; still only once
+  if (before && before.status !== 'pending'
+    && await ctx.store.replaceIf('requests', row.id, before, row, { holderId: row.holderId })) return;
   throw new PortalError(409, 'already_answered', 'You have already answered this offer.');
 }
 
@@ -208,7 +206,8 @@ export async function adminOffers(ctx) {
     if (row.status !== 'pending') continue;
     const status = settled(ctx, awards.find((g) => g.id === row.grantId), row);
     if (status && canMove(row.status, status)) {
-      await ctx.store.put('requests', row.id, { ...row, status, decidedAt: ctx.now }, { holderId: row.holderId });
+      await ctx.store.replaceIf('requests', row.id, row, { ...row, status, decidedAt: ctx.now },
+        { holderId: row.holderId });
     } else waiting.push({ ...row, entryId: answerEntryId(row) });
   }
   return { signing: ctx.signingOn, answers: waiting };

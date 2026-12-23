@@ -79,6 +79,10 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
    Check payment before approving; the portal does not collect money.
 5. **Revoke access** deletes the holder's sessions, account, pending invite and published snapshot.
 
+A new invite for someone who already has an account doubles as a password reset (their two-step sign-in
+stays on, the next step asks for their code, and old sessions end). For a holder who lost both their phone and their
+backup codes, confirm who they are, then **Revoke access** and invite them again: that starts them afresh.
+
 ## Offering an award for acceptance
 
 **Offers & approvals** in the admin app offers a grant to its holder with a last date to accept.
@@ -104,10 +108,6 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 **Send to the board** on a draft set creates a consent listing its grants. When the directors have approved it, the
 grants issued from the set record that consent. A grant can also be linked later, or given the date and a note of an
 approval made elsewhere. A grant with neither shows "Not recorded"; nothing is blocked.
-
-A new invite for someone who already has an account doubles as a password reset (their two-step sign-in
-stays on, the next step asks for their code, and old sessions end). For a holder who lost both their phone and their
-backup codes, confirm who they are, then **Revoke access** and invite them again: that starts them afresh.
 
 ## Files sent in, and outside contributors
 
