@@ -12,6 +12,7 @@ import { fieldsFor, recordsFor, PURPOSES } from './wordFields.js';
 import { writeOfficeZip, zipName, OFFICE_LIMITS } from './officeZip.js';
 import { bulkDocuments, zipOfPdfs } from './wordBulk.js';
 import { once } from './formKit.js';
+import { sayWhenSaved } from './saveOutcome.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -198,7 +199,7 @@ async function upload(/** @type {PageContext} */ ctx, /** @type {Submission} */ 
     ctx.render();
     const unsignable = inspection.blockers.length
       ? ' It can be downloaded but not signed in the app; open it to see why.' : '';
-    ctx.toast(`Saved ${name}, version ${version.number}.${unsignable}`);
+    await sayWhenSaved(ctx, `Saved ${name}, version ${version.number}.${unsignable}`);
   } catch (e) {
     state.refused = { name: file.name, problems: [e instanceof Error ? e.message : String(e)] };
     ctx.render();
@@ -298,7 +299,7 @@ async function onSend(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */
         });
       }
       ctx.save();
-      ctx.toast(`Sent "${made.title}" for signature.`);
+      await sayWhenSaved(ctx, `Sent "${made.title}" for signature.`, { already: 'The document was sent.' });
     } catch (e) {
       ctx.toast(`Not sent: ${e instanceof Error ? e.message : e}`, 'error');
     }

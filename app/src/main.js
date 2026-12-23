@@ -65,6 +65,7 @@ import { consentSetup } from './governancePages.js';
 import { draftBoardCard } from './approvalPages.js';
 import { withApproval } from './approvals.js';
 import { comp } from './compliancePages.js';
+import { confirmSaved, savedWords, sayWhenSaved as confirmed } from './saveOutcome.js';
 
 const app = document.getElementById('app');
 installUi();
@@ -1003,7 +1004,7 @@ app.addEventListener('click', async (ev) => {
   if (b.dataset.wait === 'cancel') {
     const reason = await promptDialog(`Cancel the promise to ${who}?`, { text: 'It stays in the history as cancelled. Check what the agreement says before you do this.', label: 'Reason (optional)', confirmLabel: 'Cancel the promise', cancelLabel: 'Keep it', danger: true });
     if (reason === null) return;
-    raw.cancelledOn = today(); raw.cancelReason = reason.trim(); save(); render(); toast('Promise cancelled.'); return;
+    raw.cancelledOn = today(); raw.cancelReason = reason.trim(); save(); render(); await sayWhenSaved('Promise cancelled.'); return;
   }
   if (p.status === 'waiting' && !await confirmDialog(`${who} is still in the waiting period`, { text: `It ends on ${p.eligibleOn}. Prepare the equity now anyway?`, confirmLabel: 'Prepare anyway' })) return;
   const f = fmvAt(data, today()), opt = p.form !== 'shares';
@@ -1011,7 +1012,7 @@ app.addEventListener('click', async (ev) => {
   if (price === null) return;
   if (!(+price > 0)) return toast('Enter a price above zero.', 'error');
   const set = promiseDraft(data, raw, { id: uid('draft'), price: +price });
-  drafts().push(set); raw.draftId = set.id; save(); go('draft/' + set.id); toast('Draft set created. Approve it, then issue it to the ledger.');
+  drafts().push(set); raw.draftId = set.id; save(); go('draft/' + set.id); void sayWhenSaved('Draft set created. Approve it, then issue it to the ledger.');
 });
 function draftSet(id) {
   const s = drafts().find(x => x.id === id); if (!s) return '<p>Draft set not found. <a href="#/issue">Back to Issue equity</a></p>';
@@ -1752,7 +1753,7 @@ function rightsView() {
 
 // The valuation workbench lives in valuationUi.js; this gives it the page's helpers.
 function valCtx() {
-  return { data, user, asOf: ui.asOf, today, asOfBar, save, render: () => render(), toast, sure, openModal: (o) => openModal({ root: app, ...o }), closeOverlays, showHtml, downloadBytes };
+  return { data, user, asOf: ui.asOf, today, asOfBar, save, render: () => render(), flush: storeFlush, syncStatus, toast, sure, openModal: (o) => openModal({ root: app, ...o }), closeOverlays, showHtml, downloadBytes };
 }
 function valuation() { return valuationPage(valCtx()); }
 function downloadBytes(name, bytes, type) {
@@ -1843,8 +1844,9 @@ for (const type of /** @type {const} */ (['click', 'change', 'input'])) app.addE
 app.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   ev.preventDefault();
-  handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded, current: () => data, by: user.email }).then(r => {
-    if (r?.message) { if (location.hash.startsWith('#/documents')) toast(r.message); else ui.portalMsg = r.message; } if (r?.changed) save(); if (r?.documents) uploads.key = null;
+  handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded, current: () => data, by: user.email, save }).then(async r => {
+    if (r?.changed) { save(); if (!await confirmSaved({ flush: storeFlush, syncStatus })) r.message = `${r.message} ${savedWords({ syncStatus }, '')}`; }
+    if (r?.message) { if (location.hash.startsWith('#/documents')) toast(r.message); else ui.portalMsg = r.message; } if (r?.documents) uploads.key = null;
     if (r?.reload) return reloadPortal(); render();
   }).catch(e => { ui.portalMsg = e.message; render(); });
 });
@@ -1942,7 +1944,7 @@ app.addEventListener('click', async (ev) => {
     else { const d = (data.documents || []).find(x => x.id === id); const t = d && TEMPLATES.find(x => x.id === d.templateId); if (!t) return; html = renderTemplate(data, t, d.values); title = d.title; parties = { party: d.values?.party }; }
     b.disabled = true; b.textContent = 'Sending…';
     sendForSignature(data, { kind: k, docId: doc, recordId: id, html, title, parties, delivery: b.dataset.delivery || 'email' })
-      .then((r) => { applySignuDoc(data, r.envelope); /* a live update may have re-read data while sending */ save(); render(); toast(`Sent "${title}" for signature.`); if (serverMode()) requestRefresh(); })
+      .then((r) => { applySignuDoc(data, r.envelope); /* a live update may have re-read data while sending */ save(); render(); void sayWhenSaved(`Sent "${title}" for signature.`, { already: 'The document was sent.' }); if (serverMode()) requestRefresh(); })
       .catch(e => { ui.esignMsg = 'Not sent: ' + e.message; render(); toast('Not sent: ' + e.message, 'error'); });
   }
   else if (act === 'pkt-doc' || act === 'esign-copy' || act === 'pkt-step' || act === 'pkt-sendall' || act === 'pkt-void') {
@@ -2219,7 +2221,7 @@ app.addEventListener('submit', async (ev) => {
       const list = data.promised || (data.promised = []), i = list.findIndex(x => x.id === f.dataset.id);
       if (f.dataset.id && (i < 0 || !['waiting', 'ready'].includes(promisedEquity(data, today())[i].status))) return alert('This promise can no longer be edited.');
       if (i >= 0) { const { id, created, by, every, acceleration, accelPct, importedFrom } = list[i]; list[i] = { id, created, by, ...p, every: every || 1, ...(acceleration ? { acceleration, accelPct } : {}), ...(importedFrom ? { importedFrom } : {}) }; } else list.push({ id: uid('prm'), created: new Date().toISOString(), by: user.email, ...p });
-      save(); toast(i >= 0 ? 'Saved.' : 'Added to equity in waiting.'); if (i >= 0) { go('waiting'); return; } break;
+      save(); void sayWhenSaved(i >= 0 ? 'Saved.' : 'Added to equity in waiting.'); if (i >= 0) { go('waiting'); return; } break;
     }
     case 'dr-new': {
       const s = { id: uid('draft'), name: d.name.trim(), kind: d.kind === 'shares' ? 'shares' : 'options', status: 'draft', rows: [], created: new Date().toISOString(), updated: new Date().toISOString() };
@@ -2257,11 +2259,13 @@ app.addEventListener('submit', async (ev) => {
     case 'transfer': addTx({ type: 'transfer', date: d.date, certId: f.dataset.id, toHolderId: d.toHolderId, shares: +d.shares }); break;
     default: return;
   }
-  formSaved(kind);
+  await formSaved(kind);
 });
-function formSaved(kind) {
+// every message that a change was made goes through here: it is said only once the server has the change
+const sayWhenSaved = (done, how) => confirmed({ flush: storeFlush, syncStatus, toast }, done, how);
+async function formSaved(kind) {
   render();
-  if (!QUIET_FORMS.has(kind)) toast(SAVED[kind] || features.savedText(kind) || 'Saved.');
+  if (!QUIET_FORMS.has(kind)) await sayWhenSaved(SAVED[kind] || features.savedText(kind) || 'Saved.');
 }
 
 function transferDialog(certId) {
@@ -2321,7 +2325,7 @@ function pkgCtx() {
   const cur = serverMode() ? currentCompany() : null;
   return {
     data, user, role: serverMode() ? currentRole() : 'owner', serverMode: serverMode(), companyId: cur?.id, root: app, asOfBar,
-    save, render: () => render(), toast, sure, openModal: (o) => openModal({ root: app, ...o }), openDrawer: (o) => openDrawer({ root: app, ...o }), closeOverlays, downloadBytes,
+    save, render: () => render(), flush: storeFlush, syncStatus, toast, sure, openModal: (o) => openModal({ root: app, ...o }), openDrawer: (o) => openDrawer({ root: app, ...o }), closeOverlays, downloadBytes,
     catalogCtx: pkgCatalogCtx, ensureUploads, uploadsLoading: () => uploads.list === null && !uploads.error, printPage: openPackagePage,
     api: cur ? { list: (pid) => pkgShareList(cur.id, pid), create: (b) => pkgShareCreate(cur.id, b), file: (sid, bytes) => pkgShareFile(cur.id, sid, bytes), revoke: (sid) => pkgShareRevoke(cur.id, sid) } : null,
   };

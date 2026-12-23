@@ -106,10 +106,11 @@ export function openOcfImport(ctx, pending = null) {
         if (!ok) return;
         const merged = pending ? resolvePending(pending.payload, ctx.data) : ocfToLedger(parsed, { existing: ctx.data });
         const saved = await ctx.merge(merged.draft, { files: names, report: merged.report, format: pending ? 'assistant' : 'ocf' });
-        if (pending) {
-          if (saved === false) { closeOverlays(); return toast('Added here, but not saved yet. The import is still pending; reload to see what is stored.', 'error'); }
-          await pending.accept();
+        if (saved === false) {
+          closeOverlays();
+          return toast(`Added here, but not saved yet.${pending ? ' The import is still pending; reload to see what is stored.' : ''}`, 'error');
         }
+        if (pending) await pending.accept();
         closeOverlays(); toast(`Added ${merged.draft.entries.length} ledger entries${pending ? '' : ' from the OCF file'}.`);
         return;
       }
