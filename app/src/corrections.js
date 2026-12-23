@@ -1,3 +1,4 @@
+// @ts-check
 // Corrections to a saved ledger. Saved entries are never edited or removed: a later entry says what changed.
 //   { type: 'correction', targetId, action: 'replace' | 'void', entry?, reason }
 //   { type: 'holder_merge', fromId, toId, fromName }   two stakeholder records that are one person
@@ -6,19 +7,7 @@
 // and a correction can only name an entry recorded before it, so there can be no cycles.
 // This module must not import model.js: model.js imports it.
 
-/**
- * @typedef {object} Entry
- * @property {string} id
- * @property {string} type
- * @property {string} date
- * @property {string} [targetId]
- * @property {'replace'|'void'} [action]
- * @property {object} [entry]
- * @property {string} [reason]
- * @property {string} [fromId]
- * @property {string} [toId]
- * @property {string} [fromName]
- */
+/** @typedef {import('./types.js').RawEntry} Entry */
 
 /** Entry types that only change how other entries are read. */
 export const META_TYPES = ['correction', 'holder_merge'];
@@ -48,7 +37,12 @@ export function activeCorrections(ledger) {
   return inForce;
 }
 
-/** An entry as replaced by a correction. */
+/**
+ * An entry as replaced by a correction.
+ * @param {Entry} original
+ * @param {Entry} correction
+ * @returns {Entry}
+ */
 function replaced(original, correction) {
   const next = { ...correction.entry };
   for (const key of FIXED) {
@@ -60,7 +54,12 @@ function replaced(original, correction) {
   return next;
 }
 
-/** Stakeholder id -> the id it has been merged into (following later merges). */
+/**
+ * Stakeholder id -> the id it has been merged into (following later merges).
+ * @param {Entry[]} ledger
+ * @param {Map<string, Entry>} inForce
+ * @returns {Map<string, string>}
+ */
 function mergedIds(ledger, inForce) {
   const direct = new Map();
   for (const e of ledger) {
@@ -70,7 +69,7 @@ function mergedIds(ledger, inForce) {
   const final = new Map();
   for (const from of direct.keys()) {
     const seen = new Set([from]);
-    let to = direct.get(from);
+    let to = /** @type {string} */ (direct.get(from));
     while (direct.has(to) && !seen.has(to)) {
       seen.add(to);
       to = direct.get(to);
@@ -80,7 +79,12 @@ function mergedIds(ledger, inForce) {
   return final;
 }
 
-/** An entry with merged stakeholder ids replaced by the ids kept. */
+/**
+ * An entry with merged stakeholder ids replaced by the ids kept.
+ * @param {Entry} e
+ * @param {Map<string, string>} merged
+ * @returns {Entry}
+ */
 function withKeptHolders(e, merged) {
   const holder = merged.get(e.holderId);
   const to = merged.get(e.toHolderId);
@@ -91,20 +95,22 @@ function withKeptHolders(e, merged) {
 /**
  * The ledger as it reads today: voided entries left out, replaced entries substituted (same id and place) and merged
  * stakeholders resolved. Corrections and merges themselves are not in the result.
- * @param {{ledger?: Entry[]}} data
- * @returns {Entry[]} the stored array itself when nothing was corrected, so callers must not mutate it
+ * @template {Entry} E
+ * @param {{ledger?: E[]}} data
+ * @returns {E[]} the stored array itself when nothing was corrected, so callers must not mutate it
  */
 export function effectiveLedger(data) {
   const ledger = data.ledger || [];
   if (!ledger.some((e) => META_TYPES.includes(e.type))) return ledger;
   const inForce = activeCorrections(ledger);
   const merged = mergedIds(ledger, inForce);
+  /** @type {E[]} */
   const out = [];
   for (const e of ledger) {
     if (META_TYPES.includes(e.type)) continue;
     const c = inForce.get(e.id);
     if (c?.action === 'void') continue;
-    out.push(withKeptHolders(c ? replaced(e, c) : e, merged));
+    out.push(/** @type {E} */ (withKeptHolders(c ? replaced(e, c) : e, merged)));
   }
   return out;
 }

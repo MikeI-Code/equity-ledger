@@ -16,6 +16,7 @@ import { deriveState, uid, normalizeData, promisedEquity, isOpenPromise, checkPr
 import { recordDecision } from './decisions.js';
 import { resolutionRecord } from './conflicts.js';
 import { effectiveLedger } from './corrections.js';
+import { multiplyMoney } from './money.js';
 
 export const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const SUFFIX = /\s(?:inc|incorporated|corp|corporation|llc|co|company|ltd|pbc)$/;
@@ -202,7 +203,7 @@ function election83bItems(f, data, items, warnings) {
   if (has(shares) && +shares !== +m.shares) problems.push(`The election covers ${count(shares)} shares but the matching issuance is ${count(m.shares)}.`);
   if (rec?.filedOn && has(filedOn) && rec.filedOn !== filedOn) problems.push(`An election is already recorded as filed on ${rec.filedOn}.`);
   const paid = val(f, 'amountPaid');
-  if (has(paid) && m.price != null && Math.abs(+paid - m.shares * (m.price || 0)) > 0.005) problems.push(`The election says ${money(paid)} was paid; the issuance is ${count(m.shares)} at ${money(m.price || 0)} = ${money(m.shares * (m.price || 0))}.`);
+  if (has(paid) && m.price != null && Math.abs(+paid - multiplyMoney(m.shares, m.price || 0)) > 0.005) problems.push(`The election says ${money(paid)} was paid; the issuance is ${count(m.shares)} at ${money(m.price || 0)} = ${money(multiplyMoney(m.shares, m.price || 0))}.`);
   items.push(makeItem('election', m.id, { label: `Mark the 83(b) election as filed`, detail: `${h.name}, ${count(m.shares)} shares on ${m.date}${dateOk(filedOn) ? `, signed ${filedOn}` : ''}`, op: { op: 'add83b', txId: m.id, filedOn: dateOk(filedOn) ? filedOn : '' }, same: !!rec?.filedOn && rec.filedOn === filedOn, conflict: problems.length ? problems.join(' ') : null, blocked: dateOk(filedOn) ? null : 'The date the election was signed or mailed is needed (add the "Date signed" value above).' }));
 }
 function safeItems(f, data, items, warnings, { filename }) {

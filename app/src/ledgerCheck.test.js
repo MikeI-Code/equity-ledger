@@ -1,3 +1,4 @@
+// @ts-check
 // node src/ledgerCheck.test.js : what a save may add to the ledger, and what it must never change.
 import { checkSave, checkNewCompany, previewEntries } from './ledgerCheck.js';
 import {
@@ -5,16 +6,19 @@ import {
 } from './model.js';
 
 let failed = 0;
-const assert = (c, m) => {
+const assert = (/** @type {unknown} */ c, /** @type {string} */ m) => {
   if (!c) {
     failed += 1;
     console.error('FAIL', m);
   } else console.log('ok', m);
 };
-const clone = (v) => JSON.parse(JSON.stringify(v));
+/** @typedef {import('./types.js').RawEntry} Entry */
+
+const clone = (/** @type {any} */ v) => JSON.parse(JSON.stringify(v));
 
 // a small company with one of everything an entry can point at
-const base = normalizeData({
+/** @type {any} */
+const base = normalizeData(/** @type {any} */ ({
   company: { name: 'Acme Test Inc.', incorporated: '2023-01-01' },
   stakeholders: [{ id: 'ada', name: 'Ada Example' }, { id: 'bo', name: 'Bo Example' }],
   classes: [
@@ -43,13 +47,15 @@ const base = normalizeData({
       label: 'S1',
     },
   ],
-});
-const codes = (entries, from = base) => (
+}));
+const codes = (/** @type {Entry[]} */ entries, from = base) => (
   checkSave(from, { ...from, ledger: [...from.ledger, ...entries] }).map((p) => p.code)
 );
-const tx = (id, type, date, rest) => (
+const tx = (/** @type {string} */ id, /** @type {string} */ type, /** @type {string} */ date,
+  /** @type {object} */ rest) => (
   { id, type, date, recorded: date + 'T00:00:00Z', by: 'owner@example.test', ...rest }
 );
+/** @type {(name: string, ...entries: Entry[]) => void} */
 const ok = (name, ...entries) => {
   const got = previewEntries(base, entries);
   assert(!got.length, `allowed: ${name} ${got.map((p) => p.message).join(' ')}`);
@@ -103,11 +109,12 @@ ok('unknown extra fields', tx('n',
 ok('a draft set', ...draftSetEntries(base, {
   id: 'd', kind: 'options', name: 'Hires',
   rows: [{ holderId: 'ada', poolId: 'plan', shares: 10, strike: 2, months: 48 }],
-}, day).map((e, n) => ({ id: 'row' + n, ...e })));
+}, day).map((/** @type {Entry} */ e, /** @type {number} */ n) => ({ id: 'row' + n, ...e })));
 const merged = mergeStakeholders(base, 'ada', 'bo');
 assert(!checkSave(base, merged).length, 'allowed: merging two stakeholders');
 
 // ---------- history cannot be rewritten ----------
+/** @type {(change: (ledger: any[], data: any) => unknown) => string} */
 const edit = (change) => {
   const next = clone(base);
   change(next.ledger, next);
@@ -127,7 +134,9 @@ assert(!edit((l) => { l[1] = Object.fromEntries(Object.entries(l[1]).reverse());
   'key order does not matter');
 
 // ---------- shape of new entries ----------
-const exercise = (rest) => codes([tx('n', 'exercise', day, { grantId: 'g', shares: 1, ...rest })]).join();
+const exercise = (/** @type {object} */ rest) => (
+  codes([tx('n', 'exercise', day, { grantId: 'g', shares: 1, ...rest })]).join()
+);
 assert(codes([tx('n', 'split', day, {})]).join() === 'unknown_type', 'a type from a newer version is named');
 assert(previewEntries(base, [tx('n', 'split', day, {})])[0].message.includes('newer version'), 'and explained');
 assert(codes([tx('i', 'exercise', day, { grantId: 'g', shares: 1 })]).join() === 'duplicate_id',
@@ -143,14 +152,18 @@ for (const price of [-1, 'free', Infinity]) {
   const got = codes([tx('n', 'issue', day, { holderId: 'ada', classId: 'common', shares: 1, price })]).join();
   assert(got === 'bad_value', `price ${price} is refused`);
 }
-for (const [name, entry] of [
+/** @type {[string, Entry][]} */
+const dangling = [
   ['holder', tx('n', 'issue', day, { holderId: 'zz', classId: 'common', shares: 1 })],
   ['class', tx('n', 'issue', day, { holderId: 'ada', classId: 'zz', shares: 1 })],
   ['plan', tx('n', 'pool', day, { poolId: 'zz', shares: 1 })],
   ['certificate', tx('n', 'transfer', day, { certId: 'zz', toHolderId: 'bo', shares: 1 })],
   ['grant', tx('n', 'exercise', day, { grantId: 'zz', shares: 1 })],
   ['SAFE', tx('n', 'safe_convert', day, { safeId: 'zz' })],
-]) assert(codes([entry]).includes('unknown_reference'), `a missing ${name} is refused`);
+];
+for (const [name, entry] of dangling) {
+  assert(codes([entry]).includes('unknown_reference'), `a missing ${name} is refused`);
+}
 assert(edit((l, d) => d.stakeholders.pop()) === 'unknown_reference,unknown_reference',
   'removing a stakeholder the ledger names is refused');
 assert(edit((l, d) => d.classes.splice(0, 1)).includes('unknown_reference'),
@@ -165,7 +178,9 @@ assert(codes([tx('n', 'correction', day, {
 })]).join() === 'bad_value', 'a replacement is checked like a new entry');
 
 // ---------- vesting lengths that would stall the calculations ----------
-const vested = (rest) => codes([tx('n', 'grant', day, { holderId: 'ada', poolId: 'plan', shares: 1, ...rest })]).join();
+const vested = (/** @type {object} */ rest) => (
+  codes([tx('n', 'grant', day, { holderId: 'ada', poolId: 'plan', shares: 1, ...rest })]).join()
+);
 assert(vested({ every: -1 }).includes('bad_value') && vested({ months: 9e15 }) === 'bad_value', 'huge or negative');
 assert(codes([tx('n', 'vesting_amend', day, { certId: 'r', restricted: { months: 48, every: -1 } })]).join()
   === 'bad_value', 'nested vesting terms are bounded too');
@@ -173,7 +188,9 @@ assert(checkNewCompany({ ledger: [tx('n', 'grant', day, { months: 1e12 })] })[0]
   'and on import');
 
 // ---------- ledger rules ----------
-const one = (type, rest, date = day) => codes([tx('n', type, date, rest)]).join();
+const one = (/** @type {string} */ type, /** @type {object} */ rest, date = day) => (
+  codes([tx('n', type, date, rest)]).join()
+);
 assert(one('issue', { holderId: 'ada', classId: 'seed', shares: 1001 }) === 'over_authorized,over_reserved'
   || one('issue', { holderId: 'ada', classId: 'seed', shares: 1001 }).includes('over_authorized'),
 'issuing beyond authorized is refused');
@@ -212,6 +229,7 @@ faulty.ledger.push(
   { id: 'o3', type: 'mystery', date: day },
   { id: 'o4', type: 'grant', date: day, holderId: 'ada', poolId: 'plan', shares: 5000, strike: 2 },
 );
+/** @type {(...entries: Entry[]) => boolean} */
 const allows = (...entries) => !checkSave(faulty, { ...faulty, ledger: [...faulty.ledger, ...entries] }).length;
 assert(!checkSave(faulty, clone(faulty)).length, 'old faults: the data can be saved again unchanged');
 assert(allows(tx('n', 'safe', day, { holderId: 'bo', amount: 1 })),
@@ -226,7 +244,7 @@ assert(!checkSave(broken, clone(broken)).length, 'data that cannot be calculated
 // ---------- new companies and first saves ----------
 assert(!checkNewCompany(faulty.ledger.length ? { ...base, ledger: base.ledger } : base).length,
   'an import is accepted');
-assert(!checkNewCompany({ ...faulty, ledger: faulty.ledger.filter((e) => e.id === 'o4') }).length,
+assert(!checkNewCompany({ ...faulty, ledger: faulty.ledger.filter((/** @type {Entry} */ e) => e.id === 'o4') }).length,
   'an import that is over its limits is accepted and left to the health checks');
 assert(checkNewCompany(faulty).map((p) => p.code).join() === 'bad_date,unknown_type',
   'but not unreadable entries');

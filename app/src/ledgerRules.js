@@ -1,3 +1,4 @@
+// @ts-check
 // What a ledger entry of each type must carry. ledgerCheck.js applies these to NEW entries only, so data saved by
 // older versions is never rejected. Unknown extra fields are allowed: a newer app may add them.
 // To add an entry type, add one line to ENTRY_RULES (and teach deriveState about it).
@@ -62,9 +63,12 @@ export function isDay(value) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+const isNumber = (/** @type {unknown} */ v) => typeof v === 'number' && Number.isFinite(v);
 
-/** Checks for the rules that are about the value alone (the rest are references, checked against the company). */
+/**
+ * Checks for the rules that are about the value alone (the rest are references, checked against the company).
+ * @type {Record<string, {ok: (value: any) => boolean, say: string}>}
+ */
 export const VALUE_CHECKS = {
   count: { ok: (v) => Number.isSafeInteger(v) && v > 0, say: 'must be a whole number above zero' },
   delta: { ok: (v) => Number.isSafeInteger(v) && v !== 0, say: 'must be a whole number other than zero' },
@@ -78,7 +82,9 @@ export const VALUE_CHECKS = {
 // Vesting lengths drive loops when schedules and expense are calculated, so a crafted value could stall the server.
 const MAX_MONTHS = 1200;
 const SPANS = ['months', 'cliffMonths', 'every'];
-const inRange = (v) => v === undefined || v === null || (Number(v) >= 0 && Number(v) <= MAX_MONTHS);
+const inRange = (/** @type {unknown} */ v) => (
+  v === undefined || v === null || (Number(v) >= 0 && Number(v) <= MAX_MONTHS)
+);
 
 /**
  * Vesting lengths, on the entry or in its nested vesting terms, that are not between 0 and 1200 months.

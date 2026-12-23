@@ -12,7 +12,8 @@
     "connect-signudoc": "node server/connect-signudoc.mjs",
     "dev": "vite",
     "ocr-assets": "node scripts/copy-ocr-assets.mjs",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

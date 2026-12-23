@@ -1,3 +1,4 @@
+// @ts-check
 // The only code that overwrites a company's data. Three operations, each audited:
 //   putCompanyData     a normal save (owner or admin). It may only add to the ledger: ledgerCheck.js compares it with
 //                      what is stored, and the compare-and-set on the version it was checked against leaves no gap.
@@ -6,6 +7,11 @@
 import { requireRole, AccountError, audit, checkData } from './service.js';
 import { encryptJson, decryptJson } from './datakey.js';
 import { checkSave } from '../../../src/ledgerCheck.js';
+
+/** @typedef {import('./store.js').MemoryAccountStore} Store */
+/** @typedef {import('../../../src/types.js').RawData} Data */
+/** @typedef {{ user: { id: string } }} Auth */
+/** @typedef {{ store: Store, keys: object, auth: Auth, companyId: string, now: number }} Target */
 
 const WRITE = ['owner', 'admin'];
 const OWNER = ['owner'];
@@ -27,6 +33,7 @@ export const refusalDetail = (problems) => (
   { codes: [...new Set(problems.map((p) => p.code))], count: problems.length }
 );
 
+/** @type {(ifMatch: unknown) => number} */
 function expectedVersion(ifMatch) {
   const expected = Number(ifMatch);
   if (!Number.isInteger(expected) || expected < 1) {
@@ -35,18 +42,24 @@ function expectedVersion(ifMatch) {
   return expected;
 }
 
+/** @param {Record<string, any> | null | undefined} current */
 const conflict = (current) => new AccountError(409, 'version_conflict',
   'This company was changed elsewhere. Reload to get the latest version.',
   { version: current?.version ?? null, updatedAt: current?.updatedAt ?? null });
 
 /** The stored record, which must still be at the version the caller edited. */
+/** @type {(store: Store, companyId: string, expected: number) => Promise<any>} */
 async function currentRecord(store, companyId, expected) {
   const record = await store.getData(companyId);
   if (!record || record.version !== expected) throw conflict(record);
   return record;
 }
 
-/** Compare-and-set, then the audit entry. */
+/**
+ * Compare-and-set, then the audit entry.
+ * @type {(target: Target, expected: number, data: Data | null, action: string, detail?: object)
+ *   => Promise<{version: number, updatedAt: number}>}
+ */
 async function write({ store, keys, auth, companyId, now }, expected, data, action, detail = {}) {
   const bytes = checkData(data);
   const record = {
@@ -60,11 +73,11 @@ async function write({ store, keys, auth, companyId, now }, expected, data, acti
 
 /**
  * Save the company's data over the version the caller edited.
- * @param {object} store account store
+ * @param {Store} store account store
  * @param {object} keys data encryption keys
- * @param {object} auth signed-in user and session
+ * @param {Auth} auth signed-in user and session
  * @param {string} companyId
- * @param {{data: object|null, ifMatch: number|string}} change
+ * @param {{data: Data|null, ifMatch: number|string}} change
  * @param {number} [now]
  * @returns {Promise<{version: number, updatedAt: number}>}
  */
@@ -84,9 +97,9 @@ export async function putCompanyData(store, keys, auth, companyId, { data, ifMat
 
 /**
  * Put an earlier version back as the newest one. Owners only: it can take entries out of the ledger.
- * @param {object} store account store
+ * @param {Store} store account store
  * @param {object} keys data encryption keys
- * @param {object} auth signed-in user and session
+ * @param {Auth} auth signed-in user and session
  * @param {string} companyId
  * @param {number} version the version to bring back
  * @param {number} [ifMatch] the current version, when the caller knows it
@@ -105,9 +118,9 @@ export async function restoreVersion(store, keys, auth, companyId, version, ifMa
 
 /**
  * Empty the company. Owners only.
- * @param {object} store account store
+ * @param {Store} store account store
  * @param {object} keys data encryption keys
- * @param {object} auth signed-in user and session
+ * @param {Auth} auth signed-in user and session
  * @param {string} companyId
  * @param {number} ifMatch the current version
  * @param {number} [now]

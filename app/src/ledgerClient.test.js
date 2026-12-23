@@ -1,3 +1,4 @@
+// @ts-check
 // node src/ledgerClient.test.js : the browser side. A refused change stays on screen and is never written; "keep my
 // version" adds my entries on top of someone else's; clearing is the owner's operation; a viewer saves nothing.
 import { randomBytes } from 'node:crypto';
@@ -6,7 +7,7 @@ import { handleAccount } from '../api/_lib/accounts.js';
 import { rebase } from './rebase.js';
 
 let failed = 0;
-const assert = (c, m) => {
+const assert = (/** @type {unknown} */ c, /** @type {string} */ m) => {
   if (!c) {
     failed += 1;
     console.error('FAIL', m);
@@ -15,9 +16,9 @@ const assert = (c, m) => {
 const ORIGIN = 'https://equity.example.test';
 const env = { NODE_ENV: 'production', DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), APP_ORIGIN: ORIGIN };
 const server = new MemoryAccountStore();
-const clone = (v) => JSON.parse(JSON.stringify(v));
+const clone = (/** @type {any} */ v) => JSON.parse(JSON.stringify(v));
 
-const issue = (id, shares, rest) => (
+const issue = (/** @type {string} */ id, /** @type {number} */ shares, /** @type {object} */ rest = {}) => (
   { id, type: 'issue', date: '2024-01-01', holderId: 'sh1', classId: 'cs', shares, price: 1, ...rest }
 );
 const start = {
@@ -29,7 +30,9 @@ const start = {
 };
 
 // ---------- the merge on its own ----------
-const grant = (id, label) => ({ id, type: 'grant', date: '2024-01-01', holderId: 'sh1', shares: 1, label });
+const grant = (/** @type {string} */ id, /** @type {string} */ label) => (
+  { id, type: 'grant', date: '2024-01-01', holderId: 'sh1', shares: 1, label }
+);
 const mine = clone(start);
 mine.ledger.push(grant('mine', 'ES-1'));
 mine.company.name = 'My name';
@@ -38,14 +41,16 @@ const theirs = clone(start);
 theirs.ledger.push(grant('theirs', 'ES-1'));
 theirs.stakeholders[0].email = 'ada@example.test';
 theirs.classes[0].authorized = 2000;
-const both = rebase(start, mine, theirs);
-assert(both.ledger.map((e) => e.id).join() === 'a,theirs,mine', 'my entries go on top of theirs');
+const both = /** @type {any} */ (rebase(start, mine, theirs));
+const ids = (/** @type {{ id: string }[]} */ entries) => entries.map((e) => e.id).join();
+assert(ids(both.ledger) === 'a,theirs,mine', 'my entries go on top of theirs');
 assert(both.ledger[2].label === 'ES-2', 'a grant number both picked is moved up on the unsaved one');
 assert(both.company.name === 'My name' && both.classes[0].authorized === 2000, 'each side keeps what it changed');
 assert(both.stakeholders.length === 2 && both.stakeholders[0].email === 'ada@example.test', 'records are merged by id');
 
 // ---------- the store against the real handler ----------
 const jar = { cookie: '' };
+/** @type {(who: { cookie: string }, url: string, init?: any) => Promise<Response>} */
 const call = async (who, url, init = {}) => {
   const headers = { ...init.headers };
   if ((init.method || 'GET') !== 'GET') headers.origin = ORIGIN;
@@ -54,21 +59,25 @@ const call = async (who, url, init = {}) => {
   who.cookie = res.headers.get('set-cookie')?.match(/^account_session=([^;]*)/)?.[1] ?? who.cookie;
   return res;
 };
-globalThis.fetch = (url, init) => call(jar, url, init);
+globalThis.fetch = (url, init) => call(jar, String(url), init);
 const memory = () => {
   const m = new Map();
-  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  return /** @type {any} */ ({
+    getItem: (/** @type {string} */ k) => m.get(k) ?? null,
+    setItem: (/** @type {string} */ k, /** @type {unknown} */ v) => m.set(k, String(v)),
+    removeItem: (/** @type {string} */ k) => m.delete(k),
+  });
 };
 globalThis.localStorage = memory();
 globalThis.sessionStorage = memory();
-globalThis.window = { addEventListener: () => {} };
+globalThis.window = /** @type {any} */ ({ addEventListener: () => {} });
 const store = await import('./store.js');
 
 await store.initStore();
 const email = await store.signUp({ name: 'Ada', email: 'ada@example.test', password: 'password-12345' });
 const co = (await store.createCompany('Acme Test Inc.', start)).id;
 const saved = async () => (await (await call(jar, `/api/account/companies/${co}/data`)).json());
-const change = async (fn) => {
+const change = async (/** @type {(data: any) => unknown} */ fn) => {
   const data = store.loadData(email);
   fn(data);
   store.saveData(email, data);
@@ -99,8 +108,10 @@ assert(store.syncStatus().state === 'saved', 'removing an entry that was never s
 
 // someone else saves first
 const other = { cookie: '' };
-const post = (url, body, method = 'POST', headers = {}) => call(other, '/api/account' + url,
-  { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+const post = (/** @type {string} */ url, /** @type {object} */ body, method = 'POST', headers = {}) => (
+  call(other, '/api/account' + url,
+    { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+);
 await post('/signup', { name: 'Bo', email: 'bo@example.test', password: 'password-12345' });
 const invite = await (await call(jar, `/api/account/companies/${co}/invites`, {
   method: 'POST', headers: { 'content-type': 'application/json' },
@@ -114,7 +125,7 @@ await change((d) => d.ledger.push(issue('mine', 20)));
 assert(store.syncStatus().state === 'conflict', 'a stale save is a conflict');
 await store.keepMine();
 assert(store.syncStatus().state === 'saved'
-  && (await saved()).data.ledger.map((e) => e.id).join() === 'a,b,theirs,mine', 'keeping mine loses nothing of theirs');
+  && ids((await saved()).data.ledger) === 'a,b,theirs,mine', 'keeping mine loses nothing of theirs');
 
 await store.clearData(email);
 assert((await saved()).data === null && store.loadData(email) === null, 'the owner clears through its own operation');

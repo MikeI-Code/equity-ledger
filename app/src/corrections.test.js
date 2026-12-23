@@ -1,3 +1,4 @@
+// @ts-check
 // node src/corrections.test.js : voiding and replacing saved entries, merged stakeholders, and certificate
 // numbers.
 import { activeCorrections, effectiveLedger, entryHistory, isVoided, lastUndoable, mergedName } from './corrections.js';
@@ -5,16 +6,21 @@ import { deriveState, capTable, mergeStakeholders, sampleCompany, stakeholderRef
 import { previewEntries } from './ledgerCheck.js';
 
 let failed = 0;
-const assert = (c, m) => {
+const assert = (/** @type {unknown} */ c, /** @type {string} */ m) => {
   if (!c) {
     failed += 1;
     console.error('FAIL', m);
   } else console.log('ok', m);
 };
 const ASOF = '2026-06-01';
-const issue = (id, date, holderId, shares) => (
+/** @typedef {import('./types.js').RawEntry} Entry */
+/** @typedef {import('./types.js').RawData} Data */
+
+const issue = (/** @type {string} */ id, /** @type {string} */ date, /** @type {string} */ holderId,
+  /** @type {number} */ shares) => (
   { id, type: 'issue', date, holderId, classId: 'common', shares, price: 1 }
 );
+/** @type {() => any} */
 const company = () => ({
   company: { name: 'Acme Test Inc.' },
   stakeholders: [{ id: 'ada', name: 'Ada Example' }, { id: 'bo', name: 'Bo Example' }],
@@ -23,12 +29,18 @@ const company = () => ({
   ledger: [issue('a', '2024-01-01', 'ada', 100), issue('b', '2024-02-01', 'ada', 200), issue('c', '2024-03-01',
     'bo', 300)],
 });
+/** @type {(id: string, targetId: string, action: string, entry?: Entry) => Entry} */
 const fix = (id, targetId, action, entry) => (
   { id, type: 'correction', date: ASOF, targetId, action, entry, reason: 'typo' }
 );
+/** @type {(data: any, ...entries: Entry[]) => any} */
 const add = (data, ...entries) => ({ ...data, ledger: [...data.ledger, ...entries] });
-const holding = (data, id) => capTable(data, deriveState(data, ASOF)).rows.find((r) => r.holderId === id)?.shares || 0;
-const labels = (data) => deriveState(data, ASOF).certs.map((c) => `${c.id}=${c.label}`).sort().join();
+const holding = (/** @type {any} */ data, /** @type {string} */ id) => (
+  capTable(data, deriveState(data, ASOF)).rows.find((r) => r.holderId === id)?.shares || 0
+);
+const labels = (/** @type {any} */ data) => (
+  deriveState(data, ASOF).certs.map((c) => `${c.id}=${c.label}`).sort().join()
+);
 
 const base = company();
 assert(effectiveLedger(base) === base.ledger, 'a ledger with no corrections is read as it is');
@@ -69,10 +81,10 @@ assert(activeCorrections(looped.ledger).size === 1,
   'only an earlier entry can be corrected, so there are no cycles');
 assert(holding(looped, 'ada') === 300, 'a reference forwards does nothing');
 
-assert(lastUndoable(base).id === 'c', 'undo takes the last entry');
-assert(lastUndoable(add(base, fix('v', 'c', 'void'))).id === 'b',
+assert(lastUndoable(base)?.id === 'c', 'undo takes the last entry');
+assert(lastUndoable(add(base, fix('v', 'c', 'void')))?.id === 'b',
   'undoing again goes further back, not forward');
-assert(lastUndoable(changed).id === 'r', 'undoing a correction comes before undoing what it corrected');
+assert(lastUndoable(changed)?.id === 'r', 'undoing a correction comes before undoing what it corrected');
 
 // dependent entries
 const grant = {
@@ -93,7 +105,7 @@ assert(!previewEntries(withPool, [fix('v1', 'x', 'void'), fix('v2', 'g', 'void')
 
 // merged stakeholders: saved entries keep the old id, everything reads as the kept person
 const merged = mergeStakeholders(base, 'ada', 'bo', { by: 'owner@example.test' });
-assert(merged.ledger.slice(0, 3).every((e, i) => e === base.ledger[i]),
+assert(merged.ledger.slice(0, 3).every((/** @type {Entry} */ e, /** @type {number} */ i) => e === base.ledger[i]),
   'a merge does not rewrite saved entries');
 assert(merged.ledger[3].type === 'holder_merge' && merged.ledger[3].by === 'owner@example.test',
   'the merge is recorded');
@@ -103,7 +115,7 @@ assert(mergedName(merged, 'bo') === 'Bo Example' && stakeholderRefs(merged, 'bo'
 assert(!previewEntries(base, []).length && base.stakeholders.length === 2, 'the input is left alone');
 
 const sample = sampleCompany();
-const last = lastUndoable(sample);
+const last = /** @type {Entry} */ (lastUndoable(sample));
 const undone = add(sample, fix('v', last.id, 'void'));
 assert(deriveState(undone, ASOF).asOf === ASOF && effectiveLedger(undone).length === sample.ledger.length - 1,
   'the sample company derives with a voided entry');

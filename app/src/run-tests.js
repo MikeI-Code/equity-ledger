@@ -1,3 +1,4 @@
+// @ts-check
 // Runs every *.test.js file in this folder under several time zones, since date bugs only show up away from UTC.
 // Files are found by name, so a new test cannot be left out. Usage: node src/run-tests.js [name ...]
 import { spawn } from 'node:child_process';
@@ -16,9 +17,13 @@ if (!files.length || only.some((n) => !files.includes(`${n}.test.js`))) {
   process.exit(1);
 }
 
-/** Runs one test file in one time zone and prints its result. */
+/**
+ * Runs one test file in one time zone and prints its result.
+ * @param {{ tz: string, file: string }} job
+ * @returns {Promise<void>}
+ */
 function run({ tz, file }) {
-  return new Promise((resolve) => {
+  return new Promise((/** @type {() => void} */ resolve) => {
     const path = fileURLToPath(new URL(`./${file}`, import.meta.url));
     const child = spawn(process.execPath, [path], { env: { ...process.env, TZ: tz } });
     let out = '';
@@ -36,5 +41,5 @@ function run({ tz, file }) {
 
 const queue = ZONES.flatMap((tz) => files.map((file) => ({ tz, file })));
 await Promise.all(Array.from({ length: PARALLEL }, async () => {
-  while (queue.length) await run(queue.shift());
+  for (let job = queue.shift(); job; job = queue.shift()) await run(job);
 }));

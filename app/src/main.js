@@ -1,16 +1,15 @@
 import './style.css';
 import { sharePrice } from './fmt.js';
 import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates, applyVestingTemplate, checkVestingTemplate, normalizeData, ACCELERATION, describeAcceleration, AWARD_LABELS, DEFAULT_SEC_COLUMNS, SEC_COLUMNS, SEC_TABS, securityRows, filterSecurities, givenUpList, elections83b, DATA_ROOM_PRESET } from './model.js';
-import { uid, deriveState, capTable, modelRound, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, sbcExpense, isoSplit, form3921, qsbsStatus, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, rule701, deadlines, delawareFranchiseTax, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, equityStatement, TEAM_RELATIONSHIPS, runScenario, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, votingPower, proRataRights, fmvHistory, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS, promisedEquity, promisedSummary, isOpenPromise, checkPromise, promiseDraft } from './model.js';
-import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, statementBody, equityStatementsDoc, page } from './docs.js';
+import { uid, deriveState, capTable, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, form3921, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, deadlines, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS, promisedEquity, promisedSummary, isOpenPromise, checkPromise, promiseDraft } from './model.js';
+import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
-import { prepareElection, electionDoc, electionDiffers, electionSteps } from './election83b.js';
+import { electionDoc, electionDiffers, electionSteps } from './election83b.js';
 import { envelopeRequest, applySignuDoc, idempotencyKey } from './esign.js';
 import { sendForSignature, sendUploadedPdf, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText, fetchSignedBytes } from './signing.js';
-import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, consentEffective, signerLabel, isOpen } from './signhelp.js';
+import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, signerLabel, isOpen } from './signhelp.js';
 import { envelopes as serverEnvelopes, syncInfo, onSignChange, ensureSync, stopSync, requestRefresh, patchEnvelope, signConfig, cachedConfig } from './signsync.js';
-import { REPORTS, REPORT_CATEGORIES, runReport } from './reports.js';
-import { renderBuilder, applyChange, runCustom, toCSV, newDef, saveDef, isBuilderDef } from './reportBuilder.js';
+import { REPORTS } from './reports.js';
 import { downloadOCF, toOCF } from './ocf.js';
 import { openOcfImport } from './ocfImportUi.js';
 import { openDocImport, openDocDetails } from './docImportUi.js';
@@ -40,7 +39,12 @@ import { valuationPage, handleValuationAct, handleValuationForm, onFormChange as
 import { packagesPage, handlePackagesAct, handlePackagesForm, onPackagesChange, resetPackagesUi } from './packagesUi.js';
 import { buildCatalog, resolveItems } from './packageSources.js';
 import { valuationReportHtml } from './valuationReport.js';
-import { checkGrantStrike, valuationAlerts, fmvTypeLabel, fmvDetail, recordFmv, FMV_TYPES } from './valuation.js';
+import { checkGrantStrike, valuationAlerts, fmvTypeLabel } from './valuation.js';
+import { multiplyMoney, sumMoney } from './money.js';
+import { createRegistry, liveContext } from './registry.js';
+import { appFeatures } from './features.js';
+import { consentSetup } from './governancePages.js';
+import { comp } from './compliancePages.js';
 
 const app = document.getElementById('app');
 installUi();
@@ -99,7 +103,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, consents: consentsView, consent: consentView, slips: slipsView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, voting: votingView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView };
+  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, valuation, settings, security, how, safemodel, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, ...features.pages() };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -204,28 +208,39 @@ function security() {
 // Sidebar: every page, grouped by the job it does. NAV stays the flat list of [route, label].
 const NAV_GROUPS = [
   ['Overview', [['dashboard', 'Overview']]],
-  ['Ownership', [['captable', 'Ownership table'], ['voting', 'Voting power'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity'], ['slips', 'Equity statements']]],
+  ['Ownership', [['captable', 'Ownership table'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity']]],
   ['Equity', [['issue', 'Issue equity'], ['waiting', 'Equity in waiting'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Deal room']]],
-  ['Modeling', [['safemodel', 'Model SAFEs'], ['round', 'Model a round'], ['waterfall', 'Exit payout'], ['sale', 'Sale & acceleration'], ['scenarios', 'Scenarios'], ['valuation', 'Valuation']]],
-  ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['consents', 'Consents'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
-  ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
+  ['Modeling', [['safemodel', 'Model SAFEs'], ['sale', 'Sale & acceleration'], ['valuation', 'Valuation']]],
+  ['Governance', [['decisions', 'Decisions'], ['board', 'Board of directors']]],
+  ['Documents', [['packages', 'Packages'], ['portal', 'Holder portal']]],
   ['Company', [['entity', 'Company profile'], ['settings', 'Share classes & plans'], ['setup', 'Company setup'], ['companies', 'Companies'], ['security', 'Security'], ['how', 'How it works']]],
 ];
-const NAV = NAV_GROUPS.flatMap(g => g[1]);
+// Feature modules (features.js) add their own pages, navigation entries, actions and forms.
+const features = createRegistry();
+const context = liveContext(() => ({
+  data, user, ui, app, esc, num, money, price, pct, holderName, clsName, today, query, route, go, withQuery, render,
+  keepFocus, save, addTx, sure, alert, toast, kpi, emptyState, rowMenu, asOfBar, selAttrs, splitView, protectiveNote,
+  sigCell, sigFor, sigEnvs, sigWriter, menuFor, pillOf, signSendBtn, sigMenu, signaturesSection, showHtml, download,
+  downloadRows, openDoc, drafts, DRAFT_STATUS, uploadInbox, uploadsSection,
+  portalUploadsWaiting: () => waitingUploads(portalLoaded).length > 0,
+}));
+for (const feature of appFeatures(context)) features.register(feature);
+const navGroups = features.navigation(NAV_GROUPS);
+const NAV = navGroups.flatMap(g => g[1]);
 // Detail pages light up the list page they belong to.
-const NAV_PARENT = { stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', consent: 'consents', report: 'reports', 'report-builder': 'reports', scenario: 'scenarios' };
+const NAV_PARENT = { ...features.parents(), stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', };
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '?';
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
 function shell(page, body) {
   const active = NAV_PARENT[page] || page;
   const here = NAV.find(([p]) => p === active);
-  const group = NAV_GROUPS.find(g => g[1].some(([p]) => p === active));
+  const group = navGroups.find(g => g[1].some(([p]) => p === active));
   document.title = (here ? here[1] + ' · ' : '') + 'Equity Ledger';
   const coName = data?.company?.name || '';
   const past = ui.asOf !== today();
   const dates = data ? milestoneDates(data).slice(0, 14) : [];
-  const rail = NAV_GROUPS.map(([g, items]) => `<div class="rail-group${items.some(([p]) => p === active) ? ' has-on' : ''}" data-group="${g.toLowerCase()}" role="group" aria-label="${g}">
+  const rail = navGroups.map(([g, items]) => `<div class="rail-group${items.some(([p]) => p === active) ? ' has-on' : ''}" data-group="${g.toLowerCase()}" role="group" aria-label="${g}">
       <a class="rail-ico" href="#/${items[0][0]}" title="${g}" aria-label="${g}">${ICON[g.toLowerCase()]}<span class="rail-gl">${g}</span></a>
       <div class="rail-fly"><p class="rail-flyh">${g}</p>${items.map(([p, l]) => `<a href="#/${p}" ${active === p ? 'class="on" aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</div></div>`).join('');
   const asOf = data ? `<div class="ctx-asof${past ? ' past' : ''}" title="${past ? 'Reading the past: every figure is as it stood on this day' : 'Every figure is read as of this day'}"><span>As of</span><input type="date" name="asof" data-asof value="${ui.asOf}" aria-label="As-of date">
@@ -527,7 +542,7 @@ function strataData() {
 function dashboard() {
   const st = deriveState(data, ui.asOf); const ct = capTable(data, st);
   const raised = st.certs.filter(c => data.classes.find(x => x.id === c.classId).kind === 'preferred').reduce((a, c) => a + c.shares * c.price, 0)
-    + st.safes.reduce((a, s) => a + s.amount, 0);
+    + st.safes.reduce((a, s) => sumMoney([a, s.amount]), 0);
   const lastPref = [...data.classes].filter(c => c.kind === 'preferred').sort((a, b) => (b.seniority || 0) - (a.seniority || 0))[0];
   const kinds = classKinds();
   const ns = nextSteps(data, st, { twoStepOn: twoStepStatus(user.email).enabled });
@@ -631,219 +646,6 @@ function raiseView() {
     ${mx.count && bm.p50 ? `<table><thead><tr><th>SAFE</th><th>Investor</th><th class="r">Cap</th><th class="r">Discount</th><th>Against the market</th></tr></thead><tbody>${mx.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${holderName(r.holderId)}</td><td class="r">${r.cap ? money(r.cap) : 'None'}</td><td class="r">${r.discount ? pct(r.discount, 0) : '—'}</td><td>${r.position || 'no cap'}</td></tr>`).join('')}</tbody></table>` : ''}
   </section></div>
   <section class="card scroll"><div class="row between"><h2>Funding history</h2><a href="#/rounds">All details →</a></div>${(() => { const fr = fundingRounds(data); return fr.length ? roundsTable(fr) : '<p class="muted">No financings yet.</p>'; })()}</section>`;
-}
-
-// Consents: board and shareholder written consents. Set up who takes part and reusable
-// resolution templates, draft a consent, circulate it, record each response, and see when
-// it has the approvals it needs.
-const CONSENT_TEMPLATES = {
-  board: [
-    ['Approve option grants', 'the stock option grants listed in the attached schedule are approved, at an exercise price equal to the fair market value of the common stock on the grant date.'],
-    ['Adopt a 409A valuation', 'the independent valuation of the common stock dated as shown is adopted as its fair market value for option grants until it is replaced.'],
-    ['Appoint an officer', 'the person named is appointed to the office stated, to serve at the pleasure of the board.'],
-    ['Open a bank account', 'the officers are authorized to open and operate accounts in the company\'s name with the bank named and to sign its standard resolutions.'],
-    ['Approve the annual budget', 'the operating budget for the coming fiscal year, as presented to the board, is approved.'],
-  ],
-  shareholder: [
-    ['Increase the option pool', 'the number of shares reserved under the equity incentive plan is increased by the number stated.'],
-    ['Increase authorized shares', 'an amendment to the certificate of incorporation increasing the authorized shares to the number stated is approved.'],
-    ['Elect directors', 'the persons named are elected as directors to serve until their successors are elected and qualified.'],
-    ['Approve a financing', 'the sale of preferred stock on the terms presented, and the related amendments to the certificate of incorporation, are approved.'],
-  ],
-};
-function consentSetup(body) {
-  const s = data.consentSetup || (data.consentSetup = {});
-  if (!s[body]) s[body] = { participants: body === 'board' ? data.stakeholders.filter(x => /board|director/i.test((x.relationship || '') + ' ' + (x.title || ''))).map(x => x.id) : [], templates: CONSENT_TEMPLATES[body].map(([title, text]) => ({ id: uid('ctpl'), title, text })) };
-  return s[body];
-}
-const CONSENT_STATUS = { draft: 'Draft', circulating: 'Out for approval', passed: 'Approved', failed: 'Not approved', withdrawn: 'Withdrawn' };
-const ruleLabel = (r) => r === 'unanimous' ? 'Unanimous' : r === 'majority' ? 'Majority' : `At least ${r}%`;
-function consentsView() {
-  const body = query().get('body') === 'shareholder' ? 'shareholder' : 'board';
-  const st = deriveState(data, today()); const setupB = consentSetup(body);
-  const list = (data.consents || []).filter(c => c.body === body).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
-  const rows = list.map(c => ({ c, t: consentTally(data, st, c) }));
-  const count = (s) => rows.filter(r => r.t.status === s).length;
-  const approvedSets = drafts().filter(s => s.status !== 'draft');
-  const label = body === 'board' ? 'Board' : 'Shareholder';
-  return `<div class="head"><h1>Consents</h1></div>
-  <nav class="tabs" aria-label="Consent type"><a href="#/consents" class="${body === 'board' ? 'on' : ''}">Board</a><a href="#/consents?body=shareholder" class="${body === 'shareholder' ? 'on' : ''}">Shareholder</a></nav>
-  <p class="muted">${body === 'board' ? 'Directors approve actions in writing instead of meeting. Each director has one vote; written board consents normally need every director.' : 'Stockholders approve actions in writing. Votes are the shares each holder has today (preferred counted as converted); holders of a majority of the votes outstanding can usually act without a meeting.'}</p>
-  <div class="kpis">${kpi('Drafts', count('draft'))}${kpi('Out for approval', count('circulating'))}${kpi('Approved', count('passed'))}${kpi('Not approved', count('failed'))}</div>
-  <details class="card" ${body === 'board' && !setupB.participants.length ? 'open' : ''}><summary><b>Manage ${label.toLowerCase()} consents</b> <span class="muted">${body === 'board' ? `${setupB.participants.length} director${setupB.participants.length === 1 ? '' : 's'}, ` : ''}${setupB.templates.length} templates</span></summary>
-    ${body === 'board' ? `<h2>Directors</h2><form class="stack" data-form="cs-dirs" data-body="board"><fieldset>${data.stakeholders.map(s => `<label class="check"><input type="checkbox" name="ids" value="${s.id}" ${setupB.participants.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('') || '<span class="muted">Add stakeholders first.</span>'}</fieldset><button class="btn small">Save directors</button></form>` : '<p class="muted">Every holder of voting shares takes part, weighted by shares. Mark a class as non-voting on Share classes &amp; plans to leave it out.</p>'}
-    <h2>Templates</h2><ul class="issues">${setupB.templates.map(t => `<li><b>${esc(t.title)}</b> <span class="muted">${esc(t.text)}</span> <button class="btn ghost small" data-act="cs-tpldel" data-body="${body}" data-id="${t.id}">Remove</button></li>`).join('')}</ul>
-    <form class="grid-form" data-form="cs-tpladd" data-body="${body}"><label>Title<input name="title" required></label><label>Resolution text<input name="text" required placeholder="the … is approved."></label><button class="btn small">Add template</button></form></details>
-  <section class="card"><h2>New ${label.toLowerCase()} consent</h2><form class="stack" data-form="cs-new" data-body="${body}">
-    <div class="grid-form"><label>Title<input name="title" required placeholder="e.g. Q3 option grants"></label>
-    <label>Start from a template<select data-cs-tpl data-body="${body}"><option value="">Choose…</option>${setupB.templates.map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select></label>
-    ${approvedSets.length && body === 'board' ? `<label>Or from an equity draft set<select data-cs-set><option value="">Choose…</option>${approvedSets.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>` : ''}
-    <label>Approval needed<select name="threshold"><option value="${body === 'board' ? 'unanimous' : 'majority'}">${body === 'board' ? 'Unanimous' : 'Majority of votes outstanding'}</option><option value="${body === 'board' ? 'majority' : 'unanimous'}">${body === 'board' ? 'Majority of directors' : 'Unanimous'}</option><option value="66.67">At least two thirds</option><option value="75">At least 75%</option></select></label></div>
-    <label>Resolutions <span class="muted">(one per paragraph; each starts "RESOLVED,")</span><textarea name="resolutions" rows="5" required></textarea></label>
-    <button class="btn primary">Create draft</button></form></section>
-  <section class="card scroll"><h2>${label} consents</h2>${rows.length ? `<table><thead><tr><th>Title</th><th>Created</th><th>Rule</th><th>Status</th>${body === 'board' ? '<th>Signature</th>' : ''}<th class="r">Approved</th><th></th></tr></thead><tbody>${rows.map(({ c, t }) => `<tr><td><a href="#/consent/${c.id}">${esc(c.title)}</a></td><td>${(c.created || '').slice(0, 10)}</td><td>${ruleLabel(t.rule)}</td><td><span class="tag ${t.status}">${CONSENT_STATUS[t.status]}</span></td>${body === 'board' ? `<td>${sigCell('consent', c.id, 'consent')}</td>` : ''}<td class="r">${body === 'board' ? `${t.yes} of ${t.total}` : pct(t.total ? t.yes / t.total : 0)}</td><td><a href="#/consent/${c.id}">Open</a></td></tr>`).join('')}</tbody></table>` : emptyState('Nothing awaiting a signature', 'A consent records a decision without a meeting. Start one from a template and it collects approvals here.')}</section>`;
-}
-// Board consents can be signed by the directors through SignuDoc. The consent is effective when the envelope completes;
-// the approval count above is still the ledger's own tally from the responses recorded here (nothing in the ledger changes).
-function consentSignature(c) {
-  const env = sigFor('consent', c.id, 'consent'), eff = consentEffective(forDocRef(sigEnvs(), docRef('consent', 'consent', c.id)));
-  const canSend = sigWriter() && c.circulated && !c.withdrawn && (!env || !['sent', 'draft'].includes(env.status));
-  const menu = menuFor(env);
-  return `<section class="card"><div class="head"><h2>Director signatures</h2>${pillOf(env)}${eff.effective ? ` <span class="tag ok">Effective ${esc(new Date(eff.on).toLocaleDateString('en-US', { dateStyle: 'medium' }))}</span>` : ''}</div>
-    <p class="muted">${eff.effective ? 'Every director has signed, so this consent is effective.' : env && ['sent', 'draft'].includes(env.status) ? 'Waiting for the directors to sign. The consent is effective when the last one signs.' : c.circulated ? 'Send the consent to the directors to sign electronically. It is effective when the last director signs.' : 'Send the consent for approval first, then send it for signature.'}</p>
-    <div class="row">${canSend ? signSendBtn('consent', 'consent', c.id) : ''}${menu ? rowMenu(c.title, menu) : ''}</div></section>`;
-}
-function consentView(id) {
-  const c = (data.consents || []).find(x => x.id === id); if (!c) return '<p>Consent not found. <a href="#/consents">All consents</a></p>';
-  const t = consentTally(data, deriveState(data, today()), c);
-  const board = c.body === 'board';
-  return `<div class="head"><h1>${esc(c.title)}</h1><span class="tag ${t.status}">${CONSENT_STATUS[t.status]}</span></div>
-  <p class="muted"><a href="#/consents${board ? '' : '?body=shareholder'}">‹ ${board ? 'Board' : 'Shareholder'} consents</a> · ${ruleLabel(t.rule)} approval</p>
-  <div class="kpis">${kpi('For', board ? t.yes : num(t.yes))}${kpi('Against', board ? t.no : num(t.no))}${kpi('Not yet responded', board ? t.out : num(t.out))}${kpi('Needed to approve', board ? t.needed : num(t.needed))}</div>
-  ${t.total ? `<div class="stack-bar big"><i style="width:${(t.yes / t.total * 100).toFixed(2)}%;background:var(--vz-good)" title="For"></i><i style="width:${(t.no / t.total * 100).toFixed(2)}%;background:var(--vz-bad)" title="Against"></i></div>` : `<p class="error">${board ? 'No directors are set for this consent.' : 'Nobody holds voting shares yet.'}</p>`}
-  ${board ? consentSignature(c) : ''}
-  <section class="card"><h2>Resolutions</h2>${(c.resolutions || []).map(r => `<p><b>RESOLVED,</b> ${esc(r)}</p>`).join('')}
-    <div class="row">${!c.circulated && !c.withdrawn ? `<button class="btn primary" data-act="cs-circ" data-id="${c.id}">Send for approval</button>` : ''}<button class="btn" data-act="cs-print" data-id="${c.id}">Open consent document</button>${c.circulated && !c.withdrawn && t.status === 'circulating' ? `<button class="btn" data-act="cs-withdraw" data-id="${c.id}">Withdraw</button>` : ''}${!c.circulated || c.withdrawn ? `<button class="btn danger" data-act="cs-del" data-id="${c.id}">Delete</button>` : ''}</div>
-    ${!c.circulated ? '<p class="muted">Responses can be recorded once the consent is sent for approval. Sending records today\'s date; share the consent document with each signer yourself.</p>' : ''}</section>
-  <section class="card scroll"><h2>${board ? 'Directors' : 'Stockholders'}</h2><table><thead><tr><th>Name</th>${board ? '' : '<th class="r">Votes</th><th class="r">%</th>'}<th>Response</th><th>Date</th><th></th></tr></thead><tbody>
-  ${t.voters.map(v => { const r = (c.responses || {})[v.holderId] || {}; return `<tr><td>${holderName(v.holderId)}</td>${board ? '' : `<td class="r">${num(v.weight)}</td><td class="r">${pct(v.weight / t.total)}</td>`}<td>${r.answer === 'approve' ? 'Approves' : r.answer === 'reject' ? 'Does not approve' : '<span class="muted">Waiting</span>'}</td><td>${r.date || ''}</td><td>${c.circulated && !c.withdrawn ? `<form class="row" data-form="cs-resp" data-id="${c.id}" data-holder="${v.holderId}"><input name="date" type="date" value="${r.date || today()}" aria-label="Response date"><button class="btn small" name="answer" value="approve">Approve</button><button class="btn small" name="answer" value="reject">Reject</button>${r.answer ? '<button class="btn ghost small" name="answer" value="">Clear</button>' : ''}</form>` : ''}</td></tr>`; }).join('')}</tbody></table></section>`;
-}
-
-// Equity statements: a plain statement for each person of what they hold, what has vested,
-// what it costs to exercise and what it's worth, ready to print or send.
-const slipUi = { exits: [25000000, 100000000, 500000000] };
-function slipPeople(st) {
-  const held = new Set([...st.certs.map(c => c.holderId), ...st.grants.filter(g => g.outstanding > 0).map(g => g.holderId)]);
-  return data.stakeholders.filter(s => held.has(s.id));
-}
-function slipsView() {
-  const st = deriveState(data, ui.asOf); const people = slipPeople(st);
-  const id = query().get('holder') || people.find(s => st.grants.some(g => g.holderId === s.id))?.id || people[0]?.id;
-  const es = id ? equityStatement(data, st, id, { exitValues: slipUi.exits }) : null;
-  return `<div class="head"><h1>Equity statements</h1>${asOfBar()}</div>
-  <p class="muted">A one-page statement for each person: shares and options held, what has vested, the next vesting date, the cost to exercise, and what it's worth at your latest 409A value, at the last round price and at a few sale prices. Useful for offer letters, reviews and year-end.</p>
-  ${people.length ? `<section class="card"><div class="grid-form"><label>Person<select data-slip-holder>${people.map(s => `<option value="${s.id}" ${s.id === id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label></div>
-    <form class="grid-form" data-form="slip-exits">${slipUi.exits.map((v, i) => `<label>Sale price ${i + 1}<input name="e${i}" type="number" min="0" step="1000000" value="${v}"></label>`).join('')}</form>
-    <div class="row"><button class="btn primary" data-act="slip-open" data-id="${id}">Open statement</button><button class="btn" data-act="slip-all">Open statements for the team (${people.filter(s => TEAM_RELATIONSHIPS.includes((s.relationship || '').toLowerCase())).length})</button></div></section>
-  ${es ? `<div class="kpis">${kpi('Shares held', num(es.shares))}${kpi('Options vested', num(es.options.vested))}${kpi('Options unvested', num(es.options.unvested))}${kpi('Cost to exercise vested', money(es.options.costToExercise))}${kpi('Value at 409A price', es.fmv ? money(es.value.sharesAtFmv + es.value.optionsAtFmv) : '—')}${kpi('Value at last round price', es.roundPrice ? money(es.value.sharesAtRound + es.value.optionsAtRound) : '—')}</div>
-  <section class="card scroll doc-preview">${statementBody(data, es, data.stakeholders.find(s => s.id === id)?.name || '')}</section>` : ''}` : '<p class="muted">Nobody holds shares or options yet.</p>'}`;
-}
-function openSlips(ids) {
-  const st = deriveState(data, ui.asOf);
-  const items = ids.map(id => ({ name: data.stakeholders.find(s => s.id === id)?.name || '', es: equityStatement(data, st, id, { exitValues: slipUi.exits }) }));
-  if (items.length) showHtml(equityStatementsDoc(data, items), items.length === 1 ? 'Equity statement ' + items[0].name : 'Equity statements');
-}
-
-// Scenarios: save named "what if" models (a sale, or a priced round), reopen them later
-// recomputed from the latest ledger, and compare several side by side.
-function scenariosView() {
-  const list = [...(data.scenarios || [])].sort((a, b) => (b.created || '').localeCompare(a.created || ''));
-  const type = query().get('type') === 'round' ? 'round' : 'waterfall';
-  const cmp = (query().get('compare') || '').split(',').filter(Boolean).map(id => list.find(s => s.id === id)).filter(Boolean);
-  const runs = cmp.map(s => ({ s, r: runScenario(data, s) }));
-  const ids = [...new Set(runs.flatMap(x => x.r.holders.map(h => h.holderId)))];
-  const summary = (s) => s.type === 'round' ? `${money(s.investment)} at ${money(s.preMoney)} pre-money, ${s.poolPct || 0}% pool` : `${money(s.exitValue)} sale${+s.debt ? `, ${money(s.debt)} debt` : ''}`;
-  return `<div class="head"><h1>Scenarios</h1></div>
-  <p class="muted">Save "what if" models to come back to. Each is worked out again from your latest records whenever you open it, so it stays current as you issue equity.</p>
-  <section class="card"><h2>New scenario</h2>
-  <nav class="tabs" aria-label="Scenario type"><a href="#/scenarios" class="${type === 'waterfall' ? 'on' : ''}">Sale of the company (exit payout)</a><a href="#/scenarios?type=round" class="${type === 'round' ? 'on' : ''}">Financing round</a></nav>
-  <form class="grid-form" data-form="scn-new" data-type="${type}"><label>Scenario name<input name="name" required value="${type === 'round' ? 'Series A' : 'Exit'} - ${today()}"></label>
-    ${type === 'round' ? `<label>New investment<input name="investment" type="number" min="1" value="5000000" required></label><label>Pre-money valuation<input name="preMoney" type="number" min="1" value="20000000" required></label><label>Unallocated pool after round %<input name="poolPct" type="number" min="0" max="50" step="0.1" value="10"></label><label class="check"><input type="checkbox" name="includeSafes" checked> Convert outstanding SAFEs and notes</label><label>Closing date<input name="date" type="date" value="${today()}" required></label>`
-      : `<label>Exit value (sale price)<input name="exitValue" type="number" min="0" value="50000000" required></label><label>Debt repaid first (not convertible)<input name="debt" type="number" min="0" value="0"></label><label>Projected exit date<input name="date" type="date" value="${today()}" required></label>`}
-    <button class="btn primary">Save and open</button></form></section>
-  <section class="card scroll"><h2>Saved scenarios</h2>${list.length ? `<form data-form="scn-compare"><table><thead><tr><th></th><th>Name</th><th>Type</th><th>Assumptions</th><th>Date</th><th></th></tr></thead><tbody>${list.map(s => `<tr><td><input type="checkbox" name="ids" value="${s.id}" aria-label="Compare ${esc(s.name)}" ${cmp.includes(s) ? 'checked' : ''}></td><td><a href="#/scenario/${s.id}">${esc(s.name)}</a></td><td>${s.type === 'round' ? 'Financing round' : 'Exit payout'}</td><td>${summary(s)}</td><td>${s.date}</td><td><button type="button" class="btn ghost small" data-act="scn-del" data-id="${s.id}">Delete</button></td></tr>`).join('')}</tbody></table><button class="btn small">Compare selected</button></form>` : emptyState('No scenarios saved', 'A scenario is a what-if kept apart from the ledger: a raise, a pool top-up, an exit. Create one above.')}</section>
-  ${runs.length ? `<section class="card scroll"><h2>Comparison</h2><table><thead><tr><th>Stakeholder</th>${runs.map(x => `<th class="r">${esc(x.s.name)}<br><small class="muted">${x.s.type === 'round' ? 'ownership after' : 'payout'}</small></th>`).join('')}</tr></thead><tbody>
-    ${ids.map(id => `<tr><td>${holderName(id)}</td>${runs.map(x => { const h = x.r.holders.find(y => y.holderId === id); return `<td class="r">${!h ? '—' : x.r.type === 'round' ? pct(h.after) : money(h.payout)}</td>`; }).join('')}</tr>`).join('')}
-    <tr><td><i>New investors / per common share</i></td>${runs.map(x => `<td class="r">${x.r.type === 'round' ? pct(x.r.newInvestorPct) : price(x.r.commonPer)}</td>`).join('')}</tr></tbody></table></section>` : ''}`;
-}
-function scenarioFields(type, d, f) {
-  const base = { name: (d.name || '').trim() || 'Scenario', date: d.date || today() };
-  return type === 'round'
-    ? { ...base, investment: +d.investment || 0, preMoney: +d.preMoney || 0, poolPct: +d.poolPct || 0, includeSafes: !!f.querySelector('[name="includeSafes"]')?.checked }
-    : { ...base, exitValue: +d.exitValue || 0, debt: +d.debt || 0 };
-}
-function scenarioView(id) {
-  const s = (data.scenarios || []).find(x => x.id === id); if (!s) return '<p>Scenario not found. <a href="#/scenarios">All scenarios</a></p>';
-  const r = runScenario(data, s);
-  const head = `<div class="head"><h1>${esc(s.name)}</h1><span class="tag">${s.type === 'round' ? 'Financing round' : 'Exit payout'}</span></div><p class="muted"><a href="#/scenarios">‹ All scenarios</a> · worked out from records dated up to ${r.date}</p>`;
-  const edit = s.type === 'round'
-    ? `<label>New investment<input name="investment" type="number" min="1" value="${s.investment}"></label><label>Pre-money valuation<input name="preMoney" type="number" min="1" value="${s.preMoney}"></label><label>Pool after round %<input name="poolPct" type="number" min="0" max="50" step="0.1" value="${s.poolPct || 0}"></label><label class="check"><input type="checkbox" name="includeSafes" ${s.includeSafes !== false ? 'checked' : ''}> Convert SAFEs and notes</label><label>Closing date<input name="date" type="date" value="${s.date}"></label>`
-    : `<label>Exit value<input name="exitValue" type="number" min="0" value="${s.exitValue}"></label><label>Debt repaid first<input name="debt" type="number" min="0" value="${s.debt || 0}"></label><label>Projected exit date<input name="date" type="date" value="${s.date}"></label>`;
-  const form = `<section class="card"><form class="grid-form" data-form="scn-edit" data-id="${s.id}"><label>Name<input name="name" value="${esc(s.name)}"></label>${edit}</form></section>`;
-  if (r.type === 'round') {
-    const R = r.round;
-    return head + form + `<div class="kpis">${kpi('Price per share', price(R.price))}${kpi('Post-money valuation', money(R.postMoney))}${kpi('New investor shares', num(R.newShares))}${kpi('New investors own', pct(r.newInvestorPct))}${kpi('Pool top-up', num(R.poolAdd))}${kpi('Pool after round', pct(r.poolPct))}</div>
-    <section class="card scroll"><h2>Ownership before and after</h2><table><thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">After</th><th class="r">Change</th><th class="r">Value at round price</th></tr></thead><tbody>${r.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td class="r">${pct(h.before)}</td><td class="r">${pct(h.after)}</td><td class="r">${pct(h.after - h.before)}</td><td class="r">${money(h.value)}</td></tr>`).join('')}</tbody></table>
-    <p><a href="#/round">Open the round modeller to record this round →</a></p></section>`;
-  }
-  return head + form + `<div class="kpis">${kpi('Exit value', money(r.exitValue))}${kpi('Debt repaid first', money(r.debt))}${kpi('Left for shareholders', money(r.net))}${kpi('Value per common share', price(r.commonPer))}${r.classPay.map(c => kpi(esc(c.cls.name), money(c.amount) + (c.converted ? ' (converts)' : ' (takes preference)'))).join('')}</div>
-  <section class="card scroll"><h2>Payout by stakeholder</h2><table><thead><tr><th>Stakeholder</th><th class="r">Payout</th><th class="r">Share of proceeds</th></tr></thead><tbody>${r.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td class="r">${money(h.payout)}</td><td class="r">${pct(h.share)}</td></tr>`).join('')}</tbody></table>
-  <p class="muted">Debt is paid first, then preferences by seniority, then the rest shared as converted. In-the-money options are assumed exercised. Outstanding SAFEs take the greater of their purchase amount or their as-converted share; notes are repaid with interest before any stock.</p></section>`;
-}
-
-// Reports: a library of ready-made reports by category. Customise picks the date, period and
-// columns and previews the result; Generate downloads it as a spreadsheet (CSV). Customised
-// setups can be saved as your own reports.
-const rpUi = {};
-const PCT_KEYS = new Set(['pctOutstanding', 'pctFD', 'used', 'discount', 'rate']);
-const PRICE_KEYS = new Set(['strike', 'price', 'value', 'fmv']);
-const MONEY_KEYS = new Set(['amount', 'cash', 'paid', 'spread', 'cap', 'costToExercise']);
-function fmtCell(k, v) {
-  if (v === '' || v == null) return '';
-  if (typeof v !== 'number') return esc(v);
-  if (PCT_KEYS.has(k)) return pct(v);
-  if (PRICE_KEYS.has(k)) return price(v);
-  if (MONEY_KEYS.has(k)) return money(v);
-  return num(v);
-}
-function reportOpts(id) { return rpUi[id] || (rpUi[id] = { asOf: ui.asOf, from: '', to: '', months: 12, columns: [] }); }
-function reportsView() {
-  const custom = query().get('tab') === 'custom'; const q = (query().get('search') || '').toLowerCase();
-  const allMine = data.customReports || [], mine = allMine.filter(c => !isBuilderDef(c)), built = allMine.filter(isBuilderDef);
-  const match = (t) => !q || t.toLowerCase().includes(q);
-  const card = (rp, c) => `<li><b>${esc(c ? c.name : rp.name)}</b><span class="muted">${esc(c ? `Based on ${rp.name}` : rp.blurb)}</span><span class="row"><a class="btn small" href="#/report/${rp.id}${c ? '?custom=' + c.id : ''}">Customise</a><button class="btn small primary" data-act="rp-gen" data-id="${rp.id}" data-custom="${c ? c.id : ''}">Generate</button>${c ? `<button class="btn ghost small" data-act="rp-del" data-id="${c.id}">Remove</button>` : ''}</span></li>`;
-  return `<div class="head"><h1>Reports</h1>${asOfBar()}</div>
-  <p class="muted">Ready-made reports worked out from your ledger as of the date above. Generate downloads a spreadsheet; Customise lets you pick the date, period and columns, preview, print, or save the setup as your own report.</p>
-  <nav class="tabs" aria-label="Report lists"><a href="#/reports" class="${custom ? '' : 'on'}">Ready-made (${REPORTS.length})</a><a href="#/reports?tab=custom" class="${custom ? 'on' : ''}">Your reports (${allMine.length})</a></nav>
-  <div class="row"><a class="btn primary" href="#/report-builder">New custom report</a><button class="btn" data-act="ocf-export">Export Open Cap Table (OCF)</button><button class="btn" data-act="ocf-import">Import Open Cap Table (OCF)</button></div>
-  <form class="row" data-form="rp-search"><input name="search" value="${esc(q)}" placeholder="Search reports" aria-label="Search reports"><button class="btn small">Search</button></form>
-  ${custom ? `<section class="card"><ul class="steps">${built.filter(c => match(c.name)).map(c => `<li><b>${esc(c.name)}</b><span class="muted">Custom report</span><span class="row"><a class="btn small" href="#/report-builder?custom=${c.id}">Edit</a><button class="btn small primary" data-act="bld-csv-saved" data-id="${c.id}">Download (CSV)</button><button class="btn ghost small" data-act="rp-del" data-id="${c.id}">Remove</button></span></li>`).join('')}${mine.filter(c => match(c.name)).map(c => card(REPORTS.find(r => r.id === c.base), c)).join('') || (built.length ? '' : '<li class="muted">No saved reports yet. Open a report with Customise and save the setup.</li>')}</ul></section>`
-    : REPORT_CATEGORIES.map(cat => { const list = REPORTS.filter(r => r.category === cat && (match(r.name) || match(r.blurb))); return list.length ? `<section class="card"><h2>${cat}</h2><ul class="steps">${list.map(r => card(r)).join('')}</ul></section>` : ''; }).join('')}`;
-}
-let bld = null, bldFor = null;
-function builderView() {
-  const cid = query().get('custom') || '';
-  if (bldFor !== cid || !bld) { const saved = (data.customReports || []).find(c => c.id === cid && isBuilderDef(c)); bld = saved ? structuredClone(saved) : newDef(); bldFor = cid; }
-  return `<div class="head"><h1>Report builder</h1></div><p class="muted"><a href="#/reports?tab=custom">‹ Your reports</a> · Pick a source, columns and filters; the preview updates as you go.</p>` + renderBuilder(data, bld, fmtCell);
-}
-function reportView(id) {
-  const rp = REPORTS.find(r => r.id === id); if (!rp) return '<p>Report not found. <a href="#/reports">All reports</a></p>';
-  const cid = query().get('custom'); const saved = (data.customReports || []).find(c => c.id === cid);
-  if (saved && !rpUi['loaded:' + cid]) { rpUi[id] = { ...reportOpts(id), ...saved.opts }; rpUi['loaded:' + cid] = true; }
-  const o = reportOpts(id);
-  const r = runReport(data, rp, o);
-  const chosen = new Set(r.columns.map(c => c[0]));
-  return `<div class="head"><h1>${esc(saved ? saved.name : rp.name)}</h1><span class="tag">${rp.category}</span></div>
-  <p class="muted"><a href="#/reports">‹ All reports</a> · ${esc(rp.blurb)}</p>
-  <section class="card"><form class="grid-form" data-form="rp-opts" data-id="${id}">
-    <label>As of<input name="asOf" type="date" value="${o.asOf}"></label>
-    ${rp.period ? `<label>From<input name="from" type="date" value="${o.from}"></label><label>To<input name="to" type="date" value="${o.to}"></label>` : ''}
-    ${rp.months ? `<label>Months ahead<input name="months" type="number" min="1" max="36" value="${o.months}"></label>` : ''}</form>
-    <details class="pop"><summary class="btn small">Columns (${r.columns.length} of ${r.allColumns.length})</summary><div class="pop-body">${r.allColumns.map(([k, l]) => `<label class="check"><input type="checkbox" data-rpcol="${esc(k)}" data-id="${id}" ${chosen.has(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div></details>
-    <div class="row"><button class="btn primary" data-act="rp-gen" data-id="${id}">Download (CSV)</button><button class="btn" data-act="rp-print" data-id="${id}">Print</button></div>
-    <form class="row" data-form="rp-save" data-id="${id}"><input name="name" required placeholder="Name for your report" aria-label="Report name" value="${esc(saved ? saved.name : '')}"><button class="btn small">${saved ? 'Save as new' : 'Save as my report'}</button></form></section>
-  <section class="card scroll"><h2>${num(r.rows.length)} row${r.rows.length === 1 ? '' : 's'}${r.rows.length > 200 ? ' (first 200 shown)' : ''}</h2>${r.rows.length ? `<table><thead><tr>${r.columns.map(([k, l]) => `<th class="${typeof r.rows[0][k] === 'number' ? 'r' : ''}">${esc(l)}</th>`).join('')}</tr></thead><tbody>${r.rows.slice(0, 200).map(row => `<tr>${r.columns.map(([k]) => `<td class="${typeof row[k] === 'number' ? 'r' : ''}">${fmtCell(k, row[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="muted">Nothing to report for these settings.</p>'}</section>`;
-}
-function generateReport(id, customId) {
-  const rp = REPORTS.find(r => r.id === id); if (!rp) return;
-  const c = (data.customReports || []).find(x => x.id === customId);
-  const r = runReport(data, rp, c ? { asOf: ui.asOf, ...c.opts } : reportOpts(id));
-  downloadRows(`${(c ? c.name : rp.name).replace(/[^\w-]+/g, '-').toLowerCase()}-${r.options.asOf}.csv`, r.columns.map(x => x[1]), r.rows.map(row => r.columns.map(([k]) => row[k] ?? '')));
-}
-function printReport(id) {
-  const rp = REPORTS.find(r => r.id === id); const r = runReport(data, rp, reportOpts(id));
-  showHtml(page(rp.name, `<h1>${esc(rp.name)}</h1><p class="sub">${esc(data.company.name)} · as of ${r.options.asOf}${r.options.from || r.options.to ? ` · period ${r.options.from || 'start'} to ${r.options.to || r.options.asOf}` : ''}</p>
-    <table><tr>${r.columns.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr>${r.rows.map(row => `<tr>${r.columns.map(([k]) => `<td>${fmtCell(k, row[k])}</td>`).join('')}</tr>`).join('')}</table>`), rp.name);
 }
 
 // Investor updates: compose, keep and open dated updates with numbers filled in from the records.
@@ -1047,7 +849,7 @@ function capCols() {
 function holderItems(st, id) {
   const cls = (cid) => data.classes.find(c => c.id === cid);
   return [
-    ...st.certs.filter(c => c.holderId === id).map(c => ({ date: c.date, label: c.label, cls: cls(c.classId)?.name || '', short: cls(c.classId)?.prefix || cls(c.classId)?.name || '', shares: c.shares, fd: c.shares, cash: c.shares * c.price })),
+    ...st.certs.filter(c => c.holderId === id).map(c => ({ date: c.date, label: c.label, cls: cls(c.classId)?.name || '', short: cls(c.classId)?.prefix || cls(c.classId)?.name || '', shares: c.shares, fd: c.shares, cash: multiplyMoney(c.shares, c.price) })),
     ...st.grants.filter(g => g.holderId === id && g.outstanding > 0).map(g => ({ date: g.date, label: g.label, cls: `Options (${g.optionType})`, short: 'Options', shares: 0, fd: g.outstanding, cash: 0 })),
     ...st.safes.filter(s => s.holderId === id && s.status === 'outstanding').map(s => ({ date: s.date, label: s.label, cls: s.kind === 'note' ? 'Convertible note (not in fully diluted)' : 'SAFE (not in fully diluted)', short: s.kind === 'note' ? 'Note' : 'SAFE', shares: 0, fd: 0, cash: s.amount })),
   ].sort((a, b) => a.date.localeCompare(b.date));
@@ -1102,12 +904,12 @@ function captable() {
     return `${tools}</div><section class="card scroll"><table><thead><tr><th class="exp"><button class="btn ghost small" data-act="expandall" aria-expanded="${!!(t.list.every(r => ui.expanded.has(r.holderId)) && t.list.length)}" aria-label="Expand or collapse all rows">${ICON.chev}</button></th>${sortHead(base, 'name', `Stakeholder (${ct.rows.length})`, t.ordering, '')}<th class="scale" title="Where each holding sits between 0 and 100% of fully diluted shares">Scale</th>${heads}</tr></thead><tbody>
     ${body}
     <tr class="pool-row" data-holder="__pool"><td></td><td>Available in option pool</td><td class="scale">${positionBar(startOf.__pool, ct.poolAvailable / (ct.fullyDiluted || 1), 'pool')}</td>${cells({ txs: '', classes: '', shares: null, pctOutstanding: null, fd: ct.poolAvailable, pctFD: ct.poolAvailable / (ct.fullyDiluted || 1), cash: '' })}</tr>
-    </tbody><tfoot><tr><td></td><td>Total for the company</td><td></td>${cells({ txs: totalTx, classes: '', shares: ct.outstanding, pctOutstanding: 1, fd: ct.fullyDiluted, pctFD: 1, cash: ct.rows.reduce((a, r) => a + r.cash, 0) })}</tr></tfoot></table>${pager}</section>`;
+    </tbody><tfoot><tr><td></td><td>Total for the company</td><td></td>${cells({ txs: totalTx, classes: '', shares: ct.outstanding, pctOutstanding: 1, fd: ct.fullyDiluted, pctFD: 1, cash: sumMoney(ct.rows.map(r => r.cash)) })}</tr></tfoot></table>${pager}</section>`;
   })()}
   ${view === 'class' ? `<section class="card"><h2>By share class</h2>` : '<section class="card hidden-print" hidden><h2>By share class</h2>'}<table><thead><tr><th>Class</th><th class="r">Authorized</th><th class="r">Issued</th><th class="r">Remaining</th><th class="r">Original issue price</th><th>Preference</th></tr></thead><tbody>
   ${classes.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${num(c.authorized)}</td><td class="r">${num(ct.classTotals[c.id] || 0)}</td><td class="r">${num(c.authorized - (ct.classTotals[c.id] || 0))}</td><td class="r">${price(c.issuePrice)}</td><td>${c.kind === 'preferred' ? `${c.liqPref}x, ${c.participating ? 'participating' + (c.participationCap ? ` (cap ${c.participationCap}x)` : '') : 'non-participating'}, seniority ${c.seniority}` : '—'}</td></tr>`).join('')}
   </tbody></table>${st.safes.filter(s => s.status === 'outstanding').length ? `<p class="muted">Outstanding SAFEs are not counted in fully diluted shares until they convert. See <a href="#/safes">SAFEs</a>.</p>` : ''}</section>
-  ${view === 'class' ? `<section class="card"><h2>Convertibles</h2>${st.safes.filter(s => s.status === 'outstanding').length ? safeTable(st.safes.filter(s => s.status === 'outstanding')) + `<p class="muted">Total outstanding: ${money(st.safes.filter(s => s.status === 'outstanding').reduce((a, s) => a + s.amount, 0))}</p>` : '<p class="muted">No outstanding convertibles as of this date.</p>'}</section>` : ''}`;
+  ${view === 'class' ? `<section class="card"><h2>Convertibles</h2>${st.safes.filter(s => s.status === 'outstanding').length ? safeTable(st.safes.filter(s => s.status === 'outstanding')) + `<p class="muted">Total outstanding: ${money(sumMoney(st.safes.filter(s => s.status === 'outstanding').map(s => s.amount)))}</p>` : '<p class="muted">No outstanding convertibles as of this date.</p>'}</section>` : ''}`;
 }
 
 // Issue equity: issuances are prepared as named draft sets, checked as a batch, approved,
@@ -1197,7 +999,7 @@ function draftSet(id) {
   <p class="muted"><a href="#/issue">‹ All draft sets</a> · ${opt ? 'Options' : 'Shares'} · ${s.rows.length} row${s.rows.length === 1 ? '' : 's'}${s.issuedOn ? ' · issued ' + s.issuedOn : ''}</p>
   ${rowForm}
   <section class="card scroll"><h2>Securities in this set</h2><table><thead><tr><th>Stakeholder</th><th>${opt ? 'Plan' : 'Class'}</th><th class="r">Quantity</th><th class="r">${opt ? 'Exercise price' : 'Price'}</th>${opt ? '<th>Vesting</th>' : '<th class="r">Cash paid</th>'}<th></th></tr></thead><tbody>
-  ${s.rows.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(opt ? data.pools.find(p => p.id === r.poolId)?.name || '?' : clsName(r.classId))}${r.restricted ? `<div class="muted">vests over ${r.restricted.months} months, ${r.restricted.cliffMonths}-month cliff, from ${esc(r.restricted.vestStart)}</div>` : ''}</td><td class="r">${num(r.shares)}</td><td class="r">${price(opt ? r.strike : r.price)}</td>${opt ? `<td>${r.optionType}, ${r.months} months, ${r.cliffMonths}-month cliff, from ${r.vestStart}</td>` : `<td class="r">${money(r.shares * r.price, 2)}</td>`}<td>${editable ? `<button class="btn ghost small" data-act="dr-delrow" data-id="${s.id}" data-i="${i}" aria-label="Remove row ${i + 1}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No rows yet.</td></tr>'}
+  ${s.rows.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(opt ? data.pools.find(p => p.id === r.poolId)?.name || '?' : clsName(r.classId))}${r.restricted ? `<div class="muted">vests over ${r.restricted.months} months, ${r.restricted.cliffMonths}-month cliff, from ${esc(r.restricted.vestStart)}</div>` : ''}</td><td class="r">${num(r.shares)}</td><td class="r">${price(opt ? r.strike : r.price)}</td>${opt ? `<td>${r.optionType}, ${r.months} months, ${r.cliffMonths}-month cliff, from ${r.vestStart}</td>` : `<td class="r">${money(multiplyMoney(r.shares, r.price), 2)}</td>`}<td>${editable ? `<button class="btn ghost small" data-act="dr-delrow" data-id="${s.id}" data-i="${i}" aria-label="Remove row ${i + 1}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No rows yet.</td></tr>'}
   </tbody></table></section>
   ${s.status !== 'issued' ? `<section class="card"><h2>Checks</h2>${problems.length ? `<ul class="issues">${problems.map(p => `<li class="error"><b>error</b> ${esc(p)}</li>`).join('')}</ul>` : '<p>Everything in this set checks out against authorized shares and plan availability.</p>'}</section>` : ''}
   ${impact ? `<section class="card scroll"><h2>Ownership impact (fully diluted)</h2><table><thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">After</th></tr></thead><tbody>${impact.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td class="r">${pct(h.before)}</td><td class="r">${pct(h.after)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Fully diluted shares</td><td class="r">${num(impact.fdBefore)}</td><td class="r">${num(impact.fdAfter)}</td></tr></tfoot></table></section>` : ''}
@@ -1302,7 +1104,7 @@ function certVesting(c) {
 function certTable(certs) {
   if (!certs.length) return '<p class="muted">None.</p>';
   return `<div class="scroll"><table><thead><tr><th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Cost</th><th>Issued</th><th>Source</th><th>Vesting</th><th></th></tr></thead><tbody>
-  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(c.shares * c.price, 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && effectiveLedger(data).some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
+  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(multiplyMoney(c.shares, c.price), 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && effectiveLedger(data).some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function certificates() {
@@ -1425,7 +1227,7 @@ function grant(id) {
   const doneLabel = rsu ? 'Settled' : sar ? 'Paid out' : 'Exercised';
   return `<div class="head"><h1>Grant ${esc(g.label)}</h1>${asOfBar()}</div><p class="muted">${holderName(g.holderId)} · ${esc(AWARD_LABELS[t])} · ${num(g.shares)} ${AWARD_NOUN[t]}${rsu ? '' : ' at ' + price(g.strike)} · ${terms}${g.expiresOn ? ' · expires ' + esc(g.expiresOn) : ''}</p>
   ${g.accelerated ? `<p class="note">${num(g.accelerated)} ${AWARD_NOUN[t]} vested early on ${esc(g.accelDate || '')} (${{ single_trigger: 'single trigger: sale of the company', double_trigger: 'double trigger: sale plus qualifying termination', not_assumed: 'buyer did not take over the award' }[g.accelReason] || 'acceleration'}).</p>` : ''}${g.pendingUntil ? `<p class="note">Unvested ${AWARD_NOUN[t]} are held until ${esc(g.pendingUntil)}: they vest if the company is sold before then, otherwise they return to the plan.</p>` : ''}
-  <div class="kpis">${kpi('Vested', num(g.vested))}${kpi(doneLabel, num(g.exercised))}${kpi(rsu ? 'Ready to settle' : 'Exercisable now', num(g.exercisable))}${rsu ? kpi('Given up', num(g.forfeited)) : sar ? kpi('Paid in cash', money(g.cashPaid, 2)) : kpi('Cost to exercise all', money(g.exercisable * g.strike, 2))}</div>
+  <div class="kpis">${kpi('Vested', num(g.vested))}${kpi(doneLabel, num(g.exercised))}${kpi(rsu ? 'Ready to settle' : 'Exercisable now', num(g.exercisable))}${rsu ? kpi('Given up', num(g.forfeited)) : sar ? kpi('Paid in cash', money(g.cashPaid, 2)) : kpi('Cost to exercise all', money(multiplyMoney(g.exercisable, g.strike), 2))}</div>
   <div class="grid2"><section class="card"><h2>${rsu ? 'Settle into shares' : sar ? 'Exercise and pay out' : 'Exercise'}</h2>
   ${rsu ? `<form class="stack" data-form="settle" data-id="${g.id}"><p class="muted">Vested units turn into shares at no cost to the holder.</p><label>Units to settle<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label><button class="btn primary" ${g.exercisable ? '' : 'disabled'}>Settle</button></form>`
     : `<form class="stack" data-form="exercise" data-id="${g.id}"><label>${sar ? 'Units to pay out' : 'Options to exercise'}<input name="shares" type="number" min="1" max="${g.exercisable}" value="${g.exercisable}"></label><label>Date<input name="date" type="date" value="${ui.asOf}"></label>
@@ -1737,43 +1539,6 @@ function decisionsView() {
   ${splitView('decisions', list)}`;
 }
 
-function round() {
-  const st = deriveState(data, ui.asOf); const ct = capTable(data, st);
-  const f = ui.roundForm;
-  const r = modelRound(data, st, { preMoney: +f.preMoney, investment: +f.investment, targetPoolPct: f.targetPoolPct / 100, includeSafes: f.includeSafes });
-  const before = ct.rows.map(x => ({ id: x.holderId, fd: x.fd }));
-  const after = Object.fromEntries(before.map(x => [x.id, x.fd]));
-  for (const s of r.safes) after[s.safe.holderId] = (after[s.safe.holderId] || 0) + s.shares;
-  const pr = proRataRights(data, st, r);
-  const take = f.proRataTake && pr.rows.length;
-  if (take) for (const x of pr.rows) after[x.holderId] = (after[x.holderId] || 0) + x.maxShares;
-  const leadShares = take ? pr.leadShares : r.newShares;
-  const rows = Object.keys(after).map(id => ({ id, b: before.find(x => x.id === id)?.fd || 0, a: after[id] }));
-  return `<div class="head"><h1>Model a priced round</h1></div>
-  <section class="card"><form class="grid-form" data-form="roundinput">
-    <label>Pre-money valuation<input name="preMoney" type="number" value="${f.preMoney}"></label>
-    <label>New investment<input name="investment" type="number" value="${f.investment}"></label>
-    <label>Unallocated pool after round %<input name="targetPoolPct" type="number" step="0.1" value="${f.targetPoolPct}"></label>
-    <label class="check"><input name="includeSafes" type="checkbox" ${f.includeSafes ? 'checked' : ''}> Convert outstanding SAFEs</label>
-    <label class="check"><input name="proRataTake" type="checkbox" ${f.proRataTake ? 'checked' : ''}> Pro-rata holders take their full allocation</label>
-    <label>New class name<input name="className" value="${esc(f.className)}"></label>
-    <label>Lead investor name<input name="investor" value="${esc(f.investor)}"></label>
-  </form></section>
-  <div class="kpis">${kpi('Price per share', price(r.price))}${kpi('Post-money valuation', money(r.postMoney))}${kpi('New investor shares', num(r.newShares))}${kpi('Pool top-up', num(r.poolAdd))}${kpi('SAFE conversion shares', num(r.safes.reduce((a, s) => a + s.shares, 0)))}${kpi('Post-round fully diluted', num(r.post))}</div>
-  ${r.safes.length ? `<section class="card"><h2>SAFE &amp; note conversions</h2><table><thead><tr><th>Instrument</th><th class="r">Principal</th><th class="r">Converting amount</th><th class="r">Conversion price</th><th class="r">Shares</th></tr></thead><tbody>${r.safes.map(s => `<tr><td>${esc(s.safe.label)} (${holderName(s.safe.holderId)})</td><td class="r">${money(s.safe.amount)}</td><td class="r">${money(s.amount)}</td><td class="r">${price(s.price)}</td><td class="r">${num(s.shares)}</td></tr>`).join('')}</tbody></table></section>` : ''}
-  ${pr.rows.length ? `<section class="card scroll"><h2>Pro-rata rights</h2><table><thead><tr><th>Investor</th><th>From</th><th class="r">Owned before new money</th><th class="r">Pro-rata %</th><th class="r">Can buy (shares)</th><th class="r">Can invest</th></tr></thead><tbody>
-  ${pr.rows.map(x => `<tr><td>${holderName(x.holderId)}</td><td>${esc(x.labels.join(', '))}</td><td class="r">${num(x.owned)}</td><td class="r">${pct(x.pct)}</td><td class="r">${num(x.maxShares)}</td><td class="r">${money(x.maxAmount)}</td></tr>`).join('')}</tbody>
-  <tfoot><tr><td colspan="4">Reserved for pro-rata</td><td class="r">${num(pr.totalShares)}</td><td class="r">${money(pr.totalAmount)}</td></tr><tr><td colspan="4">Left for ${esc(f.investor)}</td><td class="r">${num(pr.leadShares)}</td><td class="r">${money(pr.leadAmount)}</td></tr></tfoot></table>
-  <p class="muted">A pro-rata right lets an investor keep their stake by buying part of this round: their share of the company just before the new money, times the new shares. It comes out of the round, so the round size stays the same. ${take ? 'The table below assumes every holder takes it.' : 'Tick "Pro-rata holders take their full allocation" to see the effect below.'}</p></section>` : ''}
-  <section class="card scroll"><h2>Ownership before and after</h2><table><thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">Before %</th><th class="r">After</th><th class="r">After %</th><th class="r">Change</th></tr></thead><tbody>
-  ${rows.map(x => `<tr><td>${holderName(x.id)}</td><td class="r">${num(x.b)}</td><td class="r">${pct(x.b / ct.fullyDiluted)}</td><td class="r">${num(x.a)}</td><td class="r">${pct(x.a / r.post)}</td><td class="r">${pct(x.a / r.post - x.b / ct.fullyDiluted)}</td></tr>`).join('')}
-  <tr><td>${esc(f.investor)} (new)</td><td class="r">0</td><td class="r">0.00%</td><td class="r">${num(leadShares)}</td><td class="r">${pct(leadShares / r.post)}</td><td class="r">${pct(leadShares / r.post)}</td></tr>
-  <tr><td><i>Available pool</i></td><td class="r">${num(ct.poolAvailable)}</td><td class="r">${pct(ct.poolAvailable / ct.fullyDiluted)}</td><td class="r">${num(ct.poolAvailable + r.poolAdd)}</td><td class="r">${pct((ct.poolAvailable + r.poolAdd) / r.post)}</td><td class="r">${pct((ct.poolAvailable + r.poolAdd) / r.post - ct.poolAvailable / ct.fullyDiluted)}</td></tr>
-  </tbody></table></section>
-  ${protectiveNote(st, ['newRound', 'senior', 'charter', ...(r.poolAdd > 0 ? ['pool'] : [])])}
-  <section class="card"><p>Applying records the new share class, the investor's shares, SAFE conversions and the pool increase in the ledger, dated today.</p><button class="btn primary" data-act="applyround">Close this round</button></section>`;
-}
-
 // Financing history: each priced round (one preferred class) and each SAFE, with the
 // fully diluted count and post-money value right after the round closed.
 function financing() {
@@ -1782,13 +1547,13 @@ function financing() {
     if (!iss.length) return null;
     const close = iss[iss.length - 1].date;
     const ct = capTable(data, deriveState(data, close));
-    const cash = iss.filter(t => t.source !== 'SAFE conversion').reduce((a, t) => a + t.shares * t.price, 0);
+    const cash = sumMoney(iss.filter(t => t.source !== 'SAFE conversion').map(t => multiplyMoney(t.shares, t.price)));
     const converted = iss.filter(t => t.source === 'SAFE conversion').reduce((a, t) => a + t.shares, 0);
     return { name: c.name, date: iss[0].date, close, shares: iss.reduce((a, t) => a + t.shares, 0), converted, cash, price: c.issuePrice, investors: new Set(iss.map(t => t.holderId)).size, post: ct.fullyDiluted * c.issuePrice, fd: ct.fullyDiluted };
   }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
   const safesAll = effectiveLedger(data).filter(t => t.type === 'safe').sort((a, b) => a.date.localeCompare(b.date));
   const st = deriveState(data, '9999-12-31');
-  const total = rounds.reduce((a, r) => a + r.cash, 0) + safesAll.reduce((a, s) => a + s.amount, 0);
+  const total = sumMoney([...rounds.map(r => r.cash), ...safesAll.map(s => s.amount)]);
   return `<div class="head"><h1>Financing history</h1></div>
   <div class="kpis">${kpi('Total raised', money(total))}${kpi('Priced rounds', rounds.length)}${kpi('SAFEs', safesAll.length)}${kpi('Latest post-money', rounds.length ? money(rounds[rounds.length - 1].post) : '—')}</div>
   <section class="card scroll"><h2>Priced rounds</h2>${rounds.length ? `<table><thead><tr><th>Round</th><th>First closing</th><th>Last closing</th><th class="r">Price / share</th><th class="r">Shares issued</th><th class="r">From SAFEs</th><th class="r">Cash raised</th><th class="r">Investors</th><th class="r">Post-money (fully diluted)</th></tr></thead><tbody>
@@ -1851,135 +1616,8 @@ function safemodel() {
   <p class="muted">Each SAFE converts at the lower of its cap price and the round price less its discount. The pool is topped up before the round so it reaches the target after it. Nothing here is saved; record a SAFE on the SAFEs page once it's signed.</p>`;
 }
 
-function waterfallView() {
-  const st = deriveState(data, ui.asOf);
-  const w = waterfall(data, st, +ui.exit);
-  return `<div class="head"><h1>Exit payout</h1>${asOfBar()}</div>
-  ${protectiveNote(st, ['sale'])}
-  <section class="card"><form class="grid-form" data-form="exitinput"><label>Exit value (sale price of the company)<input name="exit" type="number" value="${ui.exit}"></label>
-  <input type="range" name="exitRange" min="0" max="500000000" step="1000000" value="${ui.exit}" aria-label="Exit value slider"></form></section>
-  <div class="kpis">${kpi('Value per common share', price(w.commonPer))}${kpi('Paid to common & options', money(w.commonPay))}${w.classPay.map(c => kpi(esc(c.cls.name), money(c.amount) + (c.converted ? ' (converts)' : ' (takes preference)'))).join('')}${w.safePay.map(x => kpi(esc(x.safe.label || 'SAFE'), money(x.amount) + (x.converted ? ' (converts)' : x.safe.kind === 'note' ? ' (repaid)' : ' (cash-out)'))).join('')}</div>
-  <section class="card scroll"><h2>Payout by stakeholder</h2><table><thead><tr><th>Stakeholder</th><th>From</th><th class="r">Payout</th><th class="r">Share of exit</th></tr></thead><tbody>
-  ${w.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td>${h.parts.map(p => esc(p.kind)).join(', ')}</td><td class="r">${money(h.total)}</td><td class="r">${pct(h.total / (+ui.exit || 1))}</td></tr>`).join('')}</tbody></table>
-  <p class="muted">Assumes every outstanding option is exercised if its exercise price is below the common value (${w.optionsInMoney} in the money), exercise cash is added to the proceeds. Each outstanding SAFE takes the greater of its purchase amount (ranking with preferred) or its as-converted share at its cap; notes are repaid with interest before any stock, or convert if that pays more.</p></section>`;
-}
-
-// Compliance & tax: 409A records, stock-based compensation expense, the ISO $100K rule,
-// Form 3921 data for ISO exercises, and a QSBS holding-period estimate.
-const comp = { volatility: 60, riskFree: 4, year: new Date().getFullYear() - 1, grossAssets: 0, cCorp: true, totalAssets: 0 };
-function compliance() {
-  const st = deriveState(data, ui.asOf);
-  const fmvs = [...(data.fmvs || [])].sort((a, b) => b.date.localeCompare(a.date));
-  const cur = fmvAt(data, ui.asOf);
-  const sbc = sbcExpense(data, st, { volatility: comp.volatility / 100, riskFree: comp.riskFree / 100 });
-  const iso = isoSplit(data, st);
-  const f3921 = form3921(data, comp.year);
-  const q = qsbsStatus(data, st, { grossAssets: comp.grossAssets, cCorp: comp.cCorp });
-  const status = !cur ? '<span class="tag warn">No 409A on record</span>' : cur.valid ? `<span class="tag issued">Current until ${cur.expires}</span>` : `<span class="tag bad">${cur.roundAfter ? 'Out of date: priced round on ' + cur.roundAfter : 'Expired ' + cur.expires}</span>`;
-  return `<div class="head"><h1>Compliance &amp; tax</h1>${asOfBar()}</div>
-  <section class="card"><h2>Common stock fair market value</h2>
-    <div class="kpis">${kpi('Current value per common share', cur ? price(cur.value) : '—')}${kpi('Valuation date', cur ? cur.date : '—')}${kpi('What it is', cur ? fmvTypeLabel(cur) : '—')}</div><p>${status}</p>
-    <p class="muted">Options must be granted at or above the fair market value in effect on the grant date, and the grant form blocks a lower price unless a reason is typed. A value is treated as current for 12 months (from the report date for an independent appraisal), or until a priced round closes. Only a value recorded as an independent appraisal is a 409A valuation; the <a href="#/valuation">Valuation workbench</a> prepares draft estimates, not 409A valuations.</p>
-    <form class="grid-form" data-form="fmv-add"><label>Valuation date<input name="date" type="date" value="${today()}" required></label><label>Value per common share<input name="value" type="number" min="0" step="0.0001" required></label><label>What kind of value is this?<select name="type" required><option value="">Choose…</option>${Object.entries(FMV_TYPES).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label><label>Appraiser <span class="muted">(independent appraisal)</span><input name="appraiser"></label><label>Report date <span class="muted">(independent appraisal)</span><input name="reportDate" type="date"></label><label>Note<input name="source" placeholder="e.g. board resolution of 2026-12-10"></label><button class="btn primary">Record value</button></form><p class="error" id="formerr"></p>
-    ${fmvs.length ? `<h2>Valuation history</h2><div class="scroll"><table><thead><tr><th>Date</th><th class="r">Value</th><th class="r">Change</th><th class="r">Last preferred price</th><th class="r">Common / preferred</th><th>What it is</th><th>Current until</th><th class="r">Grants priced on it</th><th></th></tr></thead><tbody>${fmvHistory(data, ui.asOf).reverse().map(f => `<tr><td>${f.date}${f.current ? ' <span class="tag issued">current</span>' : ''}</td><td class="r">${price(f.value)}</td><td class="r">${f.change == null ? '—' : `<span class="${f.change < 0 ? 'neg' : 'pos'}">${f.change >= 0 ? '+' : ''}${pct(f.change, 1)}</span>`}</td><td class="r">${f.prefPrice ? price(f.prefPrice) : '—'}</td><td class="r">${f.ratio == null ? '—' : pct(f.ratio, 1)}</td><td>${f.type === 'independent' ? `<span class="tag issued">409A independent appraisal</span><br><small class="muted">${esc(fmvDetail(f).replace(/; current for.*/, ''))}</small>` : esc(fmvTypeLabel(f))}${f.type ? '' : `<br><small class="muted">${esc(f.source || '')}</small>`}</td><td>${f.until}${f.endedBy ? ` <small class="muted">(${f.endedBy})</small>` : ''}</td><td class="r">${f.grants ? `${f.grants} (${num(f.grantShares)} options)${f.below ? ` <span class="tag bad">${f.below} below value</span>` : ''}${f.staleGrants ? ` <span class="tag warn">${f.staleGrants} while out of date</span>` : ''}` : '—'}</td><td><button class="btn ghost small" data-act="fmv-del" data-id="${f.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>
-    <p class="muted">Common / preferred compares the 409A value with the price investors last paid for preferred shares. Common is usually worth less because preferred has a liquidation preference and other rights; the ratio typically rises toward 100% as a company nears an exit.</p>` : ''}
-    <p class="muted">Need a fresh estimate? Use the <a href="#/valuation">Valuation workbench</a> to prepare a draft estimate and a data package for an independent appraiser.</p></section>
-  <section class="card"><h2>Stock-based compensation expense</h2>
-    <form class="grid-form" data-form="comp-input"><label>Expected volatility %<input name="volatility" type="number" min="1" max="200" value="${comp.volatility}"></label><label>Risk-free rate %<input name="riskFree" type="number" min="0" max="20" step="0.1" value="${comp.riskFree}"></label></form>
-    <p class="muted">Each grant is valued at grant with Black-Scholes (stock price = 409A value at grant, expected term = (vesting years + 10) / 2), then expensed evenly over its vesting months. Expense stops at termination and unvested expense is reversed.</p>
-    <div class="grid2"><div class="scroll"><table><thead><tr><th>Year</th><th class="r">Expense</th></tr></thead><tbody>${sbc.byYear.map(r => `<tr><td>${r.year}</td><td class="r">${money(r.amount, 0)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">No grants.</td></tr>'}</tbody></table></div>
-    <div class="scroll"><table><thead><tr><th>Grant</th><th class="r">Fair value / option</th><th class="r">Total fair value</th><th class="r">Expensed so far</th><th class="r">Still to expense</th></tr></thead><tbody>${sbc.grants.map(g => `<tr><td>${esc(g.label)} (${holderName(g.holderId)})${g.fmvMissing ? ' <span class="muted">· no 409A, used exercise price</span>' : ''}</td><td class="r">${price(g.perOption)}</td><td class="r">${money(g.fairValue, 0)}</td><td class="r">${money(g.recognised, 0)}</td><td class="r">${money(g.remaining, 0)}</td></tr>`).join('')}</tbody></table></div></div></section>
-  <section class="card scroll"><h2>ISO $100K rule</h2><p class="muted">Incentive stock options that first become exercisable for one person in one calendar year count as ISOs only up to $100,000 of value at grant, oldest grants first. The rest are treated as non-qualified options.</p>
-    <table><thead><tr><th>Grant</th><th class="r">Value per share at grant</th><th class="r">ISO shares</th><th class="r">Treated as NSO</th></tr></thead><tbody>${iso.map(r => `<tr><td>${esc(r.label)} (${holderName(r.holderId)})</td><td class="r">${price(r.valuePerShare)}</td><td class="r">${num(r.isoShares)}</td><td class="r">${num(r.nsoShares)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No ISO grants.</td></tr>'}</tbody></table></section>
-  <section class="card scroll"><h2>Form 3921 data</h2>
-    <form class="row" data-form="comp-input"><label class="asof">Tax year <input name="year" type="number" min="2000" max="2100" value="${comp.year}"></label></form>
-    <p class="muted">One record per ISO exercise in the year, with what the form asks for. Employees must receive theirs by January 31.</p>
-    <table><thead><tr><th>Employee</th><th>Grant</th><th>Grant date</th><th>Exercise date</th><th class="r">Exercise price</th><th class="r">409A value on exercise</th><th class="r">Shares</th></tr></thead><tbody>${f3921.map(r => `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.grantDate}</td><td>${r.exerciseDate}</td><td class="r">${price(r.exercisePrice)}</td><td class="r">${r.fmvOnExercise == null ? 'Missing' : price(r.fmvOnExercise)}</td><td class="r">${num(r.shares)}</td></tr>`).join('') || `<tr><td colspan="7" class="muted">No ISO exercises in ${comp.year}.</td></tr>`}</tbody></table></section>
-  <section class="card scroll"><h2>QSBS tax break (estimate)</h2>
-    <form class="grid-form" data-form="comp-input"><label>Company gross assets when shares were issued<input name="grossAssets" type="number" min="0" value="${comp.grossAssets}"></label><label class="check"><input type="checkbox" name="cCorp" ${comp.cCorp ? 'checked' : ''}> Company is a US C corporation</label></form>
-    <p class="muted">Shares bought directly from the company can exclude gains from tax after a holding period: for shares issued after July 4, 2025, 50% after 3 years, 75% after 4 and 100% after 5 (up to $15M or 10× cost); earlier shares need 5 years (up to $10M or 10× cost). The active-business test isn't checked here. This is an estimate, not tax advice.</p>
-    <table><thead><tr><th>Certificate</th><th>Holder</th><th>Issued</th><th class="r">Years held</th><th class="r">Gain excluded now</th><th>Full exclusion from</th><th class="r">Exclusion cap</th></tr></thead><tbody>${q.map(r => `<tr><td>${esc(r.label)}</td><td>${holderName(r.holderId)}</td><td>${r.date}</td><td class="r">${r.years.toFixed(1)}</td><td class="r">${r.companyOk ? pct(r.pctExcluded, 0) : 'Not eligible'}</td><td>${r.fullDate}</td><td class="r">${money(r.cap, 0)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No certificates.</td></tr>'}</tbody></table></section>
-  ${(() => {
-    const r7 = rule701(data, st, { totalAssets: comp.totalAssets }); const dft = delawareFranchiseTax(data, st, { grossAssets: comp.totalAssets });
-    return `<section class="card"><h2>Company figures for the checks below</h2><form class="grid-form" data-form="comp-input"><label>Total gross assets (latest balance sheet)<input name="totalAssets" type="number" min="0" value="${comp.totalAssets}"></label></form></section>
-    <section class="card"><h2>Rule 701 limit on employee equity</h2>
-    <p class="muted">Private companies can offer equity to employees, advisors and consultants without registering under Rule 701 if what is sold in any 12 months stays under the largest of $1 million, 15% of total assets, or 15% of the outstanding shares of the class. Options count at their total exercise price on the grant date. Above $10 million in 12 months, recipients must get financial statements and risk disclosures.</p>
-    <div class="kpis">${kpi(`Granted since ${r7.since}`, money(r7.sold))}${kpi('Dollar limit', money(r7.dollarLimit))}${kpi('Shares granted', num(r7.shares))}${kpi('15% of outstanding common', num(r7.shareLimit))}</div>
-    <p><span class="tag ${r7.withinLimit ? 'issued' : 'bad'}">${r7.withinLimit ? 'Within the Rule 701 limit' : 'Over the Rule 701 limit: talk to counsel'}</span> ${r7.disclosureNeeded ? '<span class="tag warn">Extra disclosure required (over $10M)</span>' : ''}</p></section>
-    <section class="card"><h2>Delaware franchise tax (estimate)</h2>
-    <p class="muted">Delaware's bill uses the authorized-shares method by default, which grows with every authorized share. Filing with the assumed-par-value method uses gross assets and issued shares instead and is usually far lower. Both are capped at $200,000; the annual report fee is $${dft.reportFee}. ${/delaware/i.test(data.company.state || '') ? '' : 'Your company is not marked as a Delaware corporation in settings.'}</p>
-    <div class="kpis">${kpi('Authorized shares', num(dft.authorized))}${kpi('Issued shares', num(dft.issued))}${kpi('Authorized-shares method', money(dft.byShares))}${kpi('Assumed-par-value method', dft.byPar == null ? 'Enter gross assets' : money(dft.byPar))}${kpi('Lower amount due', money(dft.due))}</div>
-    ${dft.assumedPar != null ? `<p class="muted">Assumed par = gross assets ÷ issued shares = ${price(dft.assumedPar)}; assumed par value capital ${money(dft.capital)} → $400 per $1 million or part.</p>` : ''}
-    <p class="muted">Due March 1 each year with the annual report. See <a href="#/deadlines">Deadlines</a>.</p></section>`;
-  })()}`;
-}
-
 // Documents: printable certificates, grant notices, board consents, SAFE summaries, Form 3921
 // statements and corporate records, all generated from the ledger; plus saved agreements.
-const docState = { minutesYear: new Date().getFullYear() };
-function documents() {
-  const st = deriveState(data, ui.asOf);
-  const f3921 = form3921(data, comp.year);
-  const saved = [...(data.documents || [])].sort((a, b) => (b.created || '').localeCompare(a.created || ''));
-  const btn = (kind, id, label = 'Open') => `<button class="btn small" data-act="doc" data-kind="${kind}" data-id="${id}">${label}</button>`;
-  // Latest envelope for a record, shown as a status pill in its row.
-  const sigOf = (kind, id, docId) => sigCell(kind, id, docId);
-  const withSig = (sendItems, kind, id, docId) => { const m = sigMenu(kind, id, docId); return sendItems + (m ? (sendItems ? '<div class="menu-sep"></div>' : '') + m : ''); };
-  const sendBtn = signSendBtn;
-  const inbox = uploadInbox(), waiting = waitingUploads(portalLoaded).length > 0; // files to review go to the top
-  return `<div class="head"><h1>Documents</h1>${asOfBar()}</div>
-  ${waiting ? inbox : ''}
-  <p class="muted">Every document is generated from your records when you open it, so it always matches the ledger. Each opens in a new tab ready to print or save as PDF. They're drafts for your lawyer to review.</p>
-  ${splitView('documents', `<section class="card"><h2>Company records</h2><ul class="steps">
-    <li><b>Certificate of incumbency</b><span class="muted">Officers, directors and stockholders of record as of ${ui.asOf}. Banks and counterparties often ask for this.</span><span>${btn('incumbency', '')}</span></li>
-    <li><b>Annual stockholder meeting minutes</b><span class="muted">Pre-filled with the year's equity activity for ratification.</span><form class="row" data-form="doc-minutes"><label class="asof">Year <input name="year" type="number" min="2000" max="2100" value="${docState.minutesYear}"></label><button class="btn small">Open</button></form></li>
-    <li><b>Spreadsheets</b><span class="muted">Ownership table, stakeholder list and the full transaction ledger.</span><span class="row"><button class="btn small" data-act="csv">Ownership (CSV)</button><button class="btn small" data-act="sh-csv">Stakeholders (CSV)</button><button class="btn small" data-act="ledger-csv">Ledger (CSV)</button></span></li>
-  </ul></section>
-  <section class="card scroll"><h2>Share certificates</h2>${st.certs.length ? `<table><thead><tr><th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th>Issued</th><th></th></tr></thead><tbody>${st.certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td>${c.date}</td><td>${btn('cert', c.id, 'Print certificate')}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No certificates outstanding.</p>'}</section>
-  <section class="card scroll"><h2>Option grant notices</h2>${st.grants.length ? `<table><thead><tr><th>Grant</th><th>Holder</th><th>Type</th><th class="r">Options</th><th>Granted</th><th></th></tr></thead><tbody>${st.grants.map(g => `<tr><td>${esc(g.label)}</td><td>${holderName(g.holderId)}</td><td>${esc(g.optionType)}</td><td class="r">${num(g.shares)}</td><td>${g.date}</td><td>${btn('grant', g.id, 'Grant notice')}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No grants.</p>'}</section>
-  <section class="card scroll"><h2>SAFEs &amp; notes</h2>${st.safes.length ? `<table><thead><tr><th>Instrument</th><th>Investor</th><th class="r">Amount</th><th>Status</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${st.safes.map(s => `<tr><td>${esc(s.label)}</td><td>${holderName(s.holderId)}</td><td class="r">${money(s.amount)}</td><td>${s.status}</td><td>${sigOf('safe', s.id)}</td><td>${btn('safe', s.id, 'Terms summary')} ${sendBtn('safe', s.id, s.id)} ${rowMenu(s.label, withSig(sendBtn('safe', s.id, s.id, true), 'safe', s.id))}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">None recorded.</p>'}</section>
-  <section class="card scroll"><h2>Board consents</h2>${drafts().length ? `<table><thead><tr><th>Draft set</th><th>Status</th><th class="r">Rows</th><th></th></tr></thead><tbody>${drafts().map(s => `<tr><td><a href="#/draft/${s.id}">${esc(s.name)}</a></td><td><span class="tag ${s.status}">${DRAFT_STATUS[s.status]}</span></td><td class="r">${s.rows.length}</td><td>${s.rows.length ? btn('consent', s.id, 'Board consent') : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Board consents are generated for each draft set on <a href="#/issue">Issue equity</a>.</p>'}</section>
-  <section class="card scroll"><h2>Form 3921 statements</h2>
-    <form class="row" data-form="comp-input"><label class="asof">Tax year <input name="year" type="number" min="2000" max="2100" value="${comp.year}"></label>${f3921.length ? '<button type="button" class="btn small" data-act="f3921-csv">All rows (CSV)</button>' : ''}</form>
-    ${f3921.length ? `<table><thead><tr><th>Employee</th><th>Grant</th><th>Exercised</th><th class="r">Shares</th><th></th></tr></thead><tbody>${f3921.map((r, i) => `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.exerciseDate}</td><td class="r">${num(r.shares)}</td><td>${btn('3921', i, 'Employee statement')}</td></tr>`).join('')}</tbody></table>` : `<p class="muted">No ISO exercises in ${comp.year}.</p>`}</section>
-  <section class="card scroll"><h2>Your agreements</h2>${saved.length ? `<table><thead><tr><th>Document</th><th>Template</th><th>Created</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${saved.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.title)}</td><td>${esc(TEMPLATES.find(t => t.id === d.templateId)?.name || '')}</td><td>${(d.created || '').slice(0, 10)}</td><td>${sigOf('template', d.id, d.templateId)}</td><td>${btn('saved', d.id)} ${sendBtn('template', d.templateId, d.id)} ${rowMenu(d.title, `${withSig(sendBtn('template', d.templateId, d.id, true), 'template', d.id, d.templateId)}<a class="menu-item" role="menuitem" href="#/template/${d.templateId}?doc=${d.id}">Edit terms</a><div class="menu-sep"></div><button type="button" class="menu-item danger" role="menuitem" data-act="doc-del" data-id="${d.id}">Delete</button>`)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Agreements you create from <a href="#/templates">templates</a> are kept here.</p>'}</section>
-  ${waiting ? '' : inbox}
-  ${uploadsSection()}
-  ${signaturesSection()}`)}`;
-}
-
-// Agreement templates: a catalogue by category; each fills the company and a stakeholder in.
-function templates() {
-  const cats = [...new Set(TEMPLATES.map(t => t.category))];
-  const cat = query().get('category') || '';
-  const list = TEMPLATES.filter(t => !cat || t.category === cat);
-  return `<div class="head"><h1>Agreement templates</h1><a class="btn" href="#/documents">Your documents</a></div>
-  <p class="muted">Pick a template, choose the other party from your stakeholders and set the key terms. The draft is filled in from your records and saved under Documents. Plain-language first drafts: have a lawyer review before signing.</p>
-  <nav class="tabs" aria-label="Categories"><a href="#/templates" class="${cat ? '' : 'on'}">All</a>${cats.map(c => `<a href="#/templates?category=${encodeURIComponent(c)}" class="${c === cat ? 'on' : ''}">${esc(c)}</a>`).join('')}</nav>
-  <div class="kpis">${list.map(t => `<a class="kpi tpl" href="#/template/${t.id}"><span>${esc(t.category)}</span><b>${esc(t.name)}</b><small class="muted">${esc(t.blurb)}</small></a>`).join('')}</div>
-  <p class="muted">Equity documents for what's already on record (certificates, grant notices, board consents, SAFE summaries, Form 3921) are on <a href="#/documents">Documents</a>.</p>`;
-}
-function templateView(id) {
-  const t = TEMPLATES.find(x => x.id === id); if (!t) return '<p>Template not found. <a href="#/templates">All templates</a></p>';
-  const docId = query().get('doc'); const existing = (data.documents || []).find(d => d.id === docId);
-  // ?tx= (the Prepare 83(b) button) starts the election from an issuance in the ledger
-  const prep = id === 'election83b' && (existing?.values?.txId || query().get('tx')) ? prepareElection(data, existing?.values?.txId || query().get('tx'), ui.asOf) : null;
-  if (id === 'election83b' && !existing && query().get('tx') && !prep) return '<p>An election can no longer be prepared for this issuance: its deadline has passed, or it is already recorded. <a href="#/manage?tab=83b">83(b) elections</a></p>';
-  const v = existing ? existing.values : prep ? prep.values : {};
-  const field = (f) => {
-    const val = v[f.name] ?? f.value ?? (f.type === 'date' ? today() : '');
-    if (f.type === 'party') return `<label>${esc(f.label)}<select name="${f.name}" required><option value="">Choose…</option>${data.stakeholders.map(s => `<option value="${s.id}" ${s.id === val ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`;
-    if (f.type === 'class') return `<label>${esc(f.label)}<select name="${f.name}">${data.classes.map(c => `<option value="${c.id}" ${c.id === val ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>`;
-    if (f.type === 'select') return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map(o => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
-    return `<label${prep && f.name === 'restrictions' ? ' style="grid-column: 1 / -1"' : ''}>${esc(f.label)}<input name="${f.name}" type="${f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'}" ${f.type === 'number' ? 'step="any" min="0"' : ''} value="${esc(val)}" required></label>`;
-  };
-  return `<div class="head"><h1>${esc(t.name)}</h1><span class="tag">${esc(t.category)}</span></div>
-  <p class="muted"><a href="#/templates">‹ All templates</a> · ${esc(t.blurb)}</p>
-  ${prep ? `<section class="card"><h2>Check before you create it</h2><p>${existing ? 'Compare the form with the signed agreement.' : 'Filled in from the ledger. Compare it with the signed agreement.'} Once it is mailed, the election generally can't be undone.</p><ul>${prep.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
-  <section class="card"><form class="grid-form" data-form="tpl" data-id="${t.id}" data-doc="${existing ? existing.id : ''}">${v.txId ? `<input type="hidden" name="txId" value="${esc(v.txId)}">` : ''}${t.fields.map(field).join('')}<button class="btn primary">${existing ? 'Save and open' : 'Create and open'}</button></form>
-  ${data.stakeholders.length ? '' : '<p class="muted">Add the other party on <a href="#/stakeholders">Stakeholders</a> first.</p>'}</section>`;
-}
-
 // Deadlines: filings and dates worked out from the records, plus your own reminders.
 const AGENT_TAG = { active: 'active', 'renewing soon': 'warn', lapsed: 'bad', missing: 'draft' };
 const AGENT_STATUS = { active: 'Active', 'renewing soon': 'Renews soon', lapsed: 'Lapsed', missing: 'Not set' };
@@ -2098,21 +1736,6 @@ function rightsView() {
     <p class="muted">Unsent reports also appear on <a href="#/deadlines">Deadlines</a>. Write and share the update itself on <a href="#/updates">Investor updates</a>.</p>` : `<p class="muted">${prefs.some(c => c.infoRights) ? 'No reports are due yet: the calendar starts when shares of a class with information rights are first issued.' : 'Turn on information rights for a preferred class to build the reporting calendar.'}</p>`}</section>`;
 }
 
-function deadlinesView() {
-  const st = deriveState(data, ui.asOf);
-  const list = [...deadlines(data, st, { from: ui.asOf, months: 12 }), ...valuationAlerts(data, st, { asOf: ui.asOf }).filter(a => a.kind.startsWith('material') && a.date).map(a => ({ date: a.date, title: 'Material event since the last recorded value', detail: a.text, link: 'valuation', kind: 'tax', overdue: a.date < ui.asOf }))].sort((x, y) => x.date.localeCompare(y.date));
-  const KIND = { filing: 'Filing', tax: 'Tax', finance: 'Financing', people: 'People', investor: 'Investors', task: 'Your task' };
-  const mine = [...(data.tasks || [])].sort((a, b) => a.date.localeCompare(b.date));
-  return `<div class="head"><h1>Deadlines</h1>${asOfBar()}</div>
-  <p class="muted">Worked out from your records for the 12 months after the "as of" date (and the 60 days before it): state annual reports and franchise tax, SEC Form D after each first sale, Form 3921 for ISO exercises, 409A renewals, note maturities, cliffs, exercise windows after someone leaves, and option expirations.</p>
-  <div class="kpis">${kpi('Overdue', list.filter(d => d.overdue).length)}${kpi('Next 30 days', list.filter(d => !d.overdue && d.date <= addMonths(ui.asOf, 1)).length)}${kpi('Next 12 months', list.filter(d => !d.overdue).length)}</div>
-  <section class="card scroll"><table><thead><tr><th>Due</th><th>Type</th><th>What</th><th></th></tr></thead><tbody>
-  ${list.map(d => `<tr class="${d.overdue ? '' : ''}"><td>${d.date}${d.overdue ? ' <span class="tag overdue">Overdue</span>' : ''}</td><td>${KIND[d.kind] || d.kind}</td><td><b>${esc(d.title)}</b><br><span class="muted">${esc(d.detail)}</span></td><td><a href="#/${d.link}">Open</a></td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nothing due in this window.</td></tr>'}
-  </tbody></table></section>
-  <section class="card"><h2>Your reminders</h2><form class="grid-form" data-form="task-add"><label>What<input name="title" required placeholder="e.g. Annual stockholder meeting"></label><label>Due<input name="date" type="date" value="${today()}" required></label><button class="btn primary">Add reminder</button></form>
-  ${mine.length ? `<ul class="issues">${mine.map(t => `<li>${t.date} · ${t.done ? `<s>${esc(t.title)}</s>` : esc(t.title)} <button class="btn small" data-act="task-done" data-id="${t.id}">${t.done ? 'Reopen' : 'Done'}</button> <button class="btn ghost small" data-act="task-del" data-id="${t.id}">Remove</button></li>`).join('')}</ul>` : ''}</section>`;
-}
-
 // The valuation workbench lives in valuationUi.js; this gives it the page's helpers.
 function valCtx() {
   return { data, user, asOf: ui.asOf, today, asOfBar, save, render: () => render(), toast, sure, openModal: (o) => openModal({ root: app, ...o }), closeOverlays, showHtml, downloadBytes };
@@ -2177,14 +1800,6 @@ function capabilitiesSection() {
   <div class="scroll"><table><thead><tr><th>Question it answers</th><th>Here</th><th>Notes</th></tr></thead><tbody>${CAPABILITIES.map(([q, link, s, note]) => `<tr><td>${q}</td><td><span class="tag ${s}">${L[s]}</span>${link ? ` <a href="#/${link}">Open</a>` : ''}</td><td class="muted">${note}</td></tr>`).join('')}</tbody></table></div>
   <p class="muted">${CAPABILITIES.filter(c => c[2] === 'yes').length} of ${CAPABILITIES.length} built in full.</p></section>`;
 }
-function votingView() {
-  const st = deriveState(data, ui.asOf), v = votingPower(data, st);
-  return `<div class="head"><h1>Voting power</h1>${asOfBar()}</div>
-  <p class="muted">Each common share has one vote and preferred shares vote as if converted (shares × conversion ratio). Classes marked non-voting, unexercised options and SAFEs carry no votes. Mark a class non-voting on <a href="#/consents">Consents</a>.</p>
-  <div class="kpis">${kpi('Total votes', num(v.total))}${kpi('Preferred share of the vote', pct(v.preferredPct))}${kpi('Holders needed for a majority', v.controlGroupSize || '—')}${kpi('Non-voting shares', num(v.nonVotingShares))}</div>
-  <div class="grid2"><section class="card scroll"><h2>By holder</h2><table><thead><tr><th>Holder</th><th class="r">Votes</th><th class="r">Share</th></tr></thead><tbody>${v.rows.map(r => `<tr><td>${holderName(r.holderId)}</td><td class="r">${num(r.votes)}</td><td class="r">${pct(r.pct)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nobody holds voting shares yet.</td></tr>'}</tbody></table></section>
-  <section class="card scroll"><h2>By class</h2><table><thead><tr><th>Class</th><th class="r">Votes</th><th class="r">Share</th></tr></thead><tbody>${v.byClass.map(r => `<tr><td>${clsName(r.classId)}</td><td class="r">${num(r.votes)}</td><td class="r">${pct(r.pct)}</td></tr>`).join('')}</tbody></table></section></div>`;
-}
 function how() {
   return `<div class="head"><h1>How it works</h1></div>${capabilitiesSection()}
   <section class="card prose">
@@ -2210,26 +1825,7 @@ function how() {
 function holderOptions() { return '<option value="">Choose…</option>' + data.stakeholders.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join(''); }
 
 // ---------------- Events ----------------
-// Report builder: [data-bld] controls change the working definition, then the page redraws.
-const BLD_CLICK = new Set(['col-up', 'col-down', 'f-add', 'f-del', 'csv']);
-app.addEventListener('click', (ev) => {
-  const el = ev.target.closest('[data-bld]'); if (!el || !bld || !BLD_CLICK.has(el.dataset.bld)) return;
-  ev.preventDefault();
-  const k = el.dataset.bld;
-  if (k === 'csv') { const r = runCustom(data, bld); download((bld.name || 'report') + '.csv', toCSV(r.columns, r.rows), 'text/csv'); return; }
-  bld = applyChange(bld, k, k === 'f-del' ? { i: +el.dataset.i } : { key: el.dataset.key }); render();
-});
-app.addEventListener('change', (ev) => {
-  const el = ev.target.closest('[data-bld]'); if (!el || !bld || BLD_CLICK.has(el.dataset.bld)) return;
-  const k = el.dataset.bld;
-  bld = applyChange(bld, k, k === 'col' ? { key: el.dataset.key, checked: el.checked } : { value: el.value, i: +el.dataset.i }); render();
-});
-app.addEventListener('submit', (ev) => {
-  const f = ev.target.closest('[data-form="bld-save"]'); if (!f || !bld) return;
-  ev.preventDefault(); ev.stopImmediatePropagation();
-  const name = (new FormData(f).get('name') || '').toString().trim() || 'Custom report';
-  bld = saveDef(data, bld, name); bldFor = bld.id; save(); go('reports?tab=custom');
-});
+for (const type of /** @type {const} */ (['click', 'change', 'input'])) app.addEventListener(type, ev => features.emit(type, ev));
 app.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   ev.preventDefault();
@@ -2261,6 +1857,8 @@ app.addEventListener('click', async (ev) => {
   const act = b.dataset.act;
   if (act.startsWith('pkg-') && await handlePackagesAct(act, b, pkgCtx())) return;
   if (act.startsWith('val-') && await handleValuationAct(act, b, valCtx())) return;
+  const featureAction = features.action(act);
+  if (featureAction) return featureAction(b, ev);
   if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render(); }); }
   else if (act === 'menu') { const side = document.getElementById('side'); const open = side?.classList.toggle('open'); app.querySelector('.menu')?.setAttribute('aria-expanded', String(!!open)); if (open) side.querySelector('a.on, a')?.focus(); }
   else if (act === 'dash-custom') { const hidden = new Set(data.dashboard?.hidden || []); openDrawer({ title: 'Customize the overview', root: app, sticky: true, html: `<p class="muted">Choose what the overview shows. Changes apply straight away and are saved with the company.</p><div class="stack">${DASH_WIDGETS.map(([k, l]) => `<label class="check"><input type="checkbox" data-dashw="${k}" ${hidden.has(k) ? '' : 'checked'}> ${l}</label>`).join('')}</div>` }); }
@@ -2271,7 +1869,6 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'transfer') transferDialog(b.dataset.id);
   else if (act.startsWith('sec-')) secAction(act.slice(4), b.dataset.id);
   else if (act === 'vt-del') { data.vestingTemplates = vestingTemplates(data).filter(t => t.id !== b.dataset.id); save(); render(); }
-  else if (act === 'applyround') applyRound();
   else if (act === 'export') download('company.json', JSON.stringify(exportableData(data), null, 2), 'application/json');
   else if (act === 'export-sensitive') { if (await sure('This file will include the company tax ID (EIN). Keep it somewhere private. Continue?')) download('company-with-tax-id.json', JSON.stringify(exportableData(data, { includeSensitive: true }), null, 2), 'application/json'); }
   else if (act === 'reset') { if (await sure(serverMode() ? 'Clear all data in this company? (Earlier versions stay available on the Companies page.)' : 'Delete all company data for this account?')) { try { await clearData(user.email); } catch (e) { alert(e.message); } render(); } }
@@ -2291,9 +1888,8 @@ app.addEventListener('click', async (ev) => {
   }
   else if (act === 'forgetdevice') { forgetDevice(user.email); render(); }
   else if (act === 'board-del') { if (await sure('Remove this seat?')) { data.board.seats = data.board.seats.filter(s => s.id !== b.dataset.id); save(); render(); } }
-  else if (act === 'board-sync') { consentSetup('board').participants = [...new Set((data.board?.seats || []).map(s => s.directorId).filter(Boolean))]; save(); render(); }
+  else if (act === 'board-sync') { consentSetup(context, 'board').participants = [...new Set((data.board?.seats || []).map(s => s.directorId).filter(Boolean))]; save(); render(); }
   else if (act === 'info-unsend') { if (data.company.infoSent) { delete data.company.infoSent[b.dataset.id]; save(); render(); } }
-  else if (act === 'fmv-del') { if (await sure('Remove this 409A value?')) { data.fmvs = (data.fmvs || []).filter(f => f.id !== b.dataset.id); save(); render(); } }
   else if (act.startsWith('dr-')) {
     const s = drafts().find(x => x.id === b.dataset.id); if (!s) return;
     const touch = () => { s.updated = new Date().toISOString(); save(); render(); };
@@ -2304,13 +1900,10 @@ app.addEventListener('click', async (ev) => {
   }
   else if (act === 'sh-csv') downloadRows(...STAKEHOLDER_CSV());
   else if (act === 'ledger-csv') downloadRows(...LEDGER_CSV());
-  else if (act === 'f3921-csv') downloadRows(`form3921-${comp.year}.csv`, ['Employee', 'Employee address', 'Grant', 'Grant date', 'Exercise date', 'Exercise price', 'FMV on exercise', 'Shares'], form3921(data, comp.year).map(r => { const h = data.stakeholders.find(s => s.id === r.holderId); return [h?.name, h?.address, r.grantLabel, r.grantDate, r.exerciseDate, r.exercisePrice, r.fmvOnExercise ?? '', r.shares]; }));
   else if (act === 'sh-merge') mergeInto(b.dataset.keep, b.dataset.drop);
   else if (act === 'sh-invite') { const s = data.stakeholders.find(x => x.id === b.dataset.id); if (s) { s.invitedOn = today(); save(); render(); } }
   else if (act === 'sh-del') { if (!stakeholderRefs(data, b.dataset.id) && await sure('Delete this stakeholder?')) { data.stakeholders = data.stakeholders.filter(s => s.id !== b.dataset.id); save(); go('stakeholders'); } }
   else if (act === 'doc') openDoc(b.dataset.kind, b.dataset.id);
-  else if (act === 'doc-del') { if (await sure('Delete this document?')) { data.documents = (data.documents || []).filter(d => d.id !== b.dataset.id); save(); render(); } }
-  else if (act === 'task-done') { const t = (data.tasks || []).find(x => x.id === b.dataset.id); if (t) { t.done = !t.done; save(); render(); } }
   else if (act === 'fill-doc') openFillFromDocument({ ai: user && data ? docCtx().ai : null, companyState: data?.company?.state || '' }, b.closest('form'), b.dataset.kind === 'agent' ? 'agent' : 'company');
   else if (act === 'copy-val') { navigator.clipboard?.writeText(b.dataset.v); toast('Copied to the clipboard.'); }
   else if (act === 'mfn-apply') {
@@ -2357,7 +1950,6 @@ app.addEventListener('click', async (ev) => {
     o.status = next; o[next + 'On'] = today(); save(); render();
   }
   else if (act === 'filing-del') { data.company.filings = (data.company.filings || []).filter(x => x.id !== b.dataset.id); save(); render(); }
-  else if (act === 'task-del') { data.tasks = (data.tasks || []).filter(x => x.id !== b.dataset.id); save(); render(); }
   else if (act === 'delview') { data.savedViews = (data.savedViews || []).filter(v => v.id !== b.dataset.id); save(); render(); }
   else if (act === 'setup-discard') { setupUi.parsed = null; render(); }
   else if (act === 'setup-apply') {
@@ -2385,26 +1977,10 @@ app.addEventListener('click', async (ev) => {
     u.sentOn = today(); save();
   }
   else if (act === 'upd-del') { if (await sure('Delete this update?')) { data.updates = (data.updates || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
-  else if (act.startsWith('cs-')) {
-    const c = (data.consents || []).find(x => x.id === b.dataset.id);
-    if (act === 'cs-tpldel') { const s = consentSetup(b.dataset.body); s.templates = s.templates.filter(t => t.id !== b.dataset.id); save(); render(); }
-    else if (!c) return;
-    else if (act === 'cs-circ') { c.circulated = today(); save(); render(); }
-    else if (act === 'cs-withdraw') { if (await sure('Withdraw this consent? Responses are kept on record.')) { c.withdrawn = today(); save(); render(); } }
-    else if (act === 'cs-del') { if (await sure('Delete this consent?')) { data.consents = data.consents.filter(x => x !== c); save(); go('consents' + (c.body === 'board' ? '' : '?body=shareholder')); } }
-    else if (act === 'cs-print') showHtml(writtenConsentDoc(data, c, consentTally(data, deriveState(data, today()), c), id => data.stakeholders.find(s => s.id === id)?.name || 'Unknown'), c.title);
-  }
   else if (act === 'cls-vote') { const k = data.classes.find(x => x.id === b.dataset.id); if (k) { k.voting = k.voting === false ? undefined : false; save(); render(); } }
-  else if (act === 'scn-del') { if (await sure('Delete this scenario?')) { data.scenarios = (data.scenarios || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
-  else if (act === 'rp-gen') generateReport(b.dataset.id, b.dataset.custom);
-  else if (act === 'rp-print') printReport(b.dataset.id);
   else if (act === 'sale-clear') { salePrev.terminations = []; render(); }
   else if (act === 'ocf-export') downloadOCF(data, { asOf: ui.asOf });
   else if (act === 'ocf-import') startOcfImport();
-  else if (act === 'bld-csv-saved') { const c = (data.customReports || []).find(x => x.id === b.dataset.id); if (c) { const r = runCustom(data, c); download((c.name || 'report') + '.csv', toCSV(r.columns, r.rows), 'text/csv'); } }
-  else if (act === 'rp-del') { data.customReports = (data.customReports || []).filter(x => x.id !== b.dataset.id); save(); render(); }
-  else if (act === 'slip-open') openSlips([b.dataset.id]);
-  else if (act === 'slip-all') { const st = deriveState(data, ui.asOf); openSlips(slipPeople(st).filter(s => TEAM_RELATIONSHIPS.includes((s.relationship || '').toLowerCase())).map(s => s.id)); }
 });
 app.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-pkgsel]') || ev.target.closest('form[data-form="pkg-filter"]') || ev.target.matches('form[data-form="pkg"] [name="includeEin"]')) { const pc = onPackagesChange(pkgCtx(), ev.target); if (pc === 'render') keepFocus(render); return; }
@@ -2414,11 +1990,6 @@ app.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-sm-holder]')) { ui.safeModel.holderId = ev.target.value; render(); }
   if (ev.target.matches('[data-sm-existing]')) { ui.safeModel.terms.includeSafes = ev.target.checked; render(); }
   if (ev.target.closest('form')?.dataset.form === 'sm-terms') { const d = Object.fromEntries(new FormData(ev.target.closest('form'))); Object.assign(ui.safeModel.terms, { investment: +d.investment, preMoney: +d.preMoney, targetPoolPct: +d.targetPoolPct }); ui.safeModel.custom = true; keepFocus(render); }
-  if (ev.target.closest('form')?.dataset.form === 'comp-input') {
-    const t = ev.target;
-    if (t.name === 'cCorp') comp.cCorp = t.checked; else if (t.name in comp) comp[t.name] = +t.value;
-    keepFocus(render);
-  }
   if (ev.target.matches('[data-vt-pick]')) {
     const t = vestingTemplates(data).find(x => x.id === ev.target.value); const f = ev.target.closest('form');
     if (t) { const a = applyVestingTemplate(t); f.querySelector('[name="months"]').value = a.months; f.querySelector('[name="cliffMonths"]').value = a.cliffMonths; f.querySelector('[name="every"]').value = a.every; f.querySelector('[name="acceleration"]').value = a.acceleration; }
@@ -2432,30 +2003,6 @@ app.addEventListener('change', (ev) => {
     const chosen = [...app.querySelectorAll('[data-capcol]')].filter(x => x.checked).map(x => x.dataset.capcol);
     location.hash = withQuery(route()[0], { cols: (chosen.length ? chosen : DEFAULT_CAP_COLS).join(',') });
   }
-  if (ev.target.matches('[data-cs-tpl]') && ev.target.value) {
-    const t = consentSetup(ev.target.dataset.body).templates.find(x => x.id === ev.target.value); const f = ev.target.closest('form');
-    if (t) { const ta = f.querySelector('[name="resolutions"]'); ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + t.text; const ti = f.querySelector('[name="title"]'); if (!ti.value) ti.value = t.title; }
-    ev.target.value = '';
-  }
-  if (ev.target.matches('[data-cs-set]') && ev.target.value) {
-    const s = drafts().find(x => x.id === ev.target.value); const f = ev.target.closest('form');
-    if (s) {
-      const total = s.rows.reduce((a, r) => a + r.shares, 0);
-      const lines = s.rows.map(r => `${data.stakeholders.find(h => h.id === r.holderId)?.name || 'Unknown'}: ${num(r.shares)} ${s.kind === 'options' ? `${r.optionType || ''} options at ${price(r.strike)} per share` : `shares at ${price(r.price)} per share`}`).join('; ');
-      const ta = f.querySelector('[name="resolutions"]');
-      ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + `the ${s.kind === 'options' ? 'grant of stock options' : 'issuance of shares'} described in "${s.name}" (${s.rows.length} recipient${s.rows.length === 1 ? '' : 's'}, ${num(total)} shares in total) is approved: ${lines}.`;
-      const ti = f.querySelector('[name="title"]'); if (!ti.value) ti.value = s.name;
-    }
-    ev.target.value = '';
-  }
-  if (ev.target.closest('form')?.dataset.form === 'scn-edit') {
-    const f = ev.target.closest('form'); const s = (data.scenarios || []).find(x => x.id === f.dataset.id);
-    if (s) { const d = Object.fromEntries(new FormData(f)); Object.assign(s, scenarioFields(s.type, d, f)); save(); keepFocus(render); }
-  }
-  if (ev.target.matches('[data-rpcol]')) { const o = reportOpts(ev.target.dataset.id); o.columns = [...app.querySelectorAll('[data-rpcol]')].filter(x => x.checked).map(x => x.dataset.rpcol); render(); app.querySelector('details.pop')?.setAttribute('open', ''); }
-  if (ev.target.closest('form')?.dataset.form === 'rp-opts') { const f = ev.target.closest('form'); const d = Object.fromEntries(new FormData(f)); Object.assign(reportOpts(f.dataset.id), { asOf: d.asOf || today(), from: d.from || '', to: d.to || '', months: +d.months || 12 }); keepFocus(render); }
-  if (ev.target.matches('[data-slip-holder]')) location.hash = withQuery('slips', { holder: ev.target.value });
-  if (ev.target.closest('form')?.dataset.form === 'slip-exits') { const d = new FormData(ev.target.closest('form')); slipUi.exits = slipUi.exits.map((v, i) => Math.max(0, +d.get('e' + i) || 0)); keepFocus(render); }
   if (ev.target.matches('[data-dashw]')) {
     const hidden = new Set(data.dashboard?.hidden || []); ev.target.checked ? hidden.delete(ev.target.dataset.dashw) : hidden.add(ev.target.dataset.dashw);
     data.dashboard = { ...(data.dashboard || {}), hidden: [...hidden] }; save(); render();
@@ -2474,12 +2021,7 @@ app.addEventListener('change', (ev) => {
     })).catch(e => alert(e.message));
   }
   const f = ev.target.closest('form');
-  if (f?.dataset.form === 'roundinput') { const d = new FormData(f); Object.assign(ui.roundForm, Object.fromEntries(d)); ui.roundForm.includeSafes = d.has('includeSafes'); ui.roundForm.proRataTake = d.has('proRataTake'); keepFocus(render); }
-  if (f?.dataset.form === 'exitinput') { ui.exit = +ev.target.value; keepFocus(render); }
   if (f?.dataset.form === 'val-inputs') { valuationFormChange(valCtx(), f); keepFocus(render); }
-});
-app.addEventListener('input', (ev) => {
-  if (ev.target.name === 'exitRange') { ui.exit = +ev.target.value; keepFocus(render); }
 });
 function keepFocus(fn) {
   const a = document.activeElement; const name = a?.name; const isRange = a?.type === 'range';
@@ -2488,7 +2030,7 @@ function keepFocus(fn) {
 }
 
 // What the confirmation toast says after a form is saved; anything not listed says "Saved."
-const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', terminate: 'Termination recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', 'task-add': 'Reminder added.', 'fmv-add': 'Value recorded.', saveview: 'View saved.' };
+const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', terminate: 'Termination recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
 const QUIET_FORMS = new Set(['sm-add', 'setup-parse']);
 app.addEventListener('submit', async (ev) => {
   const f = ev.target; const kind = f.dataset.form; if (!kind) return;
@@ -2496,6 +2038,8 @@ app.addEventListener('submit', async (ev) => {
   const d = Object.fromEntries(new FormData(f));
   const err = (m) => { const e = f.closest('.overlay')?.querySelector('[data-formerr]') || app.querySelector('#formerr'); if (e) { e.textContent = m; e.scrollIntoView({ block: 'nearest' }); } else alert(m); };
   if (kind === 'val-inputs') return; // the valuation inputs recalculate as they change
+  const submit = features.form(kind);
+  if (submit) { if (submit({ fields: d, form: f, error: err, event: ev }) !== false) formSaved(kind); return; }
   if (handlePackagesForm(kind, d, f, pkgCtx(), err)) return;
   if (handleValuationForm(kind, d, f, valCtx(), err)) return;
   switch (kind) {
@@ -2537,39 +2081,8 @@ app.addEventListener('submit', async (ev) => {
       }
       save(); break;
     }
-    case 'doc-minutes': docState.minutesYear = +d.year; openDoc('minutes', d.year); return;
-    case 'tpl': {
-      const t = TEMPLATES.find(x => x.id === f.dataset.id); if (!t) return;
-      const docs = data.documents || (data.documents = []);
-      const partyName = data.stakeholders.find(s => s.id === d.party)?.name;
-      let doc = docs.find(x => x.id === f.dataset.doc);
-      if (doc) Object.assign(doc, { values: d, title: t.name + (partyName ? ' · ' + partyName : ''), updated: new Date().toISOString() });
-      else { doc = { id: uid('doc'), templateId: t.id, title: t.name + (partyName ? ' · ' + partyName : ''), values: d, created: new Date().toISOString() }; docs.push(doc); }
-      save(); showHtml(renderTemplate(data, t, d), doc.title); go(d.txId ? 'manage?tab=83b' : 'documents'); return;
-    }
     case 'saveview': { const q = query(); q.set('cols', capCols().join(',')); (data.savedViews || (data.savedViews = [])).push({ id: uid('view'), page: route()[0], name: d.name.trim(), query: q.toString() }); save(); break; }
     case 'raise-in': return;
-    case 'slip-exits': return;
-    case 'rp-opts': return;
-    case 'scn-edit': return;
-    case 'scn-new': { const s = { id: uid('scn'), type: f.dataset.type, created: new Date().toISOString(), ...scenarioFields(f.dataset.type, d, f) }; (data.scenarios || (data.scenarios = [])).push(s); save(); go('scenario/' + s.id); return; }
-    case 'scn-compare': { const ids = new FormData(f).getAll('ids'); location.hash = withQuery('scenarios', { compare: ids.join(',') }); return; }
-    case 'rp-search': location.hash = withQuery('reports', { search: d.search.trim() }); return;
-    case 'rp-save': { const o = reportOpts(f.dataset.id); const c = { id: uid('rep'), base: f.dataset.id, name: d.name.trim(), opts: { from: o.from, to: o.to, months: o.months, columns: [...o.columns] } }; (data.customReports || (data.customReports = [])).push(c); save(); go('reports?tab=custom'); return; }
-    case 'cs-dirs': consentSetup('board').participants = new FormData(f).getAll('ids'); save(); break;
-    case 'cs-tpladd': consentSetup(f.dataset.body).templates.push({ id: uid('ctpl'), title: d.title.trim(), text: d.text.trim() }); save(); break;
-    case 'cs-new': {
-      const body = f.dataset.body; const resolutions = d.resolutions.split(/\n\s*\n|\r?\n/).map(x => x.trim().replace(/^RESOLVED,\s*/i, '')).filter(Boolean);
-      if (body === 'board' && !consentSetup('board').participants.length) return alert('Choose the directors under "Manage board consents" first.');
-      const c = { id: uid('cons'), body, title: d.title.trim(), resolutions, threshold: d.threshold, participants: body === 'board' ? [...consentSetup('board').participants] : [], responses: {}, created: new Date().toISOString() };
-      (data.consents || (data.consents = [])).push(c); save(); go('consent/' + c.id); return;
-    }
-    case 'cs-resp': {
-      const c = (data.consents || []).find(x => x.id === f.dataset.id); if (!c || !c.circulated || c.withdrawn) return;
-      const answer = ev.submitter?.value || '';
-      if (answer) c.responses[f.dataset.holder] = { answer, date: d.date || today() }; else delete c.responses[f.dataset.holder];
-      save(); break;
-    }
     case 'bench': data.benchmarks = { source: d.source.trim(), p25: +d.p25 || 0, p50: +d.p50 || 0, p75: +d.p75 || 0 }; save(); break;
     case 'upd': {
       const rec = { subject: d.subject.trim(), date: d.date, highlights: d.highlights.trim(), lowlights: d.lowlights.trim(), asks: d.asks.trim(), metrics: 'metrics' in d, recipients: new FormData(f).getAll('recipients') };
@@ -2607,7 +2120,6 @@ app.addEventListener('submit', async (ev) => {
     case 'entity': Object.assign(data.company, { name: d.name.trim(), entityType: d.entityType, state: d.state.trim(), fileNumber: d.fileNumber.trim(), incorporated: d.incorporated, ein: d.ein.trim(), representative: d.representative.trim(), phone: d.phone.trim(), address: d.address.trim() }); save(); go('entity'); return;
     case 'agent': data.company.agent = { name: d.name.trim(), address: d.address.trim(), through: d.through || '' }; save(); go('entity'); return;
     case 'filing': { const fl = data.company.filings || (data.company.filings = []); const y = +d.year; const i = fl.findIndex(x => +x.year === y); const rec = { id: i >= 0 ? fl[i].id : uid('fil'), year: y, filedOn: d.filedOn, amount: +d.amount || 0 }; if (i >= 0) fl[i] = rec; else fl.push(rec); fl.sort((x, z) => x.year - z.year); save(); break; }
-    case 'task-add':(data.tasks || (data.tasks = [])).push({ id: uid('task'), title: d.title.trim(), date: d.date, done: false }); save(); break;
     case 'issue': {
       if (!d.holderId) return err('Choose a stakeholder.');
       const st = deriveState(data, '9999-12-31'); const cls = data.classes.find(c => c.id === d.classId);
@@ -2710,8 +2222,6 @@ app.addEventListener('submit', async (ev) => {
       addTx({ type: 'safe', kind: note ? 'note' : 'safe', date: d.date, holderId: d.holderId, amount: +d.amount, cap: +d.cap || 0, discount: (+d.discount || 0) / 100, rate: note ? (+d.rate || 0) / 100 : 0, maturity: note ? d.maturity || '' : '', label: prefix + n, proRata: !!d.proRata, mfn: !!d.mfn });
       break;
     }
-    case 'comp-input': return;
-    case 'fmv-add': try { recordFmv(data, { type: d.type, value: d.value, date: d.date, appraiser: d.appraiser, reportDate: d.reportDate, note: d.source, id: uid('fmv'), by: user.email, recordedAt: new Date().toISOString() }); } catch (e) { return err(e.message); } save(); break;
     case 'wait-save': {
       const p = { holderId: d.holderId, form: d.form === 'shares' ? 'shares' : 'options', shares: +d.shares, agreedOn: d.agreedOn, waitMonths: +d.waitMonths, months: +d.months, cliffMonths: +d.cliffMonths, every: 1, agreement: (d.agreement || '').trim(), note: (d.note || '').trim() };
       if (p.form === 'shares') p.classId = d.classId; else p.poolId = d.poolId;
@@ -2757,40 +2267,17 @@ app.addEventListener('submit', async (ev) => {
     case 'transfer': addTx({ type: 'transfer', date: d.date, certId: f.dataset.id, toHolderId: d.toHolderId, shares: +d.shares }); break;
     default: return;
   }
-  render();
-  if (!QUIET_FORMS.has(kind)) toast(SAVED[kind] || 'Saved.');
+  formSaved(kind);
 });
+function formSaved(kind) {
+  render();
+  if (!QUIET_FORMS.has(kind)) toast(SAVED[kind] || features.savedText(kind) || 'Saved.');
+}
 
 function transferDialog(certId) {
   const c = deriveState(data, '9999-12-31').certs.find(x => x.id === certId);
   if (!c) return;
   showDialog(`<section class="card"><h2>Transfer from ${esc(c.label)}</h2><form class="grid-form" data-form="transfer" data-id="${c.id}"><p class="muted">${holderName(c.holderId)} holds ${num(c.shares)} shares on this certificate. Moving part of them issues a balance certificate for the rest.</p><label>To<select name="toHolderId" required>${holderOptions()}</select></label><label>Shares (max ${num(c.shares)})<input name="shares" type="number" min="1" max="${c.shares}" value="${c.shares}"></label><label>Date<input name="date" type="date" value="${today()}"></label><button class="btn primary">Transfer</button></form></section>`);
-}
-
-async function applyRound() {
-  const st = deriveState(data, ui.asOf); const f = ui.roundForm;
-  const r = modelRound(data, st, { preMoney: +f.preMoney, investment: +f.investment, targetPoolPct: f.targetPoolPct / 100, includeSafes: f.includeSafes });
-  if (!await sure(`Close the round at ${price(r.price)} per share?`)) return;
-  const sen = Math.max(0, ...data.classes.map(c => c.seniority || 0)) + 1;
-  const shares = r.newShares + r.safes.reduce((a, s) => a + s.shares, 0);
-  const cls = { id: uid('cls'), name: f.className, kind: 'preferred', authorized: shares, issuePrice: +r.price.toFixed(6), liqPref: 1, participating: false, participationCap: 0, seniority: sen, conversionRatio: 1 };
-  data.classes.push(cls);
-  let inv = data.stakeholders.find(s => s.name === f.investor);
-  if (!inv) { inv = { id: uid('sh'), name: f.investor, type: 'entity', relationship: 'investor', email: '' }; data.stakeholders.push(inv); }
-  const date = today();
-  if (r.poolAdd > 0) addTx({ type: 'pool', date, poolId: data.pools[0].id, shares: r.poolAdd, note: f.className + ' pool top-up' });
-  for (const s of r.safes.filter(x => x.shares > 0)) {
-    addTx({ type: 'issue', date, holderId: s.safe.holderId, classId: cls.id, shares: s.shares, price: +s.price.toFixed(6), source: 'SAFE conversion' });
-    addTx({ type: 'safe_convert', date, safeId: s.safe.id, shares: s.shares });
-  }
-  const pr = proRataRights(data, st, r);
-  const take = f.proRataTake && pr.rows.length;
-  if (take) for (const x of pr.rows) if (x.maxShares > 0) addTx({ type: 'issue', date, holderId: x.holderId, classId: cls.id, shares: x.maxShares, price: +r.price.toFixed(6), note: f.className + ' (pro-rata)' });
-  const leadShares = take ? pr.leadShares : r.newShares;
-  const lead = { type: 'issue', date, holderId: inv.id, classId: cls.id, shares: leadShares };
-  if (leadShares > 0) addTx({ ...lead, price: +r.price.toFixed(6), note: f.className });
-  ui.asOf = today();
-  go('captable');
 }
 
 // The three spreadsheets under Documents, as text: also what a package puts in its zip.
@@ -2877,7 +2364,7 @@ function genHtml(kind, id) {
   else if (kind === 'safe') { const s = st.safes.find(x => x.id === id); if (s) return pack(convertibleDoc(data, s), s.label); }
   else if (kind === 'consent') {
     const s = drafts().find(x => x.id === id); if (!s) return;
-    const describe = (r) => s.kind === 'options' ? `${r.optionType}, ${r.months} months vesting${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}, from ${r.vestStart}; ${data.pools.find(p => p.id === r.poolId)?.name || ''}` : `${data.classes.find(c => c.id === r.classId)?.name || ''}, ${money(r.shares * r.price, 2)} paid`;
+    const describe = (r) => s.kind === 'options' ? `${r.optionType}, ${r.months} months vesting${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}, from ${r.vestStart}; ${data.pools.find(p => p.id === r.poolId)?.name || ''}` : `${data.classes.find(c => c.id === r.classId)?.name || ''}, ${money(multiplyMoney(r.shares, r.price), 2)} paid`;
     return pack(boardConsentDoc(data, s, describe), s.name);
   }
   else if (kind === '3921') { const r = form3921(data, comp.year)[+id]; if (r) return pack(form3921Doc(data, r, data.stakeholders.find(s => s.id === r.holderId)), 'form-3921'); }
@@ -3067,10 +2554,11 @@ function paletteItems() {
     act('Customize the overview', () => { go('dashboard'); setTimeout(() => app.querySelector('[data-act="dash-custom"]')?.click(), 80); }, { keywords: 'widgets dashboard' }),
     act('Sign out', () => app.querySelector('[data-act="signout"]')?.click(), { keywords: 'log out' }),
   ];
-  for (const [g, pages] of NAV_GROUPS) for (const [p, l] of pages) items.push({ title: l, group: 'Go to', hint: g, keys: GO_KEYS[p] ? 'G ' + GO_KEYS[p].toUpperCase() : '', idle: ['captable', 'documents', 'ledger'].includes(p), run: () => go(p) });
+  for (const [g, pages] of navGroups) for (const [p, l] of pages) items.push({ title: l, group: 'Go to', hint: g, keys: GO_KEYS[p] ? 'G ' + GO_KEYS[p].toUpperCase() : '', idle: ['captable', 'documents', 'ledger'].includes(p), run: () => go(p) });
   for (const sh of data.stakeholders) { const r = ct.rows.find(x => x.holderId === sh.id); items.push({ title: sh.name, group: 'Stakeholders', hint: [sh.relationship, r ? pct(r.pctFD) + ' fully diluted' : ''].filter(Boolean).join(' · '), keywords: `${sh.email || ''} ${sh.jobTitle || ''}`, run: () => go('stakeholder/' + sh.id) }); }
   for (const g of st.grants) items.push({ title: `Grant ${g.label}`, group: 'Grants', hint: `${rawName(g.holderId)} · ${num(g.outstanding)} outstanding`, keywords: rawName(g.holderId), run: () => go('grant/' + g.id) });
   for (const r of REPORTS) items.push({ title: r.name, group: 'Reports', hint: r.category, run: () => go('report/' + r.id) });
+  items.push(...features.commands());
   for (const t of TEMPLATES) items.push({ title: t.name, group: 'Agreement templates', hint: t.category, run: () => go('template/' + t.id) });
   for (const m of milestoneDates(data).slice(0, 30)) items.push({ title: `As of ${m.date}`, group: 'Key dates', hint: m.label, keywords: 'date history ' + m.label, run: () => setAsOf(m.date) });
   return items;

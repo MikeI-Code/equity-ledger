@@ -1,11 +1,24 @@
+// @ts-check
 // "Keep my version" after someone else saved first. The ledger is append-only, so their entries are never replaced:
 // the entries I added go on top of theirs. Everything else is a three-way merge (what I changed wins).
 import { canonical } from './ledgerCheck.js';
 
+/** @typedef {import('./types.js').RawData} Data */
+/** @typedef {import('./types.js').RawEntry} Entry */
+
+/**
+ * @param {unknown} v
+ * @returns {v is Record<string, any>}
+ */
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const same = (a, b) => canonical(a) === canonical(b);
+const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => canonical(a) === canonical(b);
+/**
+ * @param {unknown} v
+ * @returns {v is Entry[]}
+ */
 const hasIds = (v) => Array.isArray(v) && v.every((x) => isObject(x) && x.id !== undefined);
 
+/** @type {(base: Entry[], mine: Entry[], theirs: Entry[]) => Entry[]} */
 function mergeRecords(base, mine, theirs) {
   const before = new Map(base.map((r) => [r.id, r]));
   const myNow = new Map(mine.map((r) => [r.id, r]));
@@ -22,19 +35,21 @@ function mergeRecords(base, mine, theirs) {
   return out;
 }
 
+/** @type {(base: any, mine: any, theirs: any) => any} */
 function merge(base, mine, theirs) {
   if (same(mine, base)) return theirs;
   if (same(theirs, base)) return mine;
   if (hasIds(mine) && hasIds(theirs)) return mergeRecords(hasIds(base) ? base : [], mine, theirs);
   if (isObject(mine) && isObject(theirs)) {
     const keys = new Set([...Object.keys(theirs), ...Object.keys(mine)]);
-    const merged = [...keys].map((k) => [k, merge(base?.[k], mine[k], theirs[k])]);
+    const merged = [...keys].map((k) => /** @type {[string, any]} */ ([k, merge(base?.[k], mine[k], theirs[k])]));
     return Object.fromEntries(merged.filter(([, v]) => v !== undefined));
   }
   return mine;
 }
 
 /** Grants and SAFEs store their number (ES-3). Two people can pick the same one, so my unsaved one moves up. */
+/** @type {(entry: Entry, used: Set<string>) => Entry} */
 function relabel(entry, used) {
   const parts = typeof entry.label === 'string' && entry.label.match(/^(.*?)(\d+)$/);
   if (!parts || !used.has(entry.label)) {
@@ -49,16 +64,17 @@ function relabel(entry, used) {
 
 /**
  * My unsaved changes, put on top of the version saved elsewhere.
- * @param {object|null} base the version I started from
- * @param {object|null} mine my copy
- * @param {object|null} theirs what is saved now
- * @returns {object|null}
+ * @param {Data|null} base the version I started from
+ * @param {Data|null} mine my copy
+ * @param {Data|null} theirs what is saved now
+ * @returns {Data|null}
  */
 export function rebase(base, mine, theirs) {
   if (!theirs || !mine) return mine || theirs;
-  const known = new Set([...(base?.ledger || []), ...(theirs.ledger || [])].map((e) => e.id));
-  const used = new Set((theirs.ledger || []).map((e) => e.label).filter(Boolean));
-  const added = (mine.ledger || []).filter((e) => !known.has(e.id)).map((e) => relabel(e, used));
+  const ledgerOf = (/** @type {Data|null} */ data) => /** @type {Entry[]} */ (data?.ledger || []);
+  const known = new Set([...ledgerOf(base), ...ledgerOf(theirs)].map((e) => e.id));
+  const used = new Set(ledgerOf(theirs).map((e) => e.label).filter(Boolean));
+  const added = ledgerOf(mine).filter((e) => !known.has(e.id)).map((e) => relabel(e, used));
   const merged = merge(base || {}, mine, theirs);
-  return { ...merged, ledger: [...(theirs.ledger || []), ...added] };
+  return { ...merged, ledger: [...ledgerOf(theirs), ...added] };
 }

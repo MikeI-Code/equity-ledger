@@ -5,6 +5,7 @@
 // so use isBuilderDef() to tell them apart.
 import { todayLocal, deriveState, capTable } from './model.js';
 import { effectiveLedger } from './corrections.js';
+import { multiplyMoney } from './money.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => todayLocal();
@@ -33,7 +34,7 @@ export const SOURCES = [
     fields: [f('label', 'Certificate'), f('holder', 'Holder'), f('class', 'Class'), f('shares', 'Shares', 'number'), f('price', 'Price per share', 'number'), f('amount', 'Amount paid', 'number'), f('date', 'Issued', 'date'), f('source', 'Source'), f('status', 'Status')],
     rows(data, asOf) {
       const st = deriveState(data, asOf);
-      return st.allCerts.map(c => ({ label: c.label, holder: nameOf(data, c.holderId), class: clsOf(data, c.classId), shares: c.shares, price: c.price, amount: c.shares * c.price, date: c.date, source: c.source || '', status: c.status }));
+      return st.allCerts.map(c => ({ label: c.label, holder: nameOf(data, c.holderId), class: clsOf(data, c.classId), shares: c.shares, price: c.price, amount: multiplyMoney(c.shares, c.price), date: c.date, source: c.source || '', status: c.status }));
     },
   },
   {
@@ -54,7 +55,7 @@ export const SOURCES = [
         const c = t.certId ? cert(t.certId) : null; const g = t.grantId ? effectiveLedger(data).find(x => x.id === t.grantId) : null;
         const holderId = t.holderId || t.toHolderId || c?.holderId || g?.holderId;
         const security = t.classId ? clsOf(data, t.classId) : c ? c.label : g ? g.label : t.poolId ? (data.pools.find(p => p.id === t.poolId)?.name || '') : t.safeId ? (effectiveLedger(data).find(x => x.id === t.safeId)?.label || '') : t.label || '';
-        return { date: t.date, event: TX_LABEL[t.type] || t.type, holder: holderId ? nameOf(data, holderId) : '', security, shares: t.shares || 0, price: t.price || t.strike || 0, amount: t.amount || (t.shares && t.price ? t.shares * t.price : 0), note: t.note || t.source || '' };
+        return { date: t.date, event: TX_LABEL[t.type] || t.type, holder: holderId ? nameOf(data, holderId) : '', security, shares: t.shares || 0, price: t.price || t.strike || 0, amount: t.amount || (t.shares && t.price ? multiplyMoney(t.shares, t.price) : 0), note: t.note || t.source || '' };
       });
     },
   },

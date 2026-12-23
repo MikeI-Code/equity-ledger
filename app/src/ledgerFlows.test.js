@@ -1,3 +1,4 @@
+// @ts-check
 // node src/ledgerFlows.test.js : what the app's bigger flows write is accepted by the save check: an OCF import, both
 // as a new company and merged into one, and closing a priced round.
 import { checkSave } from './ledgerCheck.js';
@@ -10,20 +11,22 @@ import {
 } from './model.js';
 
 let failed = 0;
-const assert = (c, m) => {
+const assert = (/** @type {unknown} */ c, /** @type {string} */ m) => {
   if (!c) {
     failed += 1;
     console.error('FAIL', m);
   } else console.log('ok', m);
 };
-const accepted = (before, after, name) => {
+const accepted = (/** @type {any} */ before, /** @type {any} */ after, /** @type {string} */ name) => {
   const got = checkSave(before, after);
   assert(!got.length, `${name} ${got.map((p) => p.message).join(' ')}`);
 };
 
 // ---------- OCF ----------
+/** @type {any} */
 const sample = normalizeData(sampleCompany());
 const file = toOCF(sample);
+/** @type {any} */
 const empty = normalizeData(emptyCompany('Acme Test Inc.'));
 const report = { mapped: 1, warnings: [], skipped: [], reconciliation: { mismatches: 0 } };
 const meta = { files: [], report };
@@ -39,7 +42,7 @@ applyDraftToData(after, ocfToLedger(file, { existing: sample }).draft, meta, { b
 assert(after.ledger.length > sample.ledger.length, 'the merge added entries');
 accepted(sample, after, 'an OCF merge into a company with records is accepted');
 
-// ---------- closing a round, as main.js applyRound writes it ----------
+// ---------- closing a round, as scenarioPages.js writes it ----------
 for (const proRataTake of [false, true]) {
   const data = structuredClone(sample);
   const state = deriveState(data);
@@ -51,7 +54,7 @@ for (const proRataTake of [false, true]) {
   data.classes.push(cls);
   data.stakeholders.push({ id: 'sh_lead', name: 'New Lead Example', type: 'entity', relationship: 'investor' });
   const date = todayLocal();
-  const add = (entry) => data.ledger.push({ id: uid('tx'), date, ...entry });
+  const add = (/** @type {object} */ entry) => data.ledger.push({ id: uid('tx'), date, ...entry });
   if (round.poolAdd > 0) add({ type: 'pool', poolId: data.pools[0].id, shares: round.poolAdd });
   for (const s of round.safes.filter((x) => x.shares > 0)) {
     add({ type: 'issue', holderId: s.safe.holderId, classId: cls.id, shares: s.shares, price: s.price });
@@ -69,7 +72,8 @@ for (const proRataTake of [false, true]) {
 // ---------- a portal approval while the app reloads its copy ----------
 {
   let live = structuredClone(sample);
-  const award = deriveState(live).grants.find((g) => g.exercisable > 0);
+  // the award exists: the sample company has exercisable options
+  const award = /** @type {any} */ (deriveState(live).grants.find((g) => g.exercisable > 0));
   globalThis.fetch = async () => {
     live = structuredClone(live); // a re-render read the data again while the server was answering
     return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });

@@ -90,6 +90,10 @@ export async function selectCompany(id) {
 }
 export async function reloadCompany() { S.dirty = false; S.conflict = null; return S.companyId ? selectCompany(S.companyId) : null; }
 
+/**
+ * @param {string} name
+ * @param {object | null} [data]
+ */
 export async function createCompany(name, data = null) {
   const r = await api('POST', '/companies', { name, data });
   await refreshCompanies();
@@ -268,6 +272,7 @@ async function hashPassword(password, saltHex) {
 
 const users = () => JSON.parse(localStorage.getItem(USERS) || '{}');
 
+/** @param {{ name: string, email: string, password: string, setupToken?: string }} account */
 export async function signUp({ name, email, password, setupToken }) {
   if (serverMode()) {
     const inviteToken = sessionStorage.getItem('el_invite') || undefined;

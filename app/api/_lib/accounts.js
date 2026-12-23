@@ -57,6 +57,12 @@ async function readBody(req) {
 
 const AUTH_PATHS = new Set(['/signup', '/login', '/login/verify', '/invites/inspect']);
 
+/**
+ * @param {Request} req
+ * @param {Record<string, string | undefined>} [env]
+ * @param {{ store?: object, now?: number, aiDeps?: object }} [deps]
+ * @returns {Promise<Response>}
+ */
 export async function handleAccount(req, env = process.env, { store: given, now = Date.now(), aiDeps = {} } = {}) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/account/, '').replace(/\/+$/, '') || '/';

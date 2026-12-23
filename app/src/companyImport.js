@@ -1,3 +1,4 @@
+// @ts-check
 // Loading a company file over the open company. On the server the ledger is append-only, so a file that would change
 // or drop recorded entries cannot replace it; it can become a new company instead.
 import { checkSave } from './ledgerCheck.js';
@@ -7,8 +8,12 @@ import { confirmDialog, toast } from './ui.js';
 
 /**
  * Handle the parsed contents of a company file.
- * @param {object} parsed
- * @param {{data: () => object, replace: (data: object) => void, reopen: () => void}} ctx
+ * @param {import('./types.js').RawData} parsed
+ * @param {{
+ *   data: () => import('./types.js').RawData,
+ *   replace: (data: import('./types.js').CompanyData) => void,
+ *   reopen: () => void,
+ * }} ctx
  * @returns {Promise<void>}
  */
 export async function importCompanyFile(parsed, ctx) {

@@ -1,3 +1,4 @@
+// @ts-check
 // Fixing a saved ledger entry from the screen: remove it (void) or replace some of its values. Both add a correction
 // entry with a reason; the original stays in the list and in the entry's history.
 import { activeCorrections, entryHistory, isVoided, lastUndoable } from './corrections.js';
@@ -6,7 +7,12 @@ import { uid, todayLocal } from './model.js';
 import { openModal, confirmDialog, promptDialog, closeOverlays, toast } from './ui.js';
 
 const CHARS = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => CHARS[c]);
+const esc = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g,
+  (c) => /** @type {Record<string, string>} */ (CHARS)[c]);
+
+/** @typedef {import('./types.js').RawEntry} Entry */
+/** @typedef {import('./types.js').RawData} Data */
+/** @typedef {{ data: () => Data, user: () => string, save: () => void, render: () => void }} Context */
 
 // The values a correction can change. Who and what an entry is about cannot: void it and record a new one.
 const FIELDS = [
@@ -14,13 +20,15 @@ const FIELDS = [
   ['strike', 'Exercise price', 'number'], ['amount', 'Amount', 'number'], ['cap', 'Valuation cap', 'number'],
   ['note', 'Note', 'text'],
 ];
-const editable = (entry) => FIELDS.filter(([key]) => key === 'date' || key === 'note' || entry[key] !== undefined);
-const fixable = (entry) => !['correction', 'holder_merge'].includes(entry.type);
+const editable = (/** @type {Entry} */ entry) => (
+  FIELDS.filter(([key]) => key === 'date' || key === 'note' || entry[key] !== undefined)
+);
+const fixable = (/** @type {Entry} */ entry) => !['correction', 'holder_merge'].includes(entry.type);
 
 /**
  * A marker for the ledger list: whether an entry has been voided or replaced.
- * @param {object} data
- * @param {object} entry
+ * @param {Data} data
+ * @param {Entry} entry
  * @returns {string} HTML
  */
 export function correctionTag(data, entry) {
@@ -30,13 +38,13 @@ export function correctionTag(data, entry) {
 
 /**
  * The detail text of a correction entry.
- * @param {object} data
- * @param {object} entry a correction
- * @param {(target: object) => string} describe HTML describing the corrected entry
+ * @param {Data} data
+ * @param {Entry} entry a correction
+ * @param {(target: any) => string} describe HTML describing the corrected entry
  * @returns {string} HTML
  */
 export function correctionDetail(data, entry, describe) {
-  const target = data.ledger.find((e) => e.id === entry.targetId);
+  const target = /** @type {Entry[]} */ (data.ledger).find((e) => e.id === entry.targetId);
   const verb = entry.action === 'void' ? 'Voided' : 'Replaced';
   const what = target ? `the entry dated ${esc(target.date)}: ${describe(target)}` : 'an earlier entry';
   return `${verb} ${what} <span class="muted">(${esc(entry.reason)})</span>`;
@@ -44,8 +52,8 @@ export function correctionDetail(data, entry, describe) {
 
 /**
  * The history of one entry and the buttons that correct it, for the detail pane.
- * @param {object} data
- * @param {object} entry
+ * @param {Data} data
+ * @param {Entry} entry
  * @param {boolean} canEdit
  * @returns {string} HTML
  */
@@ -60,26 +68,33 @@ export function correctionPanel(data, entry, canEdit) {
   });
   const history = rows.length ? `<h3>Corrections</h3><ul class="pane-list">${rows.join('')}</ul>` : '';
   if (!canEdit || entry.type === 'correction' || isVoided(data, entry.id)) return history;
-  const button = (action, label) => (
+  const button = (/** @type {string} */ action, /** @type {string} */ label) => (
     `<button type="button" class="btn small" data-corr="${action}" data-id="${esc(entry.id)}">${label}</button>`
   );
   const replace = fixable(entry) ? button('replace', 'Correct') : '';
   return `${history}<p class="pane-foot">${replace} ${button('void', 'Remove')}</p>`;
 }
 
+/** @type {(user: string, targetId: string, action: string, reason: string, entry?: Entry) => Entry} */
 const correction = (user, targetId, action, reason, entry) => ({
   id: uid('tx'), recorded: new Date().toISOString(), by: user, type: 'correction', date: todayLocal(), targetId, action,
   ...(entry ? { entry } : {}), reason: reason.trim(),
 });
 
 // Voiding a stakeholder merge brings the merged record back, under its old id, so its entries have an owner again.
+/** @type {(data: Data, target: Entry) => Entry[]} */
 function revived(data, target) {
-  if (target.type !== 'holder_merge' || data.stakeholders.some((s) => s.id === target.fromId)) return data.stakeholders;
+  const present = data.stakeholders.some((/** @type {Entry} */ s) => s.id === target.fromId);
+  if (target.type !== 'holder_merge' || present) return data.stakeholders;
   return [...data.stakeholders, { id: target.fromId, name: target.fromName, type: 'individual', relationship: '' }];
 }
 
+/** @type {(ctx: Context, id: string, title: string) => Promise<void>} */
 async function voidEntry(ctx, id, title) {
-  if (!ctx.data().ledger.some((e) => e.id === id)) return;
+  const entryWith = (/** @type {Data} */ d) => (
+    /** @type {Entry[]} */ (d.ledger).find((e) => e.id === id)
+  );
+  if (!entryWith(ctx.data())) return;
   const reason = await promptDialog(title, {
     text: 'The entry stays in the history, marked as voided, and no longer counts.', label: 'Reason', required: true,
     requiredMessage: 'Say why this entry is wrong.', confirmLabel: 'Remove entry',
@@ -87,7 +102,7 @@ async function voidEntry(ctx, id, title) {
   if (reason === null) return;
   // read again: the app may have reloaded its copy while the dialog was open
   const data = ctx.data();
-  const target = data?.ledger.find((e) => e.id === id);
+  const target = data && entryWith(data);
   if (!target) return;
   const entry = correction(ctx.user(), id, 'void', reason);
   const stakeholders = revived(data, target);
@@ -106,7 +121,7 @@ async function voidEntry(ctx, id, title) {
 
 /**
  * "Undo last recorded": voids the latest entry that still counts.
- * @param {{data: () => object, user: () => string, save: () => void, render: () => void}} ctx
+ * @param {Context} ctx
  * @returns {Promise<void>}
  */
 export async function undoLast(ctx) {
@@ -115,6 +130,7 @@ export async function undoLast(ctx) {
   return voidEntry(ctx, last.id, 'Undo the last recorded entry?');
 }
 
+/** @type {(entry: Entry) => string} */
 function replaceForm(entry) {
   const inputs = editable(entry).map(([key, label, type]) => {
     const step = type === 'number' ? ' step="any" min="0"' : '';
@@ -126,7 +142,10 @@ function replaceForm(entry) {
     <p><button type="submit" class="btn primary">Save correction</button></p></form>`;
 }
 
-/** The entry with the values typed into the form, and the list of what changed. */
+/**
+ * The entry with the values typed into the form, or null when nothing changed.
+ * @type {(current: Entry, values: FormData) => Entry | null}
+ */
 function changedEntry(current, values) {
   const next = { ...current };
   let changed = false;
@@ -141,20 +160,21 @@ function changedEntry(current, values) {
 }
 
 /** What an entry says today, with earlier corrections applied. */
-const asItStands = (data, id) => {
-  const original = data.ledger.find((e) => e.id === id);
+const asItStands = (/** @type {Data} */ data, /** @type {string} */ id) => {
+  const original = /** @type {Entry[]} */ (data.ledger).find((e) => e.id === id);
   const change = activeCorrections(data.ledger).get(id);
   return original && { ...original, ...change?.entry };
 };
 
+/** @type {(ctx: Context, form: HTMLFormElement) => void} */
 function submitReplacement(ctx, form) {
   const data = ctx.data();
-  const id = form.dataset.id;
+  const id = String(form.dataset.id);
   const values = new FormData(form);
   const reason = String(values.get('reason') || '').trim();
-  const next = changedEntry(asItStands(data, id), values);
+  const next = changedEntry(/** @type {Entry} */ (asItStands(data, id)), values);
   const error = form.closest('.overlay')?.querySelector('[data-formerr]');
-  const say = (message) => {
+  const say = (/** @type {string} */ message) => {
     if (error) error.textContent = message;
   };
   if (!next) return say('Change at least one value.');
@@ -171,19 +191,22 @@ function submitReplacement(ctx, form) {
 /**
  * Wires the Correct and Remove buttons and the correction form.
  * @param {HTMLElement} app
- * @param {{data: () => object, user: () => string, save: () => void, render: () => void}} ctx
+ * @param {Context} ctx
  */
 export function installCorrections(app, ctx) {
   app.addEventListener('click', (ev) => {
-    const button = ev.target.closest('[data-corr]');
+    const button = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-corr]'));
     if (!button) return;
     ev.preventDefault();
-    const { id, corr } = button.dataset;
+    const id = String(button.dataset.id);
+    const { corr } = button.dataset;
     if (corr === 'void') voidEntry(ctx, id, 'Remove this entry?');
     else openModal({ title: 'Correct this entry', html: replaceForm(asItStands(ctx.data(), id)) });
   });
   app.addEventListener('submit', (ev) => {
-    const form = ev.target.closest('[data-corr-form]');
+    const form = /** @type {HTMLFormElement | null} */ (
+      /** @type {HTMLElement} */ (ev.target).closest('[data-corr-form]')
+    );
     if (!form) return;
     ev.preventDefault();
     submitReplacement(ctx, form);

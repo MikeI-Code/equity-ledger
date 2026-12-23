@@ -1,3 +1,4 @@
+// @ts-check
 // node src/ledgerServer.test.js : the server enforces the ledger. Direct API calls, as a crafted client would make
 // them, cannot alter, delete or back-date saved entries; restore and clear belong to owners; refusals are audited.
 import { randomBytes } from 'node:crypto';
@@ -6,7 +7,7 @@ import { handleAccount } from '../api/_lib/accounts.js';
 import { sampleCompany } from './model.js';
 
 let failed = 0;
-const assert = (c, m) => {
+const assert = (/** @type {unknown} */ c, /** @type {string} */ m) => {
   if (!c) {
     failed += 1;
     console.error('FAIL', m);
@@ -15,11 +16,13 @@ const assert = (c, m) => {
 const ORIGIN = 'https://equity.example.test';
 const env = { NODE_ENV: 'production', DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), APP_ORIGIN: ORIGIN };
 const store = new MemoryAccountStore();
-const clone = (v) => JSON.parse(JSON.stringify(v));
+const clone = (/** @type {any} */ v) => JSON.parse(JSON.stringify(v));
 
 function client() {
   let cookie = '';
-  return async (method, path, body) => {
+  /** @type {(method: string, path: string, body?: unknown) => Promise<{status: number, body: any}>} */
+  const send = async (method, path, body) => {
+    /** @type {Record<string, string>} */
     const headers = method === 'GET' ? {} : { 'content-type': 'application/json', origin: ORIGIN };
     if (cookie) headers.cookie = 'account_session=' + cookie;
     const req = new Request(ORIGIN + '/api/account' + path,
@@ -28,11 +31,12 @@ function client() {
     cookie = res.headers.get('set-cookie')?.match(/^account_session=([^;]*)/)?.[1] ?? cookie;
     return { status: res.status, body: await res.json() };
   };
+  return send;
 }
 const owner = client();
 const admin = client();
 const viewer = client();
-const signUp = (who, name) => (
+const signUp = (/** @type {ReturnType<typeof client>} */ who, /** @type {string} */ name) => (
   who('POST', '/signup', { name, email: `${name}@example.test`, password: 'password-12345' })
 );
 await signUp(owner, 'ada');
@@ -49,25 +53,34 @@ const start = {
     { id: 'b', type: 'issue', date: '2024-02-01', holderId: 'sh1', classId: 'cs', shares: 200, price: 1 },
   ],
 };
+/** @typedef {ReturnType<typeof client>} Client */
+/** @typedef {(ledger: any[], data: any) => unknown} Change */
+
 let r = await owner('POST', '/companies', { name: 'Acme Test Inc.', data: start });
 const co = r.body.company.id;
-for (const [who, name, role] of [[admin, 'bo', 'admin'], [viewer, 'vi', 'viewer']]) {
+/** @type {[Client, string, string][]} */
+const invited = [[admin, 'bo', 'admin'], [viewer, 'vi', 'viewer']];
+for (const [who, name, role] of invited) {
   const invite = await owner('POST', `/companies/${co}/invites`, { email: `${name}@example.test`, role });
   await who('POST', '/invites/accept', { token: invite.body.token });
 }
 
 const current = async () => (await owner('GET', `/companies/${co}/data`)).body;
+/** @type {(who: Client, data: unknown, version?: number) => ReturnType<Client>} */
 const put = async (who, data, version) => who('PUT', `/companies/${co}/data`,
   { data, version: version ?? (await current()).version });
-const attempt = async (change, who = admin) => {
+const attempt = async (/** @type {Change} */ change, who = admin) => {
   const data = clone((await current()).data);
   const result = change(data.ledger, data);
   return put(who, result === null ? null : data);
 };
-const codes = (res) => (res.body.error?.problems || []).map((p) => p.code).join();
+const codes = (/** @type {{ body: any }} */ res) => (
+  (res.body.error?.problems || []).map((/** @type {{ code: string }} */ p) => p.code).join()
+);
 
 // ---------- direct API calls that rewrite history ----------
-for (const [what, change, code] of [
+/** @type {[string, Change, string][]} */
+const rewrites = [
   ['alter an old entry', (l) => { l[0].shares = 999; }, 'entry_changed'],
   ['back-date an old entry', (l) => { l[1].date = '2020-01-01'; }, 'entry_changed'],
   ['delete an old entry', (l) => { l.shift(); }, 'entry_removed'],
@@ -79,7 +92,8 @@ for (const [what, change, code] of [
   ['transfer more than held', (l) => {
     l.push({ id: 'c', type: 'transfer', date: '2025-01-01', certId: 'a', toHolderId: 'sh1', shares: 101 });
   }, 'transfer_over'],
-]) {
+];
+for (const [what, change, code] of rewrites) {
   for (const who of [admin, owner]) {
     r = await attempt(change, who);
     assert(r.status === 422 && codes(r).includes(code), `${what}: refused (${code}), got ${r.status} ${codes(r)}`);
@@ -92,6 +106,7 @@ assert(JSON.stringify((await current()).data) === JSON.stringify(start) && (awai
 r = await put(admin, { ...start, company: { name: 'x' } }, 7);
 assert(r.status === 409, 'a stale version is a conflict before anything else');
 
+/** @type {any[]} */
 let audit = (await owner('GET', `/companies/${co}/audit`)).body.events;
 const refusals = audit.filter((e) => e.action === 'data.refused');
 assert(refusals.length === 18 && refusals.every((e) => e.detail.codes.length && e.userId), 'refused saves are audited');

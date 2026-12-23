@@ -7,6 +7,7 @@
 import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify } from './crypto.js';
 import { sendCode, takeCode } from './emailCodes.js';
 import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
+import { multiplyMoney } from '../../../src/money.js';
 
 export class PortalError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -264,7 +265,7 @@ export async function createExerciseRequest(store, session, { grantId, shares, n
   const held = mine.filter(r => r.grantId === grantId && (r.status === 'pending' || (r.status === 'approved' && r.decidedAt > rec.publishedAt))).reduce((a, r) => a + r.shares, 0);
   const room = Math.max(0, award.exercisable - held);
   if (shares > room) throw bad(room ? `You can request up to ${room} units now.` : 'There is nothing left to request on this award.');
-  const r = { id: newId('xr'), holderId: session.holderId, ...(rec.companyId ? { companyId: rec.companyId } : {}), holderName: rec.snapshot.holder.name, grantId, grantLabel: award.label, awardType: award.type, shares, strike: award.strike, cost: Math.round(shares * award.strike * 100) / 100, note: String(note || '').slice(0, 500), status: 'pending', createdAt: now, decidedAt: null, decisionNote: '', ledgerEntryId: null };
+  const r = { id: newId('xr'), holderId: session.holderId, ...(rec.companyId ? { companyId: rec.companyId } : {}), holderName: rec.snapshot.holder.name, grantId, grantLabel: award.label, awardType: award.type, shares, strike: award.strike, cost: multiplyMoney(shares, award.strike), note: String(note || '').slice(0, 500), status: 'pending', createdAt: now, decidedAt: null, decisionNote: '', ledgerEntryId: null };
   await store.put('requests', r.id, r, { holderId: session.holderId });
   return publicRequest(r);
 }

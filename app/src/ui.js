@@ -145,6 +145,15 @@ function ask({ title, text, confirmLabel = 'Confirm', cancelLabel = 'Cancel', da
 // confirmDialog('Delete this draft set?', { danger: true, confirmLabel: 'Delete' }) -> Promise<boolean>
 export const confirmDialog = (title, o = {}) => ask({ title, ...o });
 // promptDialog('Reason for declining', { label: 'Reason', required: false }) -> Promise<string | null>
+/**
+ * @param {string} title
+ * @param {{
+ *   label?: string, type?: string, value?: string, placeholder?: string, required?: boolean,
+ *   requiredMessage?: string, validate?: (value: string) => string, autocomplete?: string,
+ *   text?: string, confirmLabel?: string, danger?: boolean,
+ * }} [options]
+ * @returns {Promise<string | null>}
+ */
 export const promptDialog = (title, { label = '', type = 'text', value = '', placeholder = '', required = false, requiredMessage, validate, autocomplete, ...o } = {}) => ask({ title, confirmLabel: 'Continue', ...o, field: { label, type, value, placeholder, required, requiredMessage, validate, autocomplete } });
 
 // ---------- command palette ----------
