@@ -96,7 +96,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, reports: reportsView, report: reportView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView, ...features.pages() };
+  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, ...features.pages() };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -206,7 +206,7 @@ const NAV_GROUPS = [
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Deal room']]],
   ['Modeling', [['safemodel', 'Model SAFEs'], ['sale', 'Sale & acceleration'], ['valuation', 'Valuation']]],
   ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
-  ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
+  ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['portal', 'Holder portal']]],
   ['Company', [['entity', 'Company profile'], ['settings', 'Share classes & plans'], ['setup', 'Company setup'], ['companies', 'Companies'], ['security', 'Security'], ['how', 'How it works']]],
 ];
 // Feature modules (features.js) add their own pages, navigation entries, actions and forms.
@@ -222,7 +222,7 @@ for (const feature of appFeatures(context)) features.register(feature);
 const navGroups = features.navigation(NAV_GROUPS);
 const NAV = navGroups.flatMap(g => g[1]);
 // Detail pages light up the list page they belong to.
-const NAV_PARENT = { ...features.parents(), stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', report: 'reports', 'report-builder': 'reports' };
+const NAV_PARENT = { ...features.parents(), stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', };
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '?';
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
 function shell(page, body) {
@@ -639,71 +639,6 @@ function raiseView() {
     ${mx.count && bm.p50 ? `<table><thead><tr><th>SAFE</th><th>Investor</th><th class="r">Cap</th><th class="r">Discount</th><th>Against the market</th></tr></thead><tbody>${mx.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${holderName(r.holderId)}</td><td class="r">${r.cap ? money(r.cap) : 'None'}</td><td class="r">${r.discount ? pct(r.discount, 0) : '—'}</td><td>${r.position || 'no cap'}</td></tr>`).join('')}</tbody></table>` : ''}
   </section></div>
   <section class="card scroll"><div class="row between"><h2>Funding history</h2><a href="#/rounds">All details →</a></div>${(() => { const fr = fundingRounds(data); return fr.length ? roundsTable(fr) : '<p class="muted">No financings yet.</p>'; })()}</section>`;
-}
-
-// Reports: a library of ready-made reports by category. Customise picks the date, period and
-// columns and previews the result; Generate downloads it as a spreadsheet (CSV). Customised
-// setups can be saved as your own reports.
-const rpUi = {};
-const PCT_KEYS = new Set(['pctOutstanding', 'pctFD', 'used', 'discount', 'rate']);
-const PRICE_KEYS = new Set(['strike', 'price', 'value', 'fmv']);
-const MONEY_KEYS = new Set(['amount', 'cash', 'paid', 'spread', 'cap', 'costToExercise']);
-function fmtCell(k, v) {
-  if (v === '' || v == null) return '';
-  if (typeof v !== 'number') return esc(v);
-  if (PCT_KEYS.has(k)) return pct(v);
-  if (PRICE_KEYS.has(k)) return price(v);
-  if (MONEY_KEYS.has(k)) return money(v);
-  return num(v);
-}
-function reportOpts(id) { return rpUi[id] || (rpUi[id] = { asOf: ui.asOf, from: '', to: '', months: 12, columns: [] }); }
-function reportsView() {
-  const custom = query().get('tab') === 'custom'; const q = (query().get('search') || '').toLowerCase();
-  const allMine = data.customReports || [], mine = allMine.filter(c => !isBuilderDef(c)), built = allMine.filter(isBuilderDef);
-  const match = (t) => !q || t.toLowerCase().includes(q);
-  const card = (rp, c) => `<li><b>${esc(c ? c.name : rp.name)}</b><span class="muted">${esc(c ? `Based on ${rp.name}` : rp.blurb)}</span><span class="row"><a class="btn small" href="#/report/${rp.id}${c ? '?custom=' + c.id : ''}">Customise</a><button class="btn small primary" data-act="rp-gen" data-id="${rp.id}" data-custom="${c ? c.id : ''}">Generate</button>${c ? `<button class="btn ghost small" data-act="rp-del" data-id="${c.id}">Remove</button>` : ''}</span></li>`;
-  return `<div class="head"><h1>Reports</h1>${asOfBar()}</div>
-  <p class="muted">Ready-made reports worked out from your ledger as of the date above. Generate downloads a spreadsheet; Customise lets you pick the date, period and columns, preview, print, or save the setup as your own report.</p>
-  <nav class="tabs" aria-label="Report lists"><a href="#/reports" class="${custom ? '' : 'on'}">Ready-made (${REPORTS.length})</a><a href="#/reports?tab=custom" class="${custom ? 'on' : ''}">Your reports (${allMine.length})</a></nav>
-  <div class="row"><a class="btn primary" href="#/report-builder">New custom report</a><button class="btn" data-act="ocf-export">Export Open Cap Table (OCF)</button><button class="btn" data-act="ocf-import">Import Open Cap Table (OCF)</button></div>
-  <form class="row" data-form="rp-search"><input name="search" value="${esc(q)}" placeholder="Search reports" aria-label="Search reports"><button class="btn small">Search</button></form>
-  ${custom ? `<section class="card"><ul class="steps">${built.filter(c => match(c.name)).map(c => `<li><b>${esc(c.name)}</b><span class="muted">Custom report</span><span class="row"><a class="btn small" href="#/report-builder?custom=${c.id}">Edit</a><button class="btn small primary" data-act="bld-csv-saved" data-id="${c.id}">Download (CSV)</button><button class="btn ghost small" data-act="rp-del" data-id="${c.id}">Remove</button></span></li>`).join('')}${mine.filter(c => match(c.name)).map(c => card(REPORTS.find(r => r.id === c.base), c)).join('') || (built.length ? '' : '<li class="muted">No saved reports yet. Open a report with Customise and save the setup.</li>')}</ul></section>`
-    : REPORT_CATEGORIES.map(cat => { const list = REPORTS.filter(r => r.category === cat && (match(r.name) || match(r.blurb))); return list.length ? `<section class="card"><h2>${cat}</h2><ul class="steps">${list.map(r => card(r)).join('')}</ul></section>` : ''; }).join('')}`;
-}
-let bld = null, bldFor = null;
-function builderView() {
-  const cid = query().get('custom') || '';
-  if (bldFor !== cid || !bld) { const saved = (data.customReports || []).find(c => c.id === cid && isBuilderDef(c)); bld = saved ? structuredClone(saved) : newDef(); bldFor = cid; }
-  return `<div class="head"><h1>Report builder</h1></div><p class="muted"><a href="#/reports?tab=custom">‹ Your reports</a> · Pick a source, columns and filters; the preview updates as you go.</p>` + renderBuilder(data, bld, fmtCell);
-}
-function reportView(id) {
-  const rp = REPORTS.find(r => r.id === id); if (!rp) return '<p>Report not found. <a href="#/reports">All reports</a></p>';
-  const cid = query().get('custom'); const saved = (data.customReports || []).find(c => c.id === cid);
-  if (saved && !rpUi['loaded:' + cid]) { rpUi[id] = { ...reportOpts(id), ...saved.opts }; rpUi['loaded:' + cid] = true; }
-  const o = reportOpts(id);
-  const r = runReport(data, rp, o);
-  const chosen = new Set(r.columns.map(c => c[0]));
-  return `<div class="head"><h1>${esc(saved ? saved.name : rp.name)}</h1><span class="tag">${rp.category}</span></div>
-  <p class="muted"><a href="#/reports">‹ All reports</a> · ${esc(rp.blurb)}</p>
-  <section class="card"><form class="grid-form" data-form="rp-opts" data-id="${id}">
-    <label>As of<input name="asOf" type="date" value="${o.asOf}"></label>
-    ${rp.period ? `<label>From<input name="from" type="date" value="${o.from}"></label><label>To<input name="to" type="date" value="${o.to}"></label>` : ''}
-    ${rp.months ? `<label>Months ahead<input name="months" type="number" min="1" max="36" value="${o.months}"></label>` : ''}</form>
-    <details class="pop"><summary class="btn small">Columns (${r.columns.length} of ${r.allColumns.length})</summary><div class="pop-body">${r.allColumns.map(([k, l]) => `<label class="check"><input type="checkbox" data-rpcol="${esc(k)}" data-id="${id}" ${chosen.has(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div></details>
-    <div class="row"><button class="btn primary" data-act="rp-gen" data-id="${id}">Download (CSV)</button><button class="btn" data-act="rp-print" data-id="${id}">Print</button></div>
-    <form class="row" data-form="rp-save" data-id="${id}"><input name="name" required placeholder="Name for your report" aria-label="Report name" value="${esc(saved ? saved.name : '')}"><button class="btn small">${saved ? 'Save as new' : 'Save as my report'}</button></form></section>
-  <section class="card scroll"><h2>${num(r.rows.length)} row${r.rows.length === 1 ? '' : 's'}${r.rows.length > 200 ? ' (first 200 shown)' : ''}</h2>${r.rows.length ? `<table><thead><tr>${r.columns.map(([k, l]) => `<th class="${typeof r.rows[0][k] === 'number' ? 'r' : ''}">${esc(l)}</th>`).join('')}</tr></thead><tbody>${r.rows.slice(0, 200).map(row => `<tr>${r.columns.map(([k]) => `<td class="${typeof row[k] === 'number' ? 'r' : ''}">${fmtCell(k, row[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="muted">Nothing to report for these settings.</p>'}</section>`;
-}
-function generateReport(id, customId) {
-  const rp = REPORTS.find(r => r.id === id); if (!rp) return;
-  const c = (data.customReports || []).find(x => x.id === customId);
-  const r = runReport(data, rp, c ? { asOf: ui.asOf, ...c.opts } : reportOpts(id));
-  downloadRows(`${(c ? c.name : rp.name).replace(/[^\w-]+/g, '-').toLowerCase()}-${r.options.asOf}.csv`, r.columns.map(x => x[1]), r.rows.map(row => r.columns.map(([k]) => row[k] ?? '')));
-}
-function printReport(id) {
-  const rp = REPORTS.find(r => r.id === id); const r = runReport(data, rp, reportOpts(id));
-  showHtml(page(rp.name, `<h1>${esc(rp.name)}</h1><p class="sub">${esc(data.company.name)} · as of ${r.options.asOf}${r.options.from || r.options.to ? ` · period ${r.options.from || 'start'} to ${r.options.to || r.options.asOf}` : ''}</p>
-    <table><tr>${r.columns.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr>${r.rows.map(row => `<tr>${r.columns.map(([k]) => `<td>${fmtCell(k, row[k])}</td>`).join('')}</tr>`).join('')}</table>`), rp.name);
 }
 
 // Investor updates: compose, keep and open dated updates with numbers filled in from the records.
@@ -2011,26 +1946,6 @@ function holderOptions() { return '<option value="">Choose…</option>' + data.s
 
 // ---------------- Events ----------------
 for (const type of /** @type {const} */ (['click', 'change', 'input'])) app.addEventListener(type, ev => features.emit(type, ev));
-// Report builder: [data-bld] controls change the working definition, then the page redraws.
-const BLD_CLICK = new Set(['col-up', 'col-down', 'f-add', 'f-del', 'csv']);
-app.addEventListener('click', (ev) => {
-  const el = ev.target.closest('[data-bld]'); if (!el || !bld || !BLD_CLICK.has(el.dataset.bld)) return;
-  ev.preventDefault();
-  const k = el.dataset.bld;
-  if (k === 'csv') { const r = runCustom(data, bld); download((bld.name || 'report') + '.csv', toCSV(r.columns, r.rows), 'text/csv'); return; }
-  bld = applyChange(bld, k, k === 'f-del' ? { i: +el.dataset.i } : { key: el.dataset.key }); render();
-});
-app.addEventListener('change', (ev) => {
-  const el = ev.target.closest('[data-bld]'); if (!el || !bld || BLD_CLICK.has(el.dataset.bld)) return;
-  const k = el.dataset.bld;
-  bld = applyChange(bld, k, k === 'col' ? { key: el.dataset.key, checked: el.checked } : { value: el.value, i: +el.dataset.i }); render();
-});
-app.addEventListener('submit', (ev) => {
-  const f = ev.target.closest('[data-form="bld-save"]'); if (!f || !bld) return;
-  ev.preventDefault(); ev.stopImmediatePropagation();
-  const name = (new FormData(f).get('name') || '').toString().trim() || 'Custom report';
-  bld = saveDef(data, bld, name); bldFor = bld.id; save(); go('reports?tab=custom');
-});
 app.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   ev.preventDefault();
@@ -2188,13 +2103,9 @@ app.addEventListener('click', async (ev) => {
   }
   else if (act === 'upd-del') { if (await sure('Delete this update?')) { data.updates = (data.updates || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
   else if (act === 'cls-vote') { const k = data.classes.find(x => x.id === b.dataset.id); if (k) { k.voting = k.voting === false ? undefined : false; save(); render(); } }
-  else if (act === 'rp-gen') generateReport(b.dataset.id, b.dataset.custom);
-  else if (act === 'rp-print') printReport(b.dataset.id);
   else if (act === 'sale-clear') { salePrev.terminations = []; render(); }
   else if (act === 'ocf-export') downloadOCF(data, { asOf: ui.asOf });
   else if (act === 'ocf-import') startOcfImport();
-  else if (act === 'bld-csv-saved') { const c = (data.customReports || []).find(x => x.id === b.dataset.id); if (c) { const r = runCustom(data, c); download((c.name || 'report') + '.csv', toCSV(r.columns, r.rows), 'text/csv'); } }
-  else if (act === 'rp-del') { data.customReports = (data.customReports || []).filter(x => x.id !== b.dataset.id); save(); render(); }
 });
 app.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-pkgsel]') || ev.target.closest('form[data-form="pkg-filter"]') || ev.target.matches('form[data-form="pkg"] [name="includeEin"]')) { const pc = onPackagesChange(pkgCtx(), ev.target); if (pc === 'render') keepFocus(render); return; }
@@ -2222,8 +2133,6 @@ app.addEventListener('change', (ev) => {
     const chosen = [...app.querySelectorAll('[data-capcol]')].filter(x => x.checked).map(x => x.dataset.capcol);
     location.hash = withQuery(route()[0], { cols: (chosen.length ? chosen : DEFAULT_CAP_COLS).join(',') });
   }
-  if (ev.target.matches('[data-rpcol]')) { const o = reportOpts(ev.target.dataset.id); o.columns = [...app.querySelectorAll('[data-rpcol]')].filter(x => x.checked).map(x => x.dataset.rpcol); render(); app.querySelector('details.pop')?.setAttribute('open', ''); }
-  if (ev.target.closest('form')?.dataset.form === 'rp-opts') { const f = ev.target.closest('form'); const d = Object.fromEntries(new FormData(f)); Object.assign(reportOpts(f.dataset.id), { asOf: d.asOf || today(), from: d.from || '', to: d.to || '', months: +d.months || 12 }); keepFocus(render); }
   if (ev.target.matches('[data-dashw]')) {
     const hidden = new Set(data.dashboard?.hidden || []); ev.target.checked ? hidden.delete(ev.target.dataset.dashw) : hidden.add(ev.target.dataset.dashw);
     data.dashboard = { ...(data.dashboard || {}), hidden: [...hidden] }; save(); render();
@@ -2310,9 +2219,6 @@ app.addEventListener('submit', async (ev) => {
     }
     case 'saveview': { const q = query(); q.set('cols', capCols().join(',')); (data.savedViews || (data.savedViews = [])).push({ id: uid('view'), page: route()[0], name: d.name.trim(), query: q.toString() }); save(); break; }
     case 'raise-in': return;
-    case 'rp-opts': return;
-    case 'rp-search': location.hash = withQuery('reports', { search: d.search.trim() }); return;
-    case 'rp-save': { const o = reportOpts(f.dataset.id); const c = { id: uid('rep'), base: f.dataset.id, name: d.name.trim(), opts: { from: o.from, to: o.to, months: o.months, columns: [...o.columns] } }; (data.customReports || (data.customReports = [])).push(c); save(); go('reports?tab=custom'); return; }
     case 'bench': data.benchmarks = { source: d.source.trim(), p25: +d.p25 || 0, p50: +d.p50 || 0, p75: +d.p75 || 0 }; save(); break;
     case 'upd': {
       const rec = { subject: d.subject.trim(), date: d.date, highlights: d.highlights.trim(), lowlights: d.lowlights.trim(), asks: d.asks.trim(), metrics: 'metrics' in d, recipients: new FormData(f).getAll('recipients') };
