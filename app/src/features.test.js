@@ -78,6 +78,7 @@ assert.deepEqual(groups, {
     'setup=Company setup',
     'companies=Companies',
     'security=Security',
+    'apikeys=API keys',
     'how=How it works',
   ].join('|'),
 });

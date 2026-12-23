@@ -90,6 +90,7 @@ const PAGES = [
   'setup',
   'companies',
   'security',
+  'apikeys',
   'how',
   'no-such-page',
   'consent/cons_1',

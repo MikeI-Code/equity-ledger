@@ -3,6 +3,7 @@
 // The order matters where one navigation entry is placed after another.
 
 import { accessFeature } from './accessPages.js';
+import { apiKeyFeature } from './apiKeyPages.js';
 import { awardFeature } from './awardPages.js';
 import { complianceFeature } from './compliancePages.js';
 import { departureFeature } from './departurePages.js';
@@ -37,5 +38,6 @@ export function appFeatures(context) {
     personFeature(context),
     tagFeature(context),
     accessFeature(context),
+    apiKeyFeature(context),
   ];
 }

@@ -14,6 +14,7 @@ import * as pshare from './accounts/packageShares.js';
 import * as sgi from './accounts/signedImport.js';
 import * as fmi from './accounts/formationImport.js';
 import { accessRoute } from './accounts/accessRoutes.js';
+import { integrationRoute } from './accounts/integrationRoutes.js';
 import { limited } from './portal.js';
 import { aiExtractEnabled, extractWithAi, AiExtractError } from './aiExtract.js';
 
@@ -127,6 +128,9 @@ export async function handleAccount(req, env = process.env, { store: given, now 
         invited: (inv) => ({ ...inv, link: `${allowedOrigins(env)[0] || url.origin}/#/invite/${inv.token}` }),
       });
       if (custom) return custom;
+      // API keys (integrationRoutes.js)
+      const integration = await integrationRoute({ store, auth, companyId: id, sub, method: m, body, now, json });
+      if (integration) return integration;
       if (sub === '' && m === 'PATCH') return json(200, await svc.renameCompany(store, auth, id, body.name, now));
       if (sub === '' && m === 'DELETE') return json(200, await svc.deleteCompany(store, auth, id, now));
       if (sub === '/data' && m === 'GET') { const r = await svc.getCompanyData(store, keys, auth, id); return json(200, r, { etag: `"${r.version}"` }); }
