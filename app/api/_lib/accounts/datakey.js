@@ -5,6 +5,7 @@
 // DATA_ENCRYPTION_KEYS_OLD: optional comma-separated older keys, tried for decryption only (key rotation).
 // Outside production with no key, a random dev key is created once in server/.account-dev-key (mode 0600).
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'node:crypto';
+import { assertReadableFormat } from './dataFormat.js';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +51,10 @@ export function encryptJson(keys, companyId, value) {
   return { ciphertext: ct.toString('base64'), iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), keyId: keys.current.id };
 }
 export function decryptJson(keys, companyId, rec) {
+  // every reader of company data comes through here, so a newer format is refused in one place
+  return assertReadableFormat(openJson(keys, companyId, rec));
+}
+function openJson(keys, companyId, rec) {
   const candidates = rec.keyId && keys.all.has(rec.keyId) ? [keys.all.get(rec.keyId)] : [...keys.all.values()];
   for (const key of candidates) {
     try {

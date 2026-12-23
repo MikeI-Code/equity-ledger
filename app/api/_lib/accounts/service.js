@@ -9,6 +9,7 @@
 import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify, safeEqual } from '../portal/crypto.js';
 import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { encryptJson, decryptJson } from './datakey.js';
+import { stampFormat } from './dataFormat.js';
 import { ConflictError } from './store.js';
 import { checkNewCompany } from '../../../src/ledgerCheck.js';
 import { refused, refusalDetail } from './ledgerWrites.js';
@@ -223,7 +224,7 @@ export async function createCompany(store, keys, auth, { name, data }, now = Dat
     throw refused(problems);
   }
   const id = newId('co');
-  const enc = encryptJson(keys, id, data ?? null);
+  const enc = encryptJson(keys, id, stampFormat(data ?? null));
   await store.insertCompany({ id, name, createdAt: now, createdBy: auth.user.id }, { userId: auth.user.id, companyId: id, role: 'owner', createdAt: now },
     { companyId: id, version: 1, ...enc, updatedAt: now, updatedBy: auth.user.id });
   await audit(store, { companyId: id, userId: auth.user.id, action: 'company.created', detail: { imported: data != null, bytes } }, now);

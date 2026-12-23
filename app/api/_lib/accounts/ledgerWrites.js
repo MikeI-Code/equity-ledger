@@ -14,6 +14,7 @@ import { checkSave } from '../../../src/ledgerCheck.js';
 import { attributionProblems } from '../../../src/attribution.js';
 import { loadAccess, can, noAccess, CUSTOM } from './accessCheck.js';
 import { applyOperation } from './accessOps.js';
+import { stampFormat } from './dataFormat.js';
 import { OPERATIONS } from '../../../src/accessModel.js';
 
 /** @typedef {import('./store.js').MemoryAccountStore} Store */
@@ -71,7 +72,8 @@ async function currentRecord(store, companyId, expected) {
 async function write({ store, keys, auth, companyId, now }, expected, data, action, detail = {}) {
   const bytes = checkData(data);
   const record = {
-    companyId, version: expected + 1, ...encryptJson(keys, companyId, data), updatedAt: now, updatedBy: auth.user.id,
+    companyId, version: expected + 1, ...encryptJson(keys, companyId, stampFormat(data)), updatedAt: now,
+    updatedBy: auth.user.id,
   };
   if (!(await store.casData(companyId, expected, record))) throw conflict(await store.getData(companyId));
   const entry = { companyId, userId: auth.user.id, action, detail: { version: record.version, bytes, ...detail } };
