@@ -2,6 +2,7 @@
 // import from this browser), invitation acceptance, sessions and password on the Security page, the save
 // status bar (saving / offline / changed elsewhere) and view-only mode. main.js renders the HTML these return
 // and calls installCompanyHandlers() once.
+import { READ_ACTIONS } from './readActions.js';
 import { rolesSection, refreshRoles } from './accessPages.js';
 import * as store from './store.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
@@ -154,9 +155,11 @@ export function applyReadOnly(root) {
   content.insertAdjacentHTML('afterbegin', '<p class="notice" role="status">You have view-only access to this company. Changes cannot be saved; ask an owner or admin for edit access.</p>');
   for (const f of content.querySelectorAll('form[data-form], form[data-portal-form], form[data-co-form="rename"], form[data-co-form="invite"]')) {
     if (NAV_FORMS.has(f.dataset.form)) continue;
-    for (const el of f.querySelectorAll('input, select, textarea, button')) el.disabled = true;
+    for (const el of f.querySelectorAll('input, select, textarea, button')) {
+      if (!READ_ACTIONS.has(el.dataset.act)) el.disabled = true;
+    }
   }
-  for (const b of content.querySelectorAll('button[data-act], button[data-portal-act], button[data-sign-act]')) if (!['expand', 'expandall', 'csv', 'export', 'notice-csv', 'sm-tab', 'sm-custom', 'menu'].includes(b.dataset.act)) b.disabled = true;
+  for (const b of content.querySelectorAll('button[data-act], button[data-portal-act], button[data-sign-act]')) if (!READ_ACTIONS.has(b.dataset.act)) b.disabled = true;
 }
 
 // ---------- save status bar ----------
