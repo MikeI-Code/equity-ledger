@@ -203,7 +203,8 @@ for (const choice of [{}, { method: 'net' }, { merged: true }]) {
   assert.equal((await t.decide(id, { decision: 'approved' })).status, 200);
   await t.post(`/requests/${id}/payment`, { reference: 'W1' }, cookie);
   if (merged) {
-    const res = await t.put(tx('m', 'holder_merge', '2026-12-23', { fromId: 'ada', toId: 'bo', fromName: 'Ada Example' }));
+    const move = { fromId: 'ada', toId: 'bo', fromName: 'Ada Example' };
+    const res = await t.put(tx('m', 'holder_merge', '2026-12-23', move));
     assert.equal(res.status, 200, JSON.stringify(res.body));
   }
   const confirm = await t.act(id, 'confirm');
