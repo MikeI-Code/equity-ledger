@@ -1,3 +1,4 @@
+import { displayPrefix } from './currency.js';
 import { todayLocal, addMonths } from './model.js';
 import { priceDigits } from './fmt.js';
 import { cashSettledHtml } from './awardViews.js';
@@ -9,7 +10,7 @@ import { renderYcSafe, ycSafeKind } from './forms/ycSafe.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const n = (x) => Math.round(x).toLocaleString('en-US');
-const usd = (x, d = 2) => '$' + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: Math.max(d, 4, d >= 4 ? priceDigits(x) : 0) });
+const usd = (x, d = 2) => displayPrefix() + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: Math.max(d, 4, d >= 4 ? priceDigits(x) : 0) });
 const name = (data, id) => esc(data.stakeholders.find(s => s.id === id)?.name || 'Unknown');
 const today = () => todayLocal();
 
@@ -190,8 +191,8 @@ export function writtenConsentDoc(data, c, tally, nameOf) {
 // Equity statement: one page per person, generated from equityStatement().
 export function statementBody(data, es, name) {
   const n = (x) => Math.round(x).toLocaleString('en-US');
-  const m = (x) => '$' + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
-  const p = (x) => '$' + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const m = (x) => displayPrefix() + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  const p = (x) => displayPrefix() + Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
   const cls = (id) => esc(data.classes.find(c => c.id === id)?.name || '');
   return `<h2>${esc(name)} · as of ${esc(es.asOf)}</h2>
   <table><tr><th>Shares held</th><td>${n(es.shares)}${Object.keys(es.byClass).length ? ' (' + Object.entries(es.byClass).map(([id, s]) => `${n(s)} ${cls(id)}`).join(', ') + ')' : ''}</td></tr>

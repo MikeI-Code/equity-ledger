@@ -2,6 +2,7 @@
 // company's data into the one holder's view that gets published to the portal server. It reads other
 // people's records to compute ownership percentages, but copies none of their details into the result.
 // Admin-only (it imports model.js); the holder page never loads this file, it only gets the snapshot.
+import { reportingCurrency } from './currency.js';
 import { scrubEins } from './docSensitive.js';
 import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTypeOf, AWARD_LABELS, elections83b, fmvAt } from './model.js';
 import { multiplyMoney } from './money.js';
@@ -85,7 +86,8 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
   tasks.sort((a, b) => a.date.localeCompare(b.date));
   return {
     version: SNAPSHOT_VERSION, asOf,
-    company: { name: data.company?.name || '' },
+    // left out for US dollars, so that existing published pages do not change
+    company: { name: data.company?.name || '', ...(reportingCurrency(data) === 'USD' ? {} : { currency: data.company.currency }) },
     holder: { id: holder.id, name: holder.name, email: holder.email || '', relationship: holder.relationship || '' },
     ownership: { shares, options, pctOutstanding: row ? row.pctOutstanding : 0, pctFullyDiluted: row ? row.pctFD : 0, fmv, fmvDate: f ? f.date : null, sharesValueAtFmv: multiplyMoney(shares, fmv),
       asConverted, fullyDiluted: cap.fullyDiluted },

@@ -75,6 +75,7 @@ assert.deepEqual(groups, {
   Company: [
     'entity=Company profile',
     'settings=Share classes & plans',
+    'currency=Currency',
     'setup=Company setup',
     'companies=Companies',
     'security=Security',

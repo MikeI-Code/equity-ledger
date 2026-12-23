@@ -1,6 +1,7 @@
 // Holder portal page (portal.html). Imports no admin code and holds no company data: everything shown comes
 // from GET /api/portal/me for the signed-in holder. Read-only apart from: accept invite / set password,
 // two-step sign-in, "Sign here", and exercise requests.
+import { displayPrefix, setDisplayCurrency } from './currency.js';
 import './style.css';
 import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml, roomsHtml } from './portalView.js';
 import { openEmbeddedDrawer } from './signing.js';
@@ -46,7 +47,7 @@ function showDashboard() {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // When two-step sign-in is required and there is only one kind to choose, go straight to its set-up card.
-async function fetchView() { view = await api('/me'); if (view.mustSetUpTwoStep && !view.twoStep.canEmail) setup ||= await api('/2fa/start', {}); }
+async function fetchView() { view = await api('/me'); setDisplayCurrency(view.snapshot?.company.currency); if (view.mustSetUpTwoStep && !view.twoStep.canEmail) setup ||= await api('/2fa/start', {}); }
 
 async function load() {
   try { await fetchView(); showDashboard(); }
@@ -120,7 +121,7 @@ async function refresh() { try { await fetchView(); showDashboard(); } catch (e)
 document.addEventListener('input', (ev) => { // live cost while typing the number of units
   const f = ev.target.closest('[data-portal-form="exercise"]'); if (!f) return;
   const a = view?.snapshot?.awards.find(x => x.id === f.dataset.grant); const out = f.querySelector('[data-cost-for]');
-  if (a && out) out.textContent = '$' + ((Number(f.shares.value) || 0) * a.strike).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  if (a && out) out.textContent = displayPrefix() + ((Number(f.shares.value) || 0) * a.strike).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 });
 
 document.addEventListener('click', async (ev) => {

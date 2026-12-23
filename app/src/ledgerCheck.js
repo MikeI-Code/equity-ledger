@@ -6,6 +6,7 @@
 // everything is compared before and after, so faults already in the saved data never lock an owner out.
 import { deriveState } from './model.js';
 import { effectiveLedger } from './corrections.js';
+import { fxProblem, currencyProblems } from './currency.js';
 import { numberedFrom } from './certNumbers.js';
 import { ENTRY_RULES, FIELD_NAMES, VALUE_CHECKS, isDay, badSpans } from './ledgerRules.js';
 import { limitProblems, recordDays } from './ledgerLimits.js';
@@ -145,7 +146,7 @@ function crossProblems(entry, label) {
   if (entry.type === 'terminate' && isDay(entry.exercisableUntil) && entry.exercisableUntil < entry.date) {
     return bad('the last day to exercise is before the departure.');
   }
-  const award = awardFieldProblem(entry);
+  const award = awardFieldProblem(entry) || fxProblem(entry);
   if (award) return bad(award);
   if (entry.type !== 'split') return [];
   const terms = [entry.authorizedAfter, entry.authorizedBefore, entry.parAfter, entry.parBefore];
@@ -471,7 +472,8 @@ export function checkSave(previousData, nextData) {
   }
   const shape = shapeProblems(next.ledger, previous.ledger.length);
   if (shape.length) return shape.slice(0, MAX_PROBLEMS);
-  return ruleProblems(previous, next).slice(0, MAX_PROBLEMS);
+  const currency = currencyProblems(previous, next);
+  return currency.length ? currency : ruleProblems(previous, next).slice(0, MAX_PROBLEMS);
 }
 
 /**

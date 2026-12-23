@@ -87,6 +87,7 @@ const PAGES = [
   'portal',
   'entity',
   'settings',
+  'currency',
   'setup',
   'companies',
   'security',

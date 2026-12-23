@@ -29,6 +29,7 @@ import { dealRoomsPage, installDealRooms, resetDealRooms } from './dealRooms.js'
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm, handleGuestForm, uploadInboxHtml, waitingUploads } from './portalAdmin.js';
 import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke, resumeSecondStep } from './store.js';
 import { ssoLoginHtml } from './ssoClient.js';
+import { CURRENCIES, displayPrefix, setDisplayCurrency } from './currency.js';
 import { restrictedPage } from './accessPages.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
@@ -83,7 +84,7 @@ function forgetTyped() { features.reset(); Object.assign(ui, modelInputs(), { sa
 function today() { return todayLocal(); }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (n) => Math.round(n).toLocaleString('en-US');
-const money = (n, d = 0) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const money = (n, d = 0) => displayPrefix() + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const price = sharePrice;
 const pct = (n, d = 2) => (n * 100).toFixed(d) + '%';
 const holderName = (id) => esc(data.stakeholders.find(s => s.id === id)?.name
@@ -117,6 +118,7 @@ function renderView() {
   }
   if (page === 'invite' && arg) { app.innerHTML = authFrame(invitePage(arg, user)); return; }
   data = normalizeData(loadData(user.email));
+  setDisplayCurrency(data?.company?.currency);
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   // a custom role has no company record here, only the view the server builds for it
   if (currentRole() === 'custom') { app.innerHTML = page === 'security' ? shell(page, security()) : shell('dashboard', restrictedPage()); return; }
@@ -424,7 +426,6 @@ function onboardingView() {
 // Company setup: a guided onboarding in seven steps, each saved as you go. The certificate of
 // incorporation text can be pasted to fill in the name, state, classes, authorized shares and par.
 const COUNTRIES = ['United States', 'Canada', 'United Kingdom', 'Singapore', 'India', 'Cayman Islands', 'British Virgin Islands', 'Other'];
-const CURRENCIES = ['USD', 'CAD', 'GBP', 'EUR', 'SGD', 'INR'];
 const ENTITY_TYPES = ['C Corp', 'S Corp', 'LLC', 'Public benefit corporation', 'Private limited company', 'Other'];
 const setupUi = { parsed: null, text: '' };
 function companySetup(step) {
@@ -621,7 +622,8 @@ function journeyChart(pts) {
   const W = 1180, H = 210, P = 36, n = pts.length, bw = 12;
   const maxV = Math.max(1, ...pts.map(p => Math.max(p.post, p.raised)));
   const x = (i) => P + (i + 0.5) * (W - 2 * P) / n, y = (v) => H - P - (v / maxV) * (H - 2 * P);
-  const short = (v) => v >= 1e9 ? '$' + (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + (v / 1e3).toFixed(0) + 'K' : '$' + Math.round(v);
+  const short = (v) => displayPrefix() + (v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M'
+    : v >= 1e3 ? (v / 1e3).toFixed(0) + 'K' : String(Math.round(v)));
   return `<svg class="journey" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Post-money valuation and money raised after each financing" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif" font-size="11">
   <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" style="stroke:var(--vz-grid)"/>
   ${pts.map((p, i) => `<rect class="bar" x="${x(i) - bw / 2}" y="${y(p.post)}" width="${bw}" height="${H - P - y(p.post)}" rx="1" style="fill:var(--vz-pref-1)"><title>${esc(p.label)} ${p.date}: post-money ${short(p.post)}</title></rect>
@@ -1597,7 +1599,7 @@ function safemodel() {
       <label>Pre-money valuation<input name="preMoney" type="number" value="${sm.terms.preMoney}"></label>
       <label>Post-money option pool %<input name="targetPoolPct" type="number" step="0.01" value="${sm.terms.targetPoolPct}"></label>
     </form>
-    <div class="kpis tight">${kpi('Post-money valuation', money(r.postMoney, 2))}${kpi('Price per share', '$' + r.price.toFixed(4))}${kpi('SAFE / note %', pct(r.safes.reduce((a, s) => a + s.shares, 0) / r.post))}${kpi('New investors %', pct(r.newShares / r.post))}</div>
+    <div class="kpis tight">${kpi('Post-money valuation', money(r.postMoney, 2))}${kpi('Price per share', displayPrefix() + r.price.toFixed(4))}${kpi('SAFE / note %', pct(r.safes.reduce((a, s) => a + s.shares, 0) / r.post))}${kpi('New investors %', pct(r.newShares / r.post))}</div>
   </section></div>
   <nav class="tabs" aria-label="Results">${[['explore', 'Explore'], ['stakeholders', 'Stakeholder breakdown'], ['classes', 'Share class breakdown']].map(([k, l]) => `<a href="#" data-act="sm-tab" data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>
   ${tab === 'explore' ? `<section class="card">
