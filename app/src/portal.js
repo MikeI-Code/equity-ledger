@@ -7,6 +7,7 @@ import { scrubEins } from './docSensitive.js';
 import { todayLocal, deriveState, capTable, vestingSchedule, addMonths, awardTypeOf, AWARD_LABELS, elections83b, fmvAt } from './model.js';
 import { multiplyMoney } from './money.js';
 import { OFFER_LABELS, offerLabel } from './awardViews.js';
+import { holderExtras } from './holderPublish.js';
 
 export const SNAPSHOT_VERSION = 1;
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
@@ -90,9 +91,10 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
     // left out for US dollars, so that existing published pages do not change
     company: { name: data.company?.name || '', ...(reportingCurrency(data) === 'USD' ? {} : { currency: data.company.currency }) },
     holder: { id: holder.id, name: holder.name, email: holder.email || '', relationship: holder.relationship || '' },
-    ownership: { shares, options, pctOutstanding: row ? row.pctOutstanding : 0, pctFullyDiluted: row ? row.pctFD : 0, fmv, fmvDate: f ? f.date : null, sharesValueAtFmv: multiplyMoney(shares, fmv),
+    ownership: { shares, options, pctOutstanding: row ? row.pctOutstanding : 0, pctFullyDiluted: row ? row.pctFD : 0, fmv, fmvDate: f ? f.date : null, sharesValueAtFmv: multiplyMoney(asConverted, fmv),
       asConverted, fullyDiluted: cap.fullyDiluted },
     certificates, awards, safes, elections83b: elections, signatures, documents, tasks,
+    ...holderExtras(data, state, holder),
   };
 }
 

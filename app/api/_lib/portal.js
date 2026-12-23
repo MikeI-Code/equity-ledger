@@ -26,6 +26,8 @@ import {
   adminRequestRoute, decideTracked, exerciseForHolder, holderRequestRoute, refreshRequests,
 } from './portal/requestRoutes.js';
 import { emitEvent } from './events.js';
+import { withCapTableLevel } from './portal/capTableView.js';
+import { beneficiaryRoute, forgetLevel, holderAdminRoute } from './portal/holderRoutes.js';
 
 const COOKIE = 'portal_session';
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -142,7 +144,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     const data = sendingFile ? {} : await body(req);
 
     // ---------- admin routes ----------
-    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads') || path.startsWith('/admin/tenders/') || /^\/admin\/rooms(\/|$)/.test(path) || /^\/admin\/offers(\/|$)/.test(path) || /^\/admin\/requests\//.test(path);
+    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads') || path.startsWith('/admin/tenders/') || /^\/admin\/rooms(\/|$)/.test(path) || /^\/admin\/offers(\/|$)/.test(path) || /^\/admin\/requests\//.test(path) || path.startsWith('/admin/holder-');
     if (adminRoute) {
       if (roomPost && m === 'POST' ? limited('adminfile:' + ip, 600, 60000) : limited('admin:' + ip, 120, 60000)) return err(429, 'rate_limited', 'Too many requests.');
       const scope = await adminScope(req, env, accounts, now);
@@ -157,7 +159,13 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         const ctx = await uploadContext(env, accounts, { companyId: scope.companyId });
         if (ctx) await rooms.endAllFor(ctx.accounts, ctx.companyId, String(data.holderId || ''), now);
       }
-      if (path === '/revoke' && m === 'POST') return json(200, await svc.revokeHolder(store, data.holderId, scope));
+      if (path === '/revoke' && m === 'POST') {
+        const revoked = await svc.revokeHolder(store, data.holderId, scope);
+        // after access is gone, so that a failure here cannot leave the person signed in
+        const ctx = await uploadContext(env, accounts, { companyId: scope.companyId });
+        if (ctx) await forgetLevel(ctx.accounts, ctx.companyId, String(data.holderId || ''));
+        return json(200, revoked);
+      }
       if (path === '/admin/status' && m === 'GET') return json(200, { holders: await svc.holderStatuses(store, now, scope), companyId: scope.companyId || null, via: scope.via });
       // exercise and cash-out rows are checked against this company's saved records, when there are any
       const requestServer = async () => ({ env, store, company: await uploadContext(env, accounts, { companyId: scope.companyId }), signing, now });
@@ -173,6 +181,9 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         const company = await uploadContext(env, accounts, { companyId: scope.companyId });
         const out = await adminOfferRoute({ env, store, company, signing, now }, path, m, data);
         return out ? json(200, out) : err(404, 'not_found', 'No such route.');
+      }
+      if (path.startsWith('/admin/holder-')) {
+        return await holderAdminRoute({ path, method: m, data, env, now, scope, accounts });
       }
       if (path.startsWith('/admin/rooms')) {
         if (scope.via !== 'session') return err(403, 'account_required', 'Sign in as an owner or admin of this company to manage deal rooms.');
@@ -255,7 +266,11 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     const session = await svc.getSession(store, readCookie(req), now);
     const needSession = () => { if (!session) throw new PortalError(401, 'not_signed_in', 'Sign in to continue.'); return session; };
     if (path === '/me' && m === 'GET') {
-      const view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env), canEmail: !!mail });
+      let view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env), canEmail: !!mail });
+      if (!view.mustSetUpTwoStep && !session.guest) {
+        const get = async () => accounts || (await createAccountStore(env));
+        view = await withCapTableLevel(view, { accounts: get, session, env, now });
+      }
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
       const offers = view.mustSetUpTwoStep || session.guest ? [] : await offersForHolder({ env, store, company: ctx, signing, now }, session);
       const asked = view.mustSetUpTwoStep || session.guest ? {} : await exerciseForHolder({ env, store, company: ctx, signing, now }, session);
@@ -273,6 +288,9 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (twoStepRequired(env) && session) {
       if (path === '/2fa/disable') return err(403, 'two_step_required', 'The company requires two-step sign-in, so it cannot be turned off.');
       if (!(await svc.twoStepStatus(store, session)).enabled) return err(403, 'two_step_required', 'Set up two-step sign-in first.');
+    }
+    if (path === '/beneficiaries') {
+      return await beneficiaryRoute({ method: m, data, env, now, session: needSession(), accounts });
     }
     if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password); return json(200, { ok: true }); }
     const rm = path.match(/^\/rooms\/([A-Za-z0-9_-]{1,80})\/files\/([A-Za-z0-9_-]{1,80})$/);

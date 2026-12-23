@@ -5,6 +5,7 @@
 // HTML strings; the caller saves `data` (when {changed}) and re-renders. See PORTAL.md for the wiring.
 import { todayLocal, uid, deriveState, fmvAt, accessStatus } from './model.js';
 import { holderSnapshot, snapshotsForPublish } from './portal.js';
+import { inBatches } from './holderPublish.js';
 import { confirmDialog, promptDialog } from './ui.js';
 import { saveBlob } from './docStore.js';
 import { previewEntries } from './ledgerCheck.js';
@@ -38,8 +39,9 @@ export const portalCall = (path, body) => (body === undefined ? call(path) : pos
 // Publish holder snapshots. Default: everyone who has been invited. -> {published}
 export async function publishSnapshots(data, asOf = today(), holderIds) {
   const snapshots = snapshotsForPublish(data, asOf, { holderIds });
-  if (!snapshots.length) return { published: 0 };
-  return post('/publish', { snapshots });
+  let published = 0;
+  for (const batch of inBatches(snapshots)) published += (await post('/publish', { snapshots: batch })).published;
+  return { published };
 }
 
 // Create the one-time invitation link (valid 7 days) for a stakeholder and publish their snapshot.
@@ -160,7 +162,7 @@ export function portalAdminHtml(data, loaded = {}, { asOf = today() } = {}) {
     ${checked ? `<p><a href="#/exercises">${checked} open request${checked === 1 ? '' : 's'} on Exercises &amp; cash-outs</a></p>` : ''}
     ${recent.length ? `<h2>Recently decided</h2><table><tbody>${recent.map(r => reqRow(r, false)).join('')}</tbody></table>` : ''}</section>
   <section class="card"><div class="head"><h2>Holder access</h2><div class="row"><button class="btn small" data-portal-act="publish">Publish latest numbers to all invited holders</button></div></div>
-    <p class="muted">Each holder sees only their own holdings, and can send you documents to review on the Documents page. After you record anything new, publish again so they see it.</p>
+    <p class="muted">Each holder sees their own holdings (and the cap table only if you allow it under Holder views), and can send you documents to review on the Documents page. After you record anything new, publish again so they see it.</p>
     <table><thead><tr><th>Holder</th><th>Email</th><th>Status</th><th>Last published</th><th></th></tr></thead><tbody>
     ${holders.map(x => `<tr><td>${esc(x.s.name)}</td><td>${esc(x.s.email || '')}</td><td>${x.h?.accepted ? '<span class="tag ok">Signed up</span> ' : x.h?.inviteLive ? '<span class="tag sent">Invited</span> ' : ''}<span class="muted">${esc(status(x))}</span></td><td>${day(x.h?.publishedAt) || '<span class="muted">never</span>'}</td><td>${x.s.email ? `<button class="btn small" data-portal-act="invite" data-id="${esc(x.s.id)}">${x.h?.accepted || x.h?.invitedAt ? 'Send new invite' : 'Invite'}</button> ` : ''}${x.h ? `<button class="btn small danger" data-portal-act="revoke" data-id="${esc(x.s.id)}">Revoke access</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nobody holds anything yet.</td></tr>'}
     </tbody></table><div id="portal-msg" class="muted"></div></section>

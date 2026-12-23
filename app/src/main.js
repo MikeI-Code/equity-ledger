@@ -1191,7 +1191,7 @@ function portalView() {
   if (!portalLoaded && !portalLoading) reloadPortal();
   const msg = ui.portalMsg; ui.portalMsg = '';
   return `<div class="head"><h1>Holder portal</h1></div>
-  <p class="muted">Holders sign in to their own page and see only their own holdings, documents to sign and tasks. Publish refreshes what they see.</p>
+  <p class="muted">Holders sign in to their own page and see their own holdings, documents to sign and tasks, and what you allow under Holder views. Publish refreshes what they see.</p>
   ${msg ? `<p class="card" role="status">${esc(msg)}</p>` : ''}
   ${waitingUploads(portalLoaded).length ? `<p class="card"><a href="#/documents">${waitingUploads(portalLoaded).length} document${waitingUploads(portalLoaded).length === 1 ? '' : 's'} to review</a></p>` : ''}
   ${portalAdminHtml(data, portalLoaded || {}, { asOf: ui.asOf })}`;

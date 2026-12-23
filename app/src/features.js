@@ -17,6 +17,7 @@ import { exerciseFeature } from './exercisePages.js';
 import { governanceFeature } from './governancePages.js';
 import { grantFeature } from './grantPages.js';
 import { offerFeature } from './offerPages.js';
+import { holderAccessFeature } from './holderAccessPages.js';
 import { personFeature } from './personPages.js';
 import { planFeature } from './planPages.js';
 import { reportFeature } from './reportPages.js';
@@ -55,5 +56,6 @@ export function appFeatures(context) {
     wordTemplateFeature(context),
     sheetImportFeature(context),
     capTableExportFeature(context),
+    holderAccessFeature(context),
   ];
 }

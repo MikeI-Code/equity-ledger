@@ -947,6 +947,8 @@ export interface CompanyData {
   company: Company;
   /** Bank instructions, payment days, net exercise, tax estimate rates and the cash-out window (exerciseTerms.js). */
   exerciseSettings?: Record<string, unknown>;
+  /** The price range of the holder portal's value view; absent: the view is off (holderValue.js). */
+  holderValueView?: { min: number; max: number };
   /** How many ledger entries are numbered by date; later ones in the order recorded (certNumbers.js). */
   numberedFrom?: number;
   stakeholders: Stakeholder[];

@@ -2233,7 +2233,7 @@ export function equityStatement(data, state, holderId, { exitValues = [] } = {})
     ...(perCommon ? { roundPerCommon: true } : {}),
     options: { outstanding: sum('outstanding'), vested: sum('vested'), unvested: sum('unvested'), costToExercise: sumMoney(grants.map(g => g.costToExercise)) },
     value: {
-      sharesAtFmv: multiplyMoney(shares, fmv), optionsAtFmv: sumMoney(grants.map(g => g.spreadAtFmv)),
+      sharesAtFmv: multiplyMoney(asCommon, fmv), optionsAtFmv: sumMoney(grants.map(g => g.spreadAtFmv)),
       sharesAtRound: multiplyMoney(asCommon, roundPrice), optionsAtRound: sumMoney(grants.map(g => g.spreadAtRound)),
     },
     scenarios };

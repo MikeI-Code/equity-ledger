@@ -38,6 +38,7 @@ const PAGES = [
   'stakeholders',
   'employees',
   'slips',
+  'holder-access',
   'issue',
   'waiting',
   'cofounder',

@@ -62,6 +62,9 @@ export class MemoryAccountStore {
     for (const [k, s] of Object.entries(this.d.signedImports || {})) if (s.companyId === id) delete this.d.signedImports[k];
     this.d.packageAccess = (this.d.packageAccess || []).filter(a => a.companyId !== id);
     for (const [k, r] of Object.entries(this.d.roles)) if (r.companyId === id) delete this.d.roles[k];
+    for (const t of [this.d.holderSettings, this.d.beneficiaries]) {
+      for (const [k, r] of Object.entries(t || {})) if (r.companyId === id) delete t[k];
+    }
     this._changed();
   }
   async firstCompanyId() { return Object.values(this.d.companies).sort((a, b) => a.createdAt - b.createdAt)[0]?.id || null; }
@@ -155,6 +158,28 @@ export class MemoryAccountStore {
   async listShares(companyId, packageId) { return Object.values(this.d.packageShares || {}).filter(s => s.companyId === companyId && (!packageId || s.packageId === packageId)).sort((a, b) => b.createdAt - a.createdAt).map(clone); }
   async addShareAccess(a) { (this.d.packageAccess || (this.d.packageAccess = [])).push(clone(a)); this._changed(); }
   async listShareAccess(companyId, shareId, limit = 200) { return (this.d.packageAccess || []).filter(a => a.companyId === companyId && a.shareId === shareId).slice(-limit).reverse().map(clone); }
+  // holder views (server/migrations/020_holder_views.sql): cap table level per person, and beneficiaries
+  async getCapTableLevel(companyId, holderId) { return this.d.holderSettings?.[companyId + '|' + holderId]?.level || null; }
+  async listCapTableLevels(companyId) {
+    return Object.values(this.d.holderSettings || {}).filter((r) => r.companyId === companyId).map(clone);
+  }
+  async setCapTableLevel(r) { // a null level removes the row
+    const key = r.companyId + '|' + r.holderId;
+    this.d.holderSettings ||= {};
+    if (r.level) this.d.holderSettings[key] = clone(r);
+    else delete this.d.holderSettings[key];
+    this._changed();
+  }
+  async getBeneficiaries(companyId, holderId) {
+    return clone(this.d.beneficiaries?.[companyId + '|' + holderId] || null);
+  }
+  async listBeneficiaries(companyId) {
+    return Object.values(this.d.beneficiaries || {}).filter((r) => r.companyId === companyId).map(clone);
+  }
+  async putBeneficiaries(r) {
+    (this.d.beneficiaries ||= {})[r.companyId + '|' + r.holderId] = clone(r);
+    this._changed();
+  }
   // audit
   async addAudit(a) { this.d.audit.push(clone(a)); if (this.d.audit.length > 50000) this.d.audit.splice(0, 10000); this._changed(); }
   async listAudit(companyId, limit = 100) { return this.d.audit.filter(a => a.companyId === companyId).slice(-limit).reverse().map(clone); }
@@ -421,6 +446,49 @@ export class PgAccountStore {
   async listShareAccess(companyId, shareId, limit = 200) {
     const r = await this.q('SELECT share_id, company_id, at, action, ip, user_agent FROM package_share_access WHERE company_id=$1 AND share_id=$2 ORDER BY id DESC LIMIT $3', [companyId, shareId, limit]);
     return r.rows.map(x => ({ shareId: x.share_id, companyId: x.company_id, at: ms(x.at), action: x.action, ip: x.ip, userAgent: x.user_agent }));
+  }
+  // holder views (server/migrations/020_holder_views.sql)
+  async getCapTableLevel(companyId, holderId) {
+    const r = await this.q('SELECT cap_table_level FROM portal_holder_settings WHERE company_id=$1 AND holder_id=$2',
+      [companyId, holderId]);
+    return r.rows[0]?.cap_table_level || null;
+  }
+  async listCapTableLevels(companyId) {
+    const r = await this.q('SELECT * FROM portal_holder_settings WHERE company_id=$1', [companyId]);
+    return r.rows.map((x) => ({ companyId: x.company_id, holderId: x.holder_id, level: x.cap_table_level,
+      updatedAt: ms(x.updated_at), updatedBy: x.updated_by }));
+  }
+  async setCapTableLevel(r) { // a null level removes the row
+    if (!r.level) {
+      await this.q('DELETE FROM portal_holder_settings WHERE company_id=$1 AND holder_id=$2', [r.companyId, r.holderId]);
+      return;
+    }
+    await this.q(`INSERT INTO portal_holder_settings (company_id, holder_id, cap_table_level, updated_at, updated_by)
+      VALUES ($1,$2,$3,$4,$5) ON CONFLICT (company_id, holder_id) DO UPDATE SET
+      cap_table_level=EXCLUDED.cap_table_level, updated_at=EXCLUDED.updated_at, updated_by=EXCLUDED.updated_by`,
+    [r.companyId, r.holderId, r.level, ts(r.updatedAt), r.updatedBy || null]);
+  }
+  _beneficiaries(x) {
+    return x && { companyId: x.company_id, holderId: x.holder_id, entries: x.entries, updatedAt: ms(x.updated_at),
+      rec: { ciphertext: b64(x.rec_ciphertext), iv: b64(x.rec_iv), tag: b64(x.rec_tag), keyId: x.rec_key_id } };
+  }
+  async getBeneficiaries(companyId, holderId) {
+    const r = await this.q('SELECT * FROM portal_beneficiaries WHERE company_id=$1 AND holder_id=$2',
+      [companyId, holderId]);
+    return this._beneficiaries(r.rows[0]) || null;
+  }
+  async listBeneficiaries(companyId) {
+    const r = await this.q('SELECT * FROM portal_beneficiaries WHERE company_id=$1 ORDER BY holder_id', [companyId]);
+    return r.rows.map((x) => this._beneficiaries(x));
+  }
+  async putBeneficiaries(r) {
+    await this.q(`INSERT INTO portal_beneficiaries
+      (company_id, holder_id, entries, updated_at, rec_ciphertext, rec_iv, rec_tag, rec_key_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (company_id, holder_id) DO UPDATE SET entries=EXCLUDED.entries,
+      updated_at=EXCLUDED.updated_at, rec_ciphertext=EXCLUDED.rec_ciphertext, rec_iv=EXCLUDED.rec_iv,
+      rec_tag=EXCLUDED.rec_tag, rec_key_id=EXCLUDED.rec_key_id`,
+    [r.companyId, r.holderId, r.entries, ts(r.updatedAt), buf(r.rec.ciphertext), buf(r.rec.iv), buf(r.rec.tag),
+      r.rec.keyId]);
   }
   // audit
   async addAudit(a) { await this.q('INSERT INTO audit_log (company_id, user_id, action, detail, at) VALUES ($1,$2,$3,$4,$5)', [a.companyId || null, a.userId || null, a.action, JSON.stringify(a.detail || {}), ts(a.at)]); }
