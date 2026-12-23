@@ -89,8 +89,6 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
 - Certificate numbers already issued do not change. `numberedFrom` in the company data says how many entries are
   numbered in date order (everything an older version saved); later entries are numbered in the order recorded. The
   server refuses a save that moves it.
-- **Not verified by the server**: the `by` and `recorded` fields inside an entry come from the client. The audit log
-  records the signed-in user for each version.
 - **History and audit**: the last 20 versions are kept for restore. `audit_log` records who did what and when (sign-ins,
   data version numbers, member changes, and refused saves as rule codes only) and never contains company data.
 
