@@ -4,6 +4,7 @@ import { todayLocal, TERMINATION_REASONS, accelerationPreview, vestingTemplates,
 import { uid, deriveState, capTable, modelRound, waterfall, estimateFMV, vestingSchedule, sampleCompany, emptyCompany, milestoneDates, healthChecks, safeScenario, proFormaByClass, convertibleAmount, employeeEquity, checkDraftSet, draftSetEntries, draftImpact, nextSteps, fmvAt, sbcExpense, isoSplit, form3921, qsbsStatus, addMonths, stakeholderRefs, accessStatus, stakeholderReview, mergeStakeholders, rule701, deadlines, delawareFranchiseTax, parseCharter, SETUP_STEPS, setupProgress, fundingRounds, journey, capOverview, classOwnership, topInvestors, awardsSummary, safeTermsMix, projectedDilution, consentTally, equityStatement, TEAM_RELATIONSHIPS, runScenario, entityProfile, fundraiseSummary, OFFER_FLOW, packetStatus, PACKET_DOCS, mfnUpgrades, votingPower, proRataRights, fmvHistory, majorInvestors, infoReports, INFO_TERMS, boardComposition, BOARD_GROUPS, protectiveProvisions, PROTECTIVE_ACTIONS, promisedEquity, promisedSummary, isOpenPromise, checkPromise, promiseDraft } from './model.js';
 import { certificateDoc, grantNoticeDoc, boardConsentDoc, form3921Doc, incumbencyDoc, minutesDoc, convertibleDoc, investorUpdateDoc, dataRoomDoc, writtenConsentDoc, statementBody, equityStatementsDoc, page } from './docs.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
+import { prepareElection, electionDoc, electionDiffers } from './election83b.js';
 import { envelopeRequest, applySignuDoc, idempotencyKey } from './esign.js';
 import { sendForSignature, sendUploadedPdf, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText, fetchSignedBytes } from './signing.js';
 import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, consentEffective, signerLabel, isOpen } from './signhelp.js';
@@ -1477,6 +1478,13 @@ function givenUpPanel(st) {
 
 // Signature status of the holder's 83(b) election document (a saved election template, or their co-founder packet).
 const electionSig = (holderId) => { const e = latestFor(holderEnvs(holderId).filter(x => /^template:[^:]+:election83b$/.test(x.docRef) || x.docRef.startsWith('packet:'))); return e ? ` <span class="muted">Signature</span> ${envPill(e)}` : ''; };
+// The election form for one issuance: prepare it from the ledger, then open it and send it to the holder to sign.
+function electionActions(r) {
+  const d = electionDoc(data, r.txId), can = storeCanWrite();
+  if (!d) return can && r.status === 'due' ? `<p><a class="btn small primary" href="#/template/election83b?tx=${encodeURIComponent(r.txId)}">Prepare 83(b)</a> <span class="muted">Fills in the form from this issuance for you to check.</span></p>` : '';
+  const env = sigFor('template', d.id, 'election83b'), diff = r.status === 'due' ? electionDiffers(data, d, ui.asOf) : [];
+  return `<p>83(b) form ${pillOf(env)} <button type="button" class="btn small" data-act="doc" data-kind="saved" data-id="${esc(d.id)}">Open</button>${can && r.status === 'due' ? ` ${env ? '' : signSendBtn('template', 'election83b', d.id) + ' '}<a class="btn small" href="#/template/election83b?doc=${encodeURIComponent(d.id)}">Edit</a>` : ''}</p>${diff.length ? `<p class="muted">Check before it is mailed: the form differs from the ledger on ${esc(diff.join(', '))}.</p>` : ''}`;
+}
 function elections83bPanel(st) {
   const list = elections83b(data, st);
   const need = list.filter(r => r.status === 'due' || r.status === 'missed');
@@ -1489,7 +1497,8 @@ function elections83bPanel(st) {
   <table><thead><tr><th>Holder</th><th class="r">Shares</th><th>Purchased</th><th>Deadline</th><th>Time left</th></tr></thead><tbody>
   ${need.map(r => `<tr><td>${holderName(r.holderId)}</td><td class="r">${num(r.shares)}</td><td>${r.date}</td><td>${r.due}</td><td>${r.status === 'missed' ? `<span class="tag missed">Missed by ${-r.daysLeft} day${r.daysLeft === -1 ? '' : 's'}</span>` : `${r.daysLeft} day${r.daysLeft === 1 ? '' : 's'}`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No holders need an election right now.</td></tr>'}</tbody></table></section>
   <section class="card"><h2>Filing records</h2>
-  ${list.map(r => `<form class="grid-form" data-form="e83-save" data-tx="${esc(r.txId)}"><h3>${holderName(r.holderId)} · ${num(r.shares)} shares bought ${r.date} <span class="tag ${ELECTION_TAG[r.status]}">${LABEL[r.status]}</span>${electionSig(r.holderId)}</h3>
+  ${list.map(r => `<form class="grid-form" data-form="e83-save" data-tx="${esc(r.txId)}"><h3>${holderName(r.holderId)} · ${num(r.shares)} shares bought ${r.date} <span class="tag ${ELECTION_TAG[r.status]}">${LABEL[r.status]}</span>${electionDoc(data, r.txId) ? '' : electionSig(r.holderId)}</h3>
+    ${electionActions(r)}
     <label>Mailed on<input name="filedOn" type="date" value="${esc(r.filedOn)}"></label><label>Tracking number<input name="tracking" value="${esc(r.tracking)}"></label>
     <label class="check"><input type="checkbox" name="proofSaved" ${r.proofSaved ? 'checked' : ''}> Proof of mailing saved</label>
     ${r.packetId ? '' : `<label class="check"><input type="checkbox" name="notNeeded" ${r.status === 'not needed' ? 'checked' : ''}> No election needed</label>`}
@@ -1941,17 +1950,21 @@ function templates() {
 function templateView(id) {
   const t = TEMPLATES.find(x => x.id === id); if (!t) return '<p>Template not found. <a href="#/templates">All templates</a></p>';
   const docId = query().get('doc'); const existing = (data.documents || []).find(d => d.id === docId);
-  const v = existing ? existing.values : {};
+  // ?tx= (the Prepare 83(b) button) starts the election from an issuance in the ledger
+  const prep = id === 'election83b' && (existing?.values?.txId || query().get('tx')) ? prepareElection(data, existing?.values?.txId || query().get('tx'), ui.asOf) : null;
+  if (id === 'election83b' && !existing && query().get('tx') && !prep) return '<p>An election can no longer be prepared for this issuance: its deadline has passed, or it is already recorded. <a href="#/manage?tab=83b">83(b) elections</a></p>';
+  const v = existing ? existing.values : prep ? prep.values : {};
   const field = (f) => {
     const val = v[f.name] ?? f.value ?? (f.type === 'date' ? today() : '');
     if (f.type === 'party') return `<label>${esc(f.label)}<select name="${f.name}" required><option value="">Choose…</option>${data.stakeholders.map(s => `<option value="${s.id}" ${s.id === val ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`;
     if (f.type === 'class') return `<label>${esc(f.label)}<select name="${f.name}">${data.classes.map(c => `<option value="${c.id}" ${c.id === val ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>`;
     if (f.type === 'select') return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map(o => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
-    return `<label>${esc(f.label)}<input name="${f.name}" type="${f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'}" ${f.type === 'number' ? 'step="any" min="0"' : ''} value="${esc(val)}" required></label>`;
+    return `<label${prep && f.name === 'restrictions' ? ' style="grid-column: 1 / -1"' : ''}>${esc(f.label)}<input name="${f.name}" type="${f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'}" ${f.type === 'number' ? 'step="any" min="0"' : ''} value="${esc(val)}" required></label>`;
   };
   return `<div class="head"><h1>${esc(t.name)}</h1><span class="tag">${esc(t.category)}</span></div>
   <p class="muted"><a href="#/templates">‹ All templates</a> · ${esc(t.blurb)}</p>
-  <section class="card"><form class="grid-form" data-form="tpl" data-id="${t.id}" data-doc="${existing ? existing.id : ''}">${t.fields.map(field).join('')}<button class="btn primary">${existing ? 'Save and open' : 'Create and open'}</button></form>
+  ${prep ? `<section class="card"><h2>Check before you create it</h2><p>${existing ? 'Compare the form with the signed agreement.' : 'Filled in from the ledger. Compare it with the signed agreement.'} Once it is mailed, the election generally can't be undone.</p><ul>${prep.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
+  <section class="card"><form class="grid-form" data-form="tpl" data-id="${t.id}" data-doc="${existing ? existing.id : ''}">${v.txId ? `<input type="hidden" name="txId" value="${esc(v.txId)}">` : ''}${t.fields.map(field).join('')}<button class="btn primary">${existing ? 'Save and open' : 'Create and open'}</button></form>
   ${data.stakeholders.length ? '' : '<p class="muted">Add the other party on <a href="#/stakeholders">Stakeholders</a> first.</p>'}</section>`;
 }
 
@@ -2176,7 +2189,7 @@ function how() {
   <h2>10. Issue equity in draft sets</h2><p>Issuances are prepared as a named set of rows (shares or options) that doesn't touch the ownership table. The set is checked as a batch against authorized shares and plan availability, with a preview of ownership before and after; once approved, it is issued to the ledger in one step.</p>
   <h2>11. Compliance &amp; tax</h2><p>409A values are recorded with dates; one is current for 12 months or until a priced round, and options granted below it are flagged. Stock-based compensation expense values each grant with Black-Scholes at grant and spreads it over the vesting period, reversing unvested expense on termination. The ISO $100K rule treats ISOs above $100,000 first exercisable per person per year as non-qualified. Form 3921 rows list each ISO exercise. The QSBS estimate applies the holding-period tiers to shares bought from the company.</p>
   <h2>12. Stakeholder records</h2><p>The stakeholder list can be searched, sorted, filtered and changed in bulk (relationship, cost center, invited). Access shows whether a person could get a holder login: they need an email and something to hold. A review queue flags likely duplicates (same employee ID, same email, or the same name ignoring case and punctuation) and records missing what tax forms need; merging moves every ledger entry and draft row to the kept record. A record that appears in the ledger can't be deleted, only merged.</p>
-  <h2>13. Documents and templates</h2><p>Certificates, grant notices, board consents for draft sets, SAFE summaries, Form 3921 statements, a certificate of incumbency and annual meeting minutes are generated from the ledger each time they're opened. Agreement templates (confidentiality, advisor, IP assignment, contractor, founder stock purchase, warrant, promissory note, general board consent) take a stakeholder and a few terms and are saved under Documents so they can be edited and reopened.</p>
+  <h2>13. Documents and templates</h2><p>Certificates, grant notices, board consents for draft sets, SAFE summaries, Form 3921 statements, a certificate of incumbency and annual meeting minutes are generated from the ledger each time they're opened. Agreement templates (confidentiality, advisor, IP assignment, contractor, founder stock purchase, warrant, promissory note, general board consent) take a stakeholder and a few terms and are saved under Documents so they can be edited and reopened. For restricted shares, Prepare 83(b) on Manage equity &gt; 83(b) elections fills the election in from the ledger, ready to check, sign and mail.</p>
   <h2>14. Deadlines and limits</h2><p>Due dates come from the records: Delaware's March 1 report, Form D 15 days after each first sale, Form 3921 by January 31, 409A renewals, note maturities, cliffs, 90-day exercise windows after termination and option expiry, plus your own reminders. Rule 701 compares the last 12 months of grants (at exercise price) with the larger of $1M or 15% of assets, or 15% of outstanding common. Delaware franchise tax is estimated both ways (authorized shares and assumed par value) and the lower is shown.</p>
   <h2>15. Accounts</h2><p>Sign-in uses email and password; passwords are stored as salted PBKDF2 hashes, five wrong attempts lock the account for a minute, and each account has its own company data. With two-step sign-in turned on (Security page), a second screen asks for the 6-digit code from an authenticator app; you can trust a device for 30 days or use a one-time backup code instead. If you asked for a page before signing in, you land on it afterwards. Data stays in this browser; a hosted version would move the ledger and accounts to a server.</p>
   </section>`;
@@ -2516,7 +2529,7 @@ app.addEventListener('submit', async (ev) => {
       let doc = docs.find(x => x.id === f.dataset.doc);
       if (doc) Object.assign(doc, { values: d, title: t.name + (partyName ? ' · ' + partyName : ''), updated: new Date().toISOString() });
       else { doc = { id: uid('doc'), templateId: t.id, title: t.name + (partyName ? ' · ' + partyName : ''), values: d, created: new Date().toISOString() }; docs.push(doc); }
-      save(); showHtml(renderTemplate(data, t, d), doc.title); go('documents'); return;
+      save(); showHtml(renderTemplate(data, t, d), doc.title); go(d.txId ? 'manage?tab=83b' : 'documents'); return;
     }
     case 'saveview': { const q = query(); q.set('cols', capCols().join(',')); (data.savedViews || (data.savedViews = [])).push({ id: uid('view'), page: route()[0], name: d.name.trim(), query: q.toString() }); save(); break; }
     case 'raise-in': return;

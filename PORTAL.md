@@ -248,4 +248,6 @@ Holder (cookie `portal_session`):
   app refreshes envelopes and publishes again (there is no webhook-to-snapshot path yet).
 - Exercise requests cover ISOs, NSOs and warrants. RSU settlement and SAR payouts stay admin-only.
 - The admin must republish for holders to see new records.
-- The portal shows the 83(b) status the admin has recorded; it cannot file anything.
+- The portal shows the 83(b) status the admin has recorded; it cannot file anything. An owner or admin can fill in the
+  election from the ledger (Manage equity > 83(b) elections > Prepare 83(b)) and send it to the holder to sign; the holder
+  prints it, adds their taxpayer ID and mails it.

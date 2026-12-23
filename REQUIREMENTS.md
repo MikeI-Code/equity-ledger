@@ -40,7 +40,7 @@ Status: ✅ already in the app · 🟡 partial · ❌ missing. Priority: P1 buil
 |---|---|---|---|
 | 4.1 | Co-founder packet: stock purchase agreement, board consent, IP assignment, 83(b), sent for signature | ✅ | — |
 | 4.2 | Joint escrow instructions and stock assignment separate from certificate in the founder package | ❌ | P1 |
-| 4.3 | Fill-in 83(b) election for any restricted grant, and a record of mailing proof (tracking number, date) | 🟡 | P1 |
+| 4.3 | Fill-in 83(b) election for any restricted grant, and a record of mailing proof (tracking number, date) | ✅ | — |
 | 4.4 | Advisor agreement with equity | ✅ | — |
 | 4.5 | Employee offer letter with optional equity grant | ❌ | P1 |
 | 4.6 | Consulting agreement: company and individual versions | 🟡 | P1 |
