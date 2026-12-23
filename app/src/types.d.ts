@@ -1028,12 +1028,17 @@ export interface SbcExpense {
     grantId: string;
     label: string;
     holderId: string;
-    fmvUsed: number;
+    awardType: PlanAwardType;
+    fmvUsed: number | null;
     fmvMissing: boolean;
-    perOption: number;
-    fairValue: number;
+    /** '' when valued. Otherwise the figures are null and the award is not in the totals. */
+    missing: '' | 'no_value' | 'cash_settled';
+    perOption: number | null;
+    fairValue: number | null;
     recognised: number;
-    remaining: number;
+    remaining: number | null;
   }[];
+  /** How many awards lack a value. */
+  missing: number;
   byYear: { year: string; amount: number }[];
 }

@@ -154,12 +154,26 @@ function expenseCard(ctx, st) {
   const sbc = sbcExpense(data, st, { volatility: comp.volatility / 100, riskFree: comp.riskFree / 100 });
   const years = sbc.byYear.map((r) => `<tr><td>${r.year}</td>${cell(money(r.amount, 0))}</tr>`);
   const noPrice = ' <span class="muted">· no 409A, used exercise price</span>';
-  const grants = sbc.grants.map(
-    (g) =>
-      `<tr><td>${esc(g.label)} (${holderName(g.holderId)})${g.fmvMissing ? noPrice : ''}</td>` +
-      `${cell(price(g.perOption))}${cell(money(g.fairValue, 0))}${cell(money(g.recognised, 0))}` +
-      `${cell(money(g.remaining, 0))}</tr>`,
-  );
+  const why = {
+    no_value: ['Missing value', ' <span class="tag bad">no 409A value at grant: left out of the total</span>'],
+    cash_settled: ['Not estimated', ' <span class="muted">· paid in cash: left out of the total</span>'],
+  };
+  const grants = sbc.grants.map((g) => {
+    const name = `${esc(g.label)} (${holderName(g.holderId)})`;
+    if (g.missing) {
+      const [mark, note] = why[g.missing];
+      return `<tr><td>${name}${note}</td>${cell(mark)}${cell(mark)}${cell('—')}${cell('—')}</tr>`;
+    }
+    return (
+      `<tr><td>${name}${g.fmvMissing ? noPrice : ''}</td>` +
+      `${cell(price(Number(g.perOption)))}${cell(money(Number(g.fairValue), 0))}${cell(money(g.recognised, 0))}` +
+      `${cell(money(Number(g.remaining), 0))}</tr>`
+    );
+  });
+  const warning = sbc.missing
+    ? `<p class="note">${sbc.missing} award${sbc.missing === 1 ? ' has' : 's have'} no 409A value on the grant ` +
+      'date and are not in these totals.</p>'
+    : '';
   return (
     '<section class="card"><h2>Stock-based compensation expense</h2>\n    <form class="grid-form" ' +
     'data-form="comp-input"><label>Expected volatility %<input name="volatility" type="number" min="1" ' +
@@ -167,7 +181,8 @@ function expenseCard(ctx, st) {
     `min="0" max="20" step="0.1" value="${comp.riskFree}"></label></form>\n    <p class="muted">Each grant is ` +
     'valued at grant with Black-Scholes (stock price = 409A value at grant, expected term = (vesting years + ' +
     '10) / 2), then expensed evenly over its vesting months. Expense stops at termination and unvested expense ' +
-    'is reversed.</p>\n    <div class="grid2"><div class="scroll"><table><thead><tr><th>Year</th>' +
+    `is reversed. An estimate: confirm with your accountant.</p>\n    ${warning}` +
+    '<div class="grid2"><div class="scroll"><table><thead><tr><th>Year</th>' +
     `<th class="r">Expense</th></tr></thead><tbody>${years.join('') || emptyRow(2, 'No grants.')}</tbody></table>` +
     '</div>\n    <div class="scroll"><table><thead><tr><th>Grant</th><th class="r">Fair value / option</th>' +
     '<th class="r">Total fair value</th><th class="r">Expensed so far</th><th class="r">Still to expense</th>' +

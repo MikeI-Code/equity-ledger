@@ -13,6 +13,7 @@ import {
   isPhantom, offerStatus, isAccepted, isRefused, nextOffer, approvalFrom, applyOutcome, netExercise,
   timeOnly, earnedBy, undecidedUnits,
 } from './awardEvents.js';
+import { expensedAwards, unvalued, reversedUnits } from './expense.js';
 
 // A difference of two prices, without the binary noise of the subtraction.
 const roundDiff = (price) => roundTo(price, 10);
@@ -1205,12 +1206,20 @@ export function blackScholesCall(S, K, T, r, sigma) {
  */
 export function sbcExpense(data, state, { volatility = 0.6, riskFree = 0.04 } = {}) {
   const byYear = {};
-  const grants = state.grants.map(g => {
-    const f = fmvAt(data, g.date, state.asOf);
-    const K = g.originalStrike ?? g.strike; // expense is measured at grant
+  const grants = expensedAwards(state).map(g => {
+    const type = awardTypeOf(g);
+    const rsa = type === 'RSA';
+    // restricted stock is kept as made, so it is valued in the shares of its own day
+    const f = fmvAt(data, g.date, rsa ? g.date : state.asOf);
+    const row = { grantId: g.id, label: g.label, holderId: g.holderId, awardType: type, fmvMissing: !f };
+    const why = unvalued(type, f);
+    if (why) return { ...row, missing: why, fmvUsed: null, perOption: null, fairValue: null, recognised: 0, remaining: null };
+    const K = +(g.originalStrike ?? g.strike) || 0; // expense is measured at grant
     const S = f ? f.value : K;
     const T = ((g.months || 48) / 12 + 10) / 2;
-    const perOption = blackScholesCall(S, K, T, riskFree, volatility);
+    // restricted stock is owned at once, so it is worth its value less what was paid for it
+    const perOption = rsa ? Math.max(0, S - K) : blackScholesCall(S, K, T, riskFree, volatility);
+    const missed = reversedUnits(g);
     const fair = perOption * g.shares;
     const stop = g.terminatedOn && g.terminatedOn <= state.asOf ? g.terminatedOn : state.asOf;
     let recognised = 0, shown = 0;
@@ -1220,20 +1229,34 @@ export function sbcExpense(data, state, { volatility = 0.6, riskFree = 0.04 } = 
       byYear[year] = sumMoney([byYear[year] || 0, next - shown]);
       shown = next;
     };
+    let units = g.shares;
     for (let m = 0; m < (g.months || 1); m++) {
-      const monthStart = addMonths(g.vestStart, m);
+      const monthStart = addMonths(g.vestStart || g.date, m);
       if (monthStart >= stop) break;
-      const amt = fair / (g.months || 1);
-      book(monthStart.slice(0, 4), amt);
+      // a result that was not met takes back its part of what was already booked
+      while (missed.length && missed[0].date <= monthStart) {
+        const gone = missed.shift();
+        book(gone.date.slice(0, 4), -(recognised * gone.units) / units);
+        units -= gone.units;
+      }
+      book(monthStart.slice(0, 4), (perOption * units) / (g.months || 1));
     }
+    for (const gone of missed.filter((r) => r.date <= stop)) {
+      book(gone.date.slice(0, 4), -(recognised * gone.units) / units);
+      units -= gone.units;
+    }
+    const expected = perOption * units;
     if (g.terminatedOn && g.terminatedOn <= state.asOf) {
-      const keep = fair * (vestedShares(g, g.terminatedOn) / g.shares);
+      const keep = expected * (vestedShares(g, g.terminatedOn) / units);
       const reversal = recognised - keep;
       if (reversal > 0) book(g.terminatedOn.slice(0, 4), -reversal);
     }
-    return { grantId: g.id, label: g.label, holderId: g.holderId, fmvUsed: S, fmvMissing: !f, perOption, fairValue: roundCents(fair), recognised: shown, remaining: g.terminatedOn ? 0 : roundCents(roundCents(fair) - shown) };
+    return { ...row, missing: '', fmvUsed: S, perOption, fairValue: roundCents(units === g.shares ? fair : expected), recognised: shown, remaining: g.terminatedOn ? 0 : roundCents(roundCents(expected) - shown) };
   });
-  return { grants, byYear: Object.entries(byYear).sort().map(([year, amount]) => ({ year, amount })) };
+  return {
+    grants, missing: grants.filter((g) => g.missing === 'no_value').length,
+    byYear: Object.entries(byYear).sort().map(([year, amount]) => ({ year, amount })),
+  };
 }
 
 // ISO $100K rule: per person, ISOs first becoming exercisable in one calendar year are ISOs only
