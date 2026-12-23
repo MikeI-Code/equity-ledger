@@ -129,7 +129,8 @@ const granted = ledger()[saved];
 assert.deepEqual([granted.awardType, granted.settleIn, granted.accelIfNotAssumed], ['SAR', 'shares', true]);
 assert.equal(granted.fmvOverride.reason, 'Board approved a lower price');
 show('plan/plan');
-await app.submit({ form: 'plan-save', id: 'plan' }, { ...terms, awardTypes: ['ISO', 'RSU', 'SAR'], vestingTemplateId: '', documentId: 'doc1' });
+const editor = { ...terms, awardTypes: ['ISO', 'RSU', 'SAR'], vestingTemplateId: '', documentId: 'doc1' };
+await app.submit({ form: 'plan-save', id: 'plan' }, editor);
 assert.equal(plan().documentId, 'doc1');
 accepted(fresh);
 

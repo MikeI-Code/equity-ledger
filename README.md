@@ -58,6 +58,17 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   acceleration terms (percent, the window before and after a sale, the qualifying terminations), so a repurchase
   option that lapses on a sale or a termination after one is applied to the vested count and to what the
   company can still buy back.
+- **Changes after the grant:**
+  - **Leaving:** record a departure with its reason (including death or disability), preview what is cancelled, held
+    or still exercisable, and reverse it if it was wrong. Exercise windows come from the departure, the grant or the
+    plan (90 days if none says), vested options lapse when the window closes, and a plan can be set not to take lapsed
+    options back. A second departure cannot reopen a window; correct the recorded one.
+  - **Splits, conversions and repricing:** stock splits and reverse splits, preferred converting into common, and
+    repricing an option with its reason and approval. A split never takes away units that had vested.
+  - **Exercise and awards:** net and early exercise, cash-out of units, performance conditions (results up to 100%),
+    offers that are accepted or declined, board approvals and phantom units.
+  - Preferred stock counts towards ownership and fully diluted figures as the common it converts into. Share counts
+    are shown as held. Converted stock keeps its earlier QSBS holding period.
 - **Modelling:**
   - Priced rounds with an option-pool top-up and SAFE/note conversion. Post-money SAFEs convert as
     the YC post-money SAFE defines it.
@@ -66,7 +77,8 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   - A probability-weighted common-stock value estimate.
 - **Compliance and tax:** 409A history and expiry, stock-comp expense (Black-Scholes), the ISO
   $100K rule, Form 3921 data, QSBS holding periods, Rule 701 limits, a Delaware franchise tax
-  estimate by both methods, and a deadlines calendar.
+  estimate by both methods, and a deadlines calendar. Data health warns when a recorded exercise payment no longer matches the price
+  in force, for example after a repricing is corrected.
 - **Documents:** certificates, grant notices, board and stockholder consents, investor updates and
   agreement templates. Includes the YC post-money SAFE and Series Seed forms (see [NOTICE](NOTICE)).
   E-signature works through a self-hosted [SignuDoc](https://github.com/NYLLON-SOFTWARE/signudoc).
