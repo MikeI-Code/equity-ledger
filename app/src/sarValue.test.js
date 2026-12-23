@@ -11,6 +11,8 @@ const data = company({
   ledger: [
     tx('g', 'grant', '2024-01-01', {
       holderId: 'ada', poolId: 'plan', shares: 100, strike: 1, awardType: 'SAR', label: 'SAR-1',
+      vestStart: '2023-01-01',
+      months: 12,
     }),
     tx('p', 'pool', '2024-01-01', { poolId: 'plan', shares: 100 }),
     tx('x', 'exercise', '2025-01-01', { grantId: 'g', shares: 10 }),
