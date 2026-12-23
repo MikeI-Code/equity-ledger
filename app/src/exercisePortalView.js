@@ -75,7 +75,8 @@ function quoteHtml(/** @type {Row} */ quote) {
   const words = cashOut ? AGREEMENT.cashout : AGREEMENT[t.method === 'net' ? 'net' : 'cash']
     + (t.early ? AGREEMENT.early : '');
   const election = t.early ? `<p class="note"><b>83(b) election:</b> it must reach the IRS within 30 days of the
-    exercise date, with no extension. If the exercise were today, that is ${esc(quote.electionDueIfToday)}. Ask your own tax
+    exercise date, with no extension. If the exercise were today, that is
+    ${esc(quote.electionDueIfToday)}. Ask your own tax
     adviser.</p>` : '';
   return `<div class="note-box"><h3>${cashOut ? 'Cash-out request' : 'Exercise agreement'}</h3>${rows(pairs)}
     ${estimateHtml(quote.estimate)}${election}<p>${words}</p>
@@ -131,7 +132,8 @@ function paymentHtml(/** @type {Row} */ view, /** @type {Row} */ r) {
   const payment = view.exercise?.payment;
   const how = payment?.instructions
     ? `<pre class="pay-to">${esc(payment.instructions)}</pre><p class="muted">Check these with the company by a
-      route you already know before you send money, especially if they changed (last change ${esc(payment.updatedOn)}).</p>`
+      route you already know before you send money, especially if they changed (last change
+    ${esc(payment.updatedOn)}).</p>`
     : '<p class="note">The company has not entered payment instructions. Ask them how to pay.</p>';
   if (r.status !== 'awaiting_payment') return '';
   const receipt = view.canUpload ? `<label>Receipt (optional: PDF, PNG or JPEG)<input name="receipt" type="file"
