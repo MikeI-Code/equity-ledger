@@ -194,7 +194,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       }
       if (path.startsWith('/admin/offers')) {
         const company = await uploadContext(env, accounts, { companyId: scope.companyId });
-        const out = await adminOfferRoute({ env, store, company, signing, now }, path, m, data);
+        const out = await adminOfferRoute({ env, store, company, signing, now }, path, m, data, adminName(scope));
         return out ? json(200, out) : err(404, 'not_found', 'No such route.');
       }
       if (path.startsWith('/admin/holder-')) {

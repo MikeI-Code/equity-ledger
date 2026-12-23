@@ -16,6 +16,7 @@ import { putRoleChange } from './ledgerWrites.js';
  *   sub: string, method: string, body: Record<string, any>, ifMatch: string,
  *   json: (status: number, body: unknown, headers?: Record<string, string>) => Response,
  *   invited: (invite: {token: string}) => object,
+ *   portal?: () => Promise<any>,
  * }} Call
  */
 
@@ -25,7 +26,7 @@ async function invite(/** @type {Call} */ c) {
 
 async function change(/** @type {Call} */ c) {
   const sent = { op: c.body.op, args: c.body.args, ifMatch: c.ifMatch };
-  return c.json(200, await putRoleChange(c.store, c.keys, c.auth, c.companyId, sent, c.now));
+  return c.json(200, await putRoleChange(c.store, c.keys, c.auth, c.companyId, sent, c.now, c.portal));
 }
 
 async function exportCsv(/** @type {Call} */ c) {

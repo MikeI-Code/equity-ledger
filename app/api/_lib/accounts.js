@@ -135,8 +135,9 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       const id = decodeURIComponent(cm[1]); const sub = cm[2] || '';
       // custom roles (accessRoutes.js)
       const ifMatchHeader = (req.headers.get('if-match') || '').replace(/^W\//, '').replace(/"/g, '').trim();
+      const portal = async () => portalStore || createPortalStore(env);
       const custom = await accessRoute({
-        store, keys, auth, companyId: id, sub, method: m, body, now, json, ifMatch: ifMatchHeader,
+        portal, store, keys, auth, companyId: id, sub, method: m, body, now, json, ifMatch: ifMatchHeader,
         invited: (inv) => ({ ...inv, link: `${allowedOrigins(env)[0] || url.origin}/#/invite/${inv.token}` }),
       });
       if (custom) return custom;
@@ -148,7 +149,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       if (sub === '/data' && m === 'GET') { const r = await svc.getCompanyData(store, keys, auth, id); return json(200, r, { etag: `"${r.version}"` }); }
       if (sub === '/data' && m === 'PUT') {
         const ifMatch = (req.headers.get('if-match') || '').replace(/^W\//, '').replace(/"/g, '').trim() || body.version;
-        const r = await svc.putCompanyData(store, keys, auth, id, { data: body.data, ifMatch, importHistory: body.importHistory }, now);
+        const r = await svc.putCompanyData(store, keys, auth, id, { data: body.data, ifMatch, importHistory: body.importHistory }, now, portal);
         return json(200, r, { etag: `"${r.version}"` });
       }
       if (sub === '/versions' && m === 'GET') return json(200, await svc.listVersions(store, auth, id));

@@ -4,8 +4,13 @@
 import assert from 'node:assert/strict';
 import { COMPANY, TOKEN } from './testOfferServer.js';
 import { tx } from './testCompany.js';
+import { answerEntry } from './offerRows.js';
+import { offerFeature } from './offerPages.js';
+import { onEvent } from '../api/_lib/events.js';
 import { requestServer, requestCompany, grantOf } from './testRequestCompany.js';
 
+/** @type {string[]} */
+const heard = [];
 const DAY = 24 * 3600 * 1000;
 const ada = async (/** @type {Awaited<ReturnType<typeof requestServer>>} */ t) => (
   t.signIn('ada', 'ada@example.test'));
@@ -117,6 +122,101 @@ async function awaiting() {
   const listed = (await t.call('/requests', { token: TOKEN })).json.requests;
   assert.equal(listed[0].status, 'payment_reported', 'a payment already reported stays for the admin');
   assert.equal(listed[0].payment.reference, 'W1');
+}
+
+// ---------- XL-6: a request that was called off cannot be recorded ----------
+{
+  const { t, id } = await confirmedUnsaved();
+  const held = (await t.act(id, 'confirm')).json.entry;
+  await t.act(id, 'reopen');
+  const reopened = await t.put(held);
+  assert.equal(reopened.status, 422, 'not while the confirmation is undone');
+  assert.equal((await t.put({ ...held, requestId: undefined })).status, 422, 'the entry id names its request');
+  await t.act(id, 'cancel');
+  const cancelled = await t.put(held);
+  assert.equal(cancelled.status, 422);
+  assert.match(cancelled.body.error.message, /cancelled/);
+  assert(!(await t.saved()).data.ledger.some((/** @type {any} */ e) => e.id === held.id));
+}
+{
+  const { t, id } = await confirmedUnsaved();
+  await t.act(id, 'reopen');
+  const { entry } = (await t.act(id, 'confirm')).json;
+  assert.equal((await t.put(entry)).status, 200, 'confirmed again, it is recorded');
+  assert.equal((await t.act(id, 'complete')).status, 200);
+}
+{
+  // an exercise from before this server, or typed in by hand, names no request here
+  const t = await requestServer(requestCompany([grantOf('g1', 'ada', 480)]));
+  assert.equal((await t.put(tx('tx_old', 'exercise', '2026-12-23',
+    { grantId: 'g1', shares: 1, requestId: 'xr_elsewhere' }))).status, 200);
+}
+
+// ---------- XL-5: an answer given in time holds its units until it is recorded or rejected ----------
+async function answered() {
+  const t = await requestServer(requestCompany([grantOf('g1', 'ada', 480, { date: '2026-12-01' }),
+    tx('o1', 'offer', '2026-12-01', { grantId: 'g1', status: 'offered', expiresOn: '2026-12-23' })], 480));
+  const cookie = await ada(t);
+  const { offers } = (await t.call('/me', { cookie })).json;
+  const accept = { response: 'accept', name: 'Ada Example', termsHash: offers[0].termsHash };
+  assert.equal((await t.post('/offers/g1', accept, cookie)).status, 200);
+  t.clock.now += DAY;
+  return t;
+}
+const another = grantOf('g2', 'bo', 480, { date: '2026-12-24' });
+const waiting = async (/** @type {Awaited<ReturnType<typeof requestServer>>} */ t) => (
+  (await t.call('/admin/offers', { token: TOKEN })).json.answers);
+{
+  const t = await answered();
+  const refused = await t.put(another);
+  assert.equal(refused.status, 422, 'held units cannot be granted away');
+  assert.match(refused.body.error.message, /G1.*not recorded/);
+  assert.equal((await t.put(tx('pl', 'pool', '2026-12-24', { poolId: 'plan', shares: -100 }))).status, 422,
+    'nor taken out of the plan');
+  const [answer] = await waiting(t);
+  assert.equal((await t.put(answerEntry('owner@example.test', answer))).status, 200, 'it can still be recorded');
+  assert.equal((await t.put(another)).status, 422, 'and then the plan is simply full');
+}
+{
+  const t = await answered();
+  heard.length = 0;
+  onEvent((_, e) => heard.push(e.kind));
+  assert.equal((await t.admin('/admin/offers/g1/reject')).status, 200);
+  assert.equal((await t.admin('/admin/offers/g1/reject')).status, 409, 'once');
+  assert.deepEqual(await waiting(t), []);
+  assert.deepEqual(heard, ['offer.expired']);
+  assert((await t.accounts.listAudit(COMPANY, 100)).some((/** @type {any} */ a) => a.action === 'offer.answer_rejected'
+    && a.detail.grantId === 'g1'));
+  assert.equal((await t.put(another)).status, 200, 'rejected, its units are free');
+}
+
+// the answers card offers the choice
+{
+  const t = await answered();
+  const real = globalThis.fetch;
+  globalThis.sessionStorage = /** @type {any} */ ({ getItem: () => TOKEN, setItem() {}, removeItem() {} });
+  globalThis.fetch = /** @type {any} */ (async (/** @type {string} */ url, /** @type {any} */ init) => {
+    const out = await t.call(url.replace('/api/portal', ''), { method: init.method || 'GET', token: TOKEN,
+      body: init.body ? JSON.parse(init.body) : undefined });
+    return new Response(JSON.stringify(out.json), { status: out.status });
+  });
+  let page = '';
+  const ctx = /** @type {any} */ ({
+    data: t.data, today: () => '2026-12-24', route: () => ['offers'], esc: String, num: String,
+    holderName: String, drafts: () => [], DRAFT_STATUS: {}, sure: async () => true, toast: () => {},
+    render: () => {
+      page = feature.pages?.offers('') || '';
+    },
+  });
+  const feature = offerFeature(ctx);
+  const loaded = () => new Promise((resolve) => { setTimeout(resolve, 50); });
+  ctx.render();
+  await loaded();
+  assert.match(page, /data-act="offer-reject" data-id="g1"/);
+  await feature.actions?.['offer-reject'](/** @type {any} */ ({ dataset: { id: 'g1' } }), /** @type {any} */ ({}));
+  assert.deepEqual(await waiting(t), []);
+  assert(!page.includes('data-act="offer-reject"'));
+  globalThis.fetch = real;
 }
 
 console.log('requestRecords: ok');
