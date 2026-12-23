@@ -16,9 +16,12 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "eslint": "^10.17.0",
     "eslint-plugin-jsdoc": "^63.3.3",
     "globals": "^17.15.1",
+    "typescript": "^7.1.2",
     "vite": "^5.4.0"
   },
   "dependencies": {
