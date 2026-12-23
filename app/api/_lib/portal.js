@@ -20,6 +20,8 @@ import { createAccountStore } from './accounts/store.js';
 import { portalAdminFor } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
 import * as up from './portal/uploads.js';
+import { adminOfferRoute, answerForHolder, offersForHolder } from './portal/offerRoutes.js';
+import { emitEvent } from './events.js';
 
 const COOKIE = 'portal_session';
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -111,6 +113,11 @@ async function tell(notify, fn) {
   if (notify) try { await fn(notify); } catch (e) { console.error('[email] not queued:', e.message); }
 }
 
+// What a person should hear about an exercise request. `data` holds ids and counts only.
+const exerciseEvent = (env, now, kind, companyId, request, holderId) => emitEvent({ env, now }, {
+  kind, companyId: companyId || '', holderId, subject: request.id, data: { grantId: request.grantId, shares: request.shares },
+});
+
 const mailer = (env) => { const cfg = emailConfig(env); return cfg && ((m) => sendEmail(cfg, m)); };
 
 // Always a download, never shown inside this site.
@@ -131,7 +138,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     const data = sendingFile ? {} : await body(req);
 
     // ---------- admin routes ----------
-    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads') || /^\/admin\/rooms(\/|$)/.test(path);
+    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads') || /^\/admin\/rooms(\/|$)/.test(path) || /^\/admin\/offers(\/|$)/.test(path);
     if (adminRoute) {
       if (roomPost && m === 'POST' ? limited('adminfile:' + ip, 600, 60000) : limited('admin:' + ip, 120, 60000)) return err(429, 'rate_limited', 'Too many requests.');
       const scope = await adminScope(req, env, accounts, now);
@@ -149,6 +156,11 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (path === '/revoke' && m === 'POST') return json(200, await svc.revokeHolder(store, data.holderId, scope));
       if (path === '/admin/status' && m === 'GET') return json(200, { holders: await svc.holderStatuses(store, now, scope), companyId: scope.companyId || null, via: scope.via });
       if (path === '/requests' && m === 'GET') return json(200, { requests: await svc.listRequests(store, { status: url.searchParams.get('status') || undefined }, scope) });
+      if (path.startsWith('/admin/offers')) {
+        const company = await uploadContext(env, accounts, { companyId: scope.companyId });
+        const out = await adminOfferRoute({ env, store, company, signing, now }, path, m, data);
+        return out ? json(200, out) : err(404, 'not_found', 'No such route.');
+      }
       if (path.startsWith('/admin/rooms')) {
         if (scope.via !== 'session') return err(403, 'account_required', 'Sign in as an owner or admin of this company to manage deal rooms.');
         const acc = accounts || await createAccountStore(env), keys = loadKeys(env), co = scope.companyId, me = scope.userId;
@@ -184,6 +196,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const dm = path.match(/^\/requests\/([^/]+)\/decide$/);
       if (dm && m === 'POST') {
         const request = await svc.decideRequest(store, decodeURIComponent(dm[1]), data, now, scope);
+        await exerciseEvent(env, now, `exercise.${request.status}`, scope.companyId, request, request.holderId);
         await tell(notify, async (n) => {
           const email = await svc.holderEmail(store, request.holderId), company = scope.companyId && await (accounts || await createAccountStore(env)).getCompany(scope.companyId);
           if (email && company) n.exerciseAnswered(company, email);
@@ -220,7 +233,8 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (path === '/me' && m === 'GET') {
       const view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env), canEmail: !!mail });
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
-      return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session) } : {}) });
+      const offers = view.mustSetUpTwoStep || session.guest ? [] : await offersForHolder({ env, store, company: ctx, signing, now }, session);
+      return json(200, { ...view, offers, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session) } : {}) });
     }
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
@@ -256,9 +270,17 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       await tell(notify, (n) => n.uploadReceived(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email }));
       return json(200, { upload });
     }
-    if (session?.guest && /^\/(requests|sign)(\/|$)/.test(path)) return err(403, 'forbidden', 'Your access is for sending documents only.');
+    if (session?.guest && /^\/(requests|offers|sign)(\/|$)/.test(path)) return err(403, 'forbidden', 'Your access is for sending documents only.');
+    const om = path.match(/^\/offers\/([A-Za-z0-9_.:-]{1,80})$/);
+    if (om && m === 'POST') {
+      needSession();
+      if (limited('offer:' + session.holderId, 60, 3600000, now)) return err(429, 'rate_limited', 'Too many attempts. Try again in an hour.');
+      const company = await uploadContext(env, accounts, session);
+      return json(200, await answerForHolder({ env, store, company, signing, now }, session, om[1], data));
+    }
     if (path === '/requests' && m === 'POST') {
       const request = await svc.createExerciseRequest(store, needSession(), data, now);
+      await exerciseEvent(env, now, 'exercise.requested', session.companyId, request, session.holderId);
       await tell(notify, async (n) => {
         const ctx = await uploadContext(env, accounts, session);
         if (ctx) n.exerciseAsked(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email });
@@ -266,7 +288,11 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       return json(200, { request });
     }
     const cm = path.match(/^\/requests\/([^/]+)\/cancel$/);
-    if (cm && m === 'POST') return json(200, { request: await svc.cancelExerciseRequest(store, needSession(), decodeURIComponent(cm[1]), now) });
+    if (cm && m === 'POST') {
+      const request = await svc.cancelExerciseRequest(store, needSession(), decodeURIComponent(cm[1]), now);
+      await exerciseEvent(env, now, 'exercise.cancelled', session.companyId, request, session.holderId);
+      return json(200, { request });
+    }
 
     // "Sign here": the same two calls src/signing.js makes, but only for the holder's own envelopes.
     const sm = path.match(/^\/sign\/envelopes\/([^/]+)\/(embed-link|files\/(signed|certificate))$/);

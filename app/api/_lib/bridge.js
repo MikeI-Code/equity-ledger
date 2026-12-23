@@ -144,6 +144,15 @@ export async function portalSignedFile(env, envelopeId, kind, opts = {}) {
   return new Response(res.body, { status: 200, headers: { 'content-type': res.headers.get('content-type') || 'application/pdf', 'cache-control': 'private, no-store', 'content-disposition': res.headers.get('content-disposition') || name } });
 }
 
+// The holder portal asks how an envelope stands now, in case the webhook has not said yet. -> the row, or null
+export async function portalRefreshEnvelope(env, signing, envelopeId, now = Date.now()) {
+  if (!base(env) || !env.SIGNUDOC_API_KEY || !ID.test(envelopeId)) return null;
+  try {
+    const res = await upstream(env, `/envelopes/${envelopeId}`);
+    return res.ok ? await syncRow({ signing, keys: loadKeys(env) }, env, await res.json(), now) : null;
+  } catch (e) { console.error('[signing] refresh failed', e.message); return null; }
+}
+
 // ---------- server mode plumbing ----------
 class HttpError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
 async function getCtx(env, opts) {

@@ -72,6 +72,7 @@ const PAGES = [
   'deadlines',
   'consents',
   'consents?body=shareholder',
+  'offers',
   'decisions',
   'decisions?sel=dec_1',
   'board',

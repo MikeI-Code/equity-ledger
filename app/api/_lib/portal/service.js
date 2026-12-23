@@ -9,6 +9,7 @@ import { sendCode, takeCode } from './emailCodes.js';
 import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { multiplyMoney } from '../../../src/money.js';
 import { windowShut } from '../../../src/exerciseWindow.js';
+import { canMove, requestKind } from './requestStates.js';
 
 export class PortalError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -63,8 +64,9 @@ export async function revokeHolder(store, holderId, scope) {
   if (!(await holderInScope(store, holderId, scope))) return { revoked: false };
   let n = 0;
   for (const t of ['sessions', 'invites', 'accounts', 'snapshots']) for (const r of await store.list(t, { holderId })) { await store.del(t, r.key); n++; }
-  // pending exercise requests are kept for the admin to see, but closed
-  for (const r of await store.list('requests', { holderId })) if (r.value.status === 'pending') await store.put('requests', r.key, { ...r.value, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked' }, { holderId });
+  // pending exercise requests are kept for the admin to see, but closed. An answer to an offer is not a request: the
+  // holder has given it, and it stays until it is recorded.
+  for (const r of await store.list('requests', { holderId })) if (r.value.status === 'pending' && requestKind(r.value) !== 'offer') await store.put('requests', r.key, { ...r.value, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked' }, { holderId });
   return { revoked: n > 0 };
 }
 
@@ -232,7 +234,7 @@ export async function holderView(store, session, { requireTwoStep = false, canEm
   if (session.guest) return { email: session.email, name: session.name, guest: true, snapshot: null, publishedAt: null, requests: [], twoStep };
   const rec = await store.get('snapshots', session.holderId); // keyed by the session's holder, nothing else
   const requests = (await store.list('requests', { holderId: session.holderId })).map(r => r.value)
-    .filter(r => r.holderId === session.holderId).sort((a, b) => b.createdAt - a.createdAt).map(publicRequest);
+    .filter(r => r.holderId === session.holderId && requestKind(r) === 'exercise').sort((a, b) => b.createdAt - a.createdAt).map(publicRequest);
   return { email: session.email, snapshot: rec ? rec.snapshot : null, publishedAt: rec ? rec.publishedAt : null, requests, twoStep };
 }
 const publicRequest = (r) => ({ id: r.id, grantId: r.grantId, grantLabel: r.grantLabel, shares: r.shares, cost: r.cost, status: r.status, createdAt: r.createdAt, decidedAt: r.decidedAt || null, note: r.note || '', decisionNote: r.decisionNote || '' });
@@ -268,7 +270,8 @@ export async function createExerciseRequest(store, session, { grantId, shares, n
   if (!award.canRequestExercise) throw bad('This award cannot be exercised online.');
   shares = Number(shares);
   if (!Number.isInteger(shares) || shares < 1) throw bad('Enter a whole number of units to exercise.');
-  const mine = (await store.list('requests', { holderId: session.holderId })).map(r => r.value);
+  const mine = (await store.list('requests', { holderId: session.holderId })).map(r => r.value)
+    .filter(r => requestKind(r) === 'exercise');
   // units already asked for and not yet reflected in the published numbers
   const held = mine.filter(r => r.grantId === grantId && (r.status === 'pending' || (r.status === 'approved' && r.decidedAt > rec.publishedAt))).reduce((a, r) => a + r.shares, 0);
   const room = Math.max(0, award.exercisable - held);
@@ -279,8 +282,8 @@ export async function createExerciseRequest(store, session, { grantId, shares, n
 }
 export async function cancelExerciseRequest(store, session, id, now = Date.now()) {
   const r = await store.get('requests', String(id));
-  if (!r || r.holderId !== session.holderId) throw new PortalError(404, 'not_found', 'Request not found.');
-  if (r.status !== 'pending') throw new PortalError(409, 'not_pending', 'Only a pending request can be cancelled.');
+  if (!r || r.holderId !== session.holderId || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
+  if (r.status !== 'pending' || !canMove(r.status, 'cancelled')) throw new PortalError(409, 'not_pending', 'Only a pending request can be cancelled.');
   r.status = 'cancelled'; r.decidedAt = now;
   await store.put('requests', r.id, r, { holderId: r.holderId });
   return publicRequest(r);
@@ -288,13 +291,13 @@ export async function cancelExerciseRequest(store, session, id, now = Date.now()
 
 // admin side
 export async function listRequests(store, { status } = {}, scope) {
-  return (await store.list('requests')).map(r => r.value).filter(r => inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt);
+  return (await store.list('requests')).map(r => r.value).filter(r => requestKind(r) === 'exercise' && inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt);
 }
 export async function decideRequest(store, id, { decision, note, ledgerEntryId }, now = Date.now(), scope) {
   if (!['approved', 'declined'].includes(decision)) throw bad('decision must be approved or declined.');
   const r = await store.get('requests', String(id));
-  if (!r || !inScope(r, scope)) throw new PortalError(404, 'not_found', 'Request not found.');
-  if (r.status !== 'pending') throw new PortalError(409, 'not_pending', `This request was already ${r.status}.`);
+  if (!r || !inScope(r, scope) || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
+  if (r.status !== 'pending' || !canMove(r.status, decision)) throw new PortalError(409, 'not_pending', `This request was already ${r.status}.`);
   if (decision === 'approved') {
     const rec = await store.get('snapshots', r.holderId);
     refuseClosedWindow((rec?.snapshot?.awards || []).find((a) => a.id === r.grantId), now);

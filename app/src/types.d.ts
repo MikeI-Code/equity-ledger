@@ -420,6 +420,17 @@ export interface OfferEntry extends EntryBase {
   status: 'offered' | 'accepted' | 'declined';
   expiresOn?: Day;
   envelopeId?: string;
+  /** When an answer given in the portal was given: it is recorded later. */
+  answeredAt?: Instant;
+  /** What a holder who answered in the portal was shown, and how they answered. */
+  acceptance?: {
+    email: string;
+    name: string;
+    method: 'typed' | 'signature' | 'decline';
+    at: Instant;
+    termsHash: string;
+    terms: Record<string, unknown>;
+  };
 }
 
 /** The approval of a grant made earlier. */
@@ -698,7 +709,10 @@ export interface DraftSet {
   id: string;
   name: string;
   kind: 'options' | 'shares';
-  status: 'draft' | 'approved' | 'issued';
+  /** 'awaiting' is a set sent to the board and not yet marked approved. */
+  status: 'draft' | 'awaiting' | 'approved' | 'issued';
+  /** The board consent the set was sent as. */
+  consentId?: string;
   rows: DraftRow[];
   created: Instant;
   updated: Instant;
@@ -736,6 +750,9 @@ export interface Consent {
   created: Instant;
   circulated?: Day;
   withdrawn?: Day;
+  /** The draft set this consent approves, and what the set held when it was sent. */
+  draftSetId?: string;
+  setFingerprint?: string;
 }
 
 export interface ConsentTemplate {

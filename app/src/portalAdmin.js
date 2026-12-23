@@ -29,6 +29,8 @@ async function call(path, init = {}) {
   return out;
 }
 const post = (path, body) => call(path, { method: 'POST', body: JSON.stringify(body || {}) });
+// for the other admin pages of the portal: a GET without a body, a POST with one
+export const portalCall = (path, body) => (body === undefined ? call(path) : post(path, body));
 
 // ---------- server calls ----------
 // Publish holder snapshots. Default: everyone who has been invited. -> {published}

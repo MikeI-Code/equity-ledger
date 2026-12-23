@@ -16,6 +16,12 @@ export class MemoryStore {
   async get(t, key) { const r = this.t[check(t)][key]; return r ? clone(r.value) : null; }
   async put(t, key, value, { holderId = '', expiresAt = null } = {}) { this.t[check(t)][key] = { value: clone(value), holderId: String(holderId || value?.holderId || ''), expiresAt }; this._changed(); }
   async del(t, key) { delete this.t[check(t)][key]; this._changed(); }
+  // -> true when the row was written; false when there was one already. Nothing can come between the look and the write.
+  async putIfAbsent(t, key, value, options = {}) {
+    if (this.t[check(t)][key]) return false;
+    await this.put(t, key, value, options);
+    return true;
+  }
   async list(t, { holderId } = {}) { return Object.entries(this.t[check(t)]).filter(([, r]) => holderId == null || r.holderId === String(holderId)).map(([key, r]) => ({ key, value: clone(r.value) })); }
   async sweep(now = Date.now()) { for (const t of TABLES) for (const [k, r] of Object.entries(this.t[t])) if (r.expiresAt && r.expiresAt < now) delete this.t[t][k]; this._changed(); }
   _changed() {}
@@ -41,6 +47,12 @@ export class PgStore {
     await this.pool.query(`INSERT INTO portal_${check(t)} (key, holder_id, data, expires_at, company_id) VALUES ($1,$2,$3,$4,$5)
       ON CONFLICT (key) DO UPDATE SET holder_id=EXCLUDED.holder_id, data=EXCLUDED.data, expires_at=EXCLUDED.expires_at, company_id=EXCLUDED.company_id, updated_at=now()`,
       [key, String(holderId || value?.holderId || ''), JSON.stringify(value), expiresAt ? new Date(expiresAt) : null, value?.companyId || null]);
+  }
+  async putIfAbsent(t, key, value, { holderId = '' } = {}) {
+    const r = await this.pool.query(`INSERT INTO portal_${check(t)} (key, holder_id, data, company_id)
+      VALUES ($1,$2,$3,$4) ON CONFLICT (key) DO NOTHING`,
+    [key, String(holderId || value?.holderId || ''), JSON.stringify(value), value?.companyId || null]);
+    return r.rowCount === 1;
   }
   async del(t, key) { await this.pool.query(`DELETE FROM portal_${check(t)} WHERE key=$1`, [key]); }
   async list(t, { holderId } = {}) {
