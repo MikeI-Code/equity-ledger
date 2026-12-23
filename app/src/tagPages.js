@@ -12,26 +12,33 @@ import {
 /** @typedef {Record<string, any>} Row */
 
 /** An entry with the latest correction of it applied. */
-function asItStands(/** @type {Row} */ data, /** @type {string} */ id) {
-  const original = data.ledger.find((/** @type {Row} */ e) => e.id === id);
-  const next = original && { ...original, ...activeCorrections(data.ledger).get(id)?.entry };
+function corrected(/** @type {Row | undefined} */ original, /** @type {Map<string, Row>} */ inForce) {
+  const next = original && { ...original, ...inForce.get(original.id)?.entry };
   if (next) delete next.correctedBy;
   return /** @type {Row | undefined} */ (next);
 }
+
+const asItStands = (/** @type {Row} */ data, /** @type {string} */ id) => (
+  corrected(data.ledger.find((/** @type {Row} */ e) => e.id === id), activeCorrections(data.ledger))
+);
 
 const taggable = (/** @type {Row} */ data, /** @type {Row | undefined} */ e) => (
   !!e && !['correction', 'holder_merge'].includes(e.type) && !isVoided(/** @type {any} */ (data), e.id)
 );
 
+const chips = (/** @type {Row | undefined} */ entry) => /** @type {string[]} */ (entry?.tags || [])
+  .map((t) => ` <span class="tag">${escapeHtml(t)}</span>`).join('');
+
 /**
- * The tags of an entry as they stand, for a list.
+ * The tags of each entry as they stand, for a list. The ledger is read once for the whole list.
  * @param {Row} data
- * @param {Row} entry
- * @returns {string} HTML
+ * @returns {(entry: Row) => string} HTML for one entry
  */
-export function tagList(data, entry) {
-  return /** @type {string[]} */ (asItStands(data, entry.id)?.tags || [])
-    .map((t) => ` <span class="tag">${escapeHtml(t)}</span>`).join('');
+export function tagLists(data) {
+  const inForce = activeCorrections(data.ledger);
+  const byId = new Map();
+  for (const e of data.ledger) if (!byId.has(e.id)) byId.set(e.id, e);
+  return (entry) => chips(corrected(byId.get(entry.id), inForce));
 }
 
 /**
@@ -44,7 +51,7 @@ export function tagList(data, entry) {
 export function tagPanel(data, entry, canEdit) {
   const now = asItStands(data, entry.id);
   if (!canEdit || !taggable(data, now)) {
-    const shown = tagList(data, entry);
+    const shown = chips(now);
     return shown ? `<h3>Tags</h3><p>${shown}</p>` : '';
   }
   const key = 'tags:' + entry.id;

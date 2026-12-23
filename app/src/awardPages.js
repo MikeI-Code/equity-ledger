@@ -250,10 +250,12 @@ export function awardForms(ctx, g) {
  * a dialog would close when the preview is drawn.
  * @param {PageContext} ctx
  * @param {{ kind: string, id: string }} row
+ * @param {Row} state the ledger replayed for the date the page shows, once for all its rows
  * @returns {string} HTML
  */
-export function awardLinks(ctx, row) {
-  const g = row.kind === 'grant' ? awardOn(ctx, row.id, ctx.ui.asOf) : undefined;
+export function awardLinks(ctx, row, state) {
+  const g = row.kind === 'grant'
+    ? [...state.grants, ...state.phantoms].find((/** @type {Row} */ x) => x.id === row.id) : undefined;
   if (!g || g.expired) return '';
   const options = !['RSU', 'RSA', 'SAR', 'PHANTOM'].includes(g.awardType);
   const names = [

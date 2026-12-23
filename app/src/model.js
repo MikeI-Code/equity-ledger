@@ -403,6 +403,8 @@ function endService(g, e, pool, note) {
 // ---------- Ledger → current state ----------
 // opts.problems, when given, collects entries that could not take effect in full (see ledgerCheck.js). opts.labels keeps
 // certificate numbers from moving when an earlier issue is corrected.
+/** How many times a whole ledger has been replayed; a test holds each page to a number that does not grow. */
+export const replays = { total: 0 };
 /**
  * @param {import('./types.js').CompanyData} data
  * @param {import('./types.js').Day} [asOf]
@@ -410,6 +412,7 @@ function endService(g, e, pool, note) {
  * @returns {import('./types.js').DerivedState}
  */
 export function deriveState(data, asOf = todayLocal(), opts = {}) {
+  replays.total += 1;
   const note = (e, code, missing) => { if (opts.problems && missing > 0) opts.problems.push({ entryId: e.id, type: e.type, code, amount: missing }); };
   const kept = opts.labels || keptNumbers(data, (part) => deriveState(part, '9999-12-31', { labels: UNNUMBERED }).allCerts);
   const certs = [];      // share certificates

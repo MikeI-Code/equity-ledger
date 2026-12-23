@@ -41,7 +41,7 @@ import { mergedName, lastUndoable, effectiveLedger } from './corrections.js';
 import { importCompanyFile } from './companyImport.js';
 import { signed } from './attribution.js';
 import { withPrefix } from './certNumbers.js';
-import { installCorrections, undoLast, correctionTag, correctionDetail, correctionPanel } from './correctionsUi.js';
+import { installCorrections, undoLast, correctionMarks, correctionDetail, correctionPanel } from './correctionsUi.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
 import { splitHtml, installPane, showPaneDrawer, isNarrow } from './pane.js';
@@ -57,7 +57,7 @@ import { createRegistry, liveContext, settleSubmit } from './registry.js';
 import { appFeatures } from './features.js';
 import { grantCard } from './grantPages.js';
 import { personCard, RELATIONSHIPS } from './personPages.js';
-import { tagList, tagPanel } from './tagPages.js';
+import { tagLists, tagPanel } from './tagPages.js';
 import { personDetails } from './awardViews.js';
 import { awardForms, awardLinks, exerciseForm } from './awardPages.js';
 import { consentSetup } from './governancePages.js';
@@ -1129,8 +1129,9 @@ function certVesting(c) {
 }
 function certTable(certs) {
   if (!certs.length) return '<p class="muted">None.</p>';
+  const issued = new Set(effectiveLedger(data).filter(e => e.type === 'issue').map(e => e.id));
   return `<div class="scroll"><table><thead><tr><th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Cost</th><th>Issued</th><th>Source</th><th>Vesting</th><th></th></tr></thead><tbody>
-  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(multiplyMoney(c.shares, c.price), 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && effectiveLedger(data).some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
+  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(multiplyMoney(c.shares, c.price), 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && issued.has(c.id) ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function certificates() {
@@ -1268,7 +1269,7 @@ function manage() {
     body = `<form class="row searchbar" data-form="secsearch"><input type="hidden" name="tab" value="${esc(tab)}"><input name="q" type="search" placeholder="Filter by holder, ID, type or status" value="${esc(text)}" aria-label="Filter securities"><button class="btn">Filter</button>${text ? `<a class="btn ghost" href="${href(tab)}">Clear</a>` : ''}
       <details class="pop"><summary class="btn">Columns (${cols.length} of ${SEC_COLUMNS.length})</summary><div class="pop-body">${SEC_COLUMNS.map(([k, l]) => `<label class="check"><input type="checkbox" data-seccol="${k}" ${chosen.has(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}<button type="button" class="btn ghost small" data-act="sec-cols-reset">Reset columns</button></div></details></form>
     <section class="card scroll"><table><thead><tr>${cols.map(([k, l]) => `<th class="${SEC_NUM.includes(k) ? 'r' : ''}">${esc(l)}</th>`).join('')}<th>Actions</th></tr></thead><tbody>
-    ${list.map(r => `<tr>${cols.map(([k]) => `<td class="${SEC_NUM.includes(k) ? 'r' : ''}">${secCell(k, r)}</td>`).join('')}<td>${r.actions.map(a => `<button class="btn small ${a.key === 'cancelcert' || a.key === 'forfeit' ? 'danger' : ''}" data-act="${r.kind === 'cert' && ['transfer', 'cancelcert'].includes(a.key) ? a.key : 'sec-' + a.key}" data-id="${esc(r.id)}">${esc(a.label)}</button>`).join(' ')}${awardLinks(context, r)}</td></tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="muted">No securities match.</td></tr>`}</tbody></table></section>
+    ${list.map(r => `<tr>${cols.map(([k]) => `<td class="${SEC_NUM.includes(k) ? 'r' : ''}">${secCell(k, r)}</td>`).join('')}<td>${r.actions.map(a => `<button class="btn small ${a.key === 'cancelcert' || a.key === 'forfeit' ? 'danger' : ''}" data-act="${r.kind === 'cert' && ['transfer', 'cancelcert'].includes(a.key) ? a.key : 'sec-' + a.key}" data-id="${esc(r.id)}">${esc(a.label)}</button>`).join(' ')}${awardLinks(context, r, st)}</td></tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="muted">No securities match.</td></tr>`}</tbody></table></section>
     <p class="muted">Transfer and cancel work on share certificates. Repurchase buys back unvested restricted shares. Exercise and settle turn awards into shares (SARs pay out the gain). Cancel / give up returns awards to the plan. Every action is added to the <a href="#/ledger">ledger</a>; nothing is overwritten.</p>`;
   }
   return `<div class="head"><h1>Manage equity</h1>${asOfBar()}</div>
@@ -1431,7 +1432,8 @@ function txDetail(t) {
   }
 }
 function ledgerTable(list, { select = false } = {}) {
-  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}${correctionTag(data, t)}${tagList(data, t)}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  const marks = correctionMarks(data), tagsOf = tagLists(data);
+  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}${marks(t)}${tagsOf(t)}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function ledger() {
   const list = [...data.ledger].sort((a, b) => b.date.localeCompare(a.date));
