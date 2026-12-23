@@ -1,0 +1,115 @@
+// @ts-check
+// node src/pgStores.test.js : the store methods the feature work added, the same in memory and in Postgres.
+// Set PG_TEST_DB=postgres://... to run them on Postgres too. Use an empty, throwaway database: the migrations are
+// applied to it twice.
+import { readFileSync, readdirSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { asserter } from './testCompany.js';
+import { MemoryStore, PgStore, TABLES } from '../api/_lib/portal/store.js';
+import { MemoryAccountStore, PgAccountStore } from '../api/_lib/accounts/store.js';
+import { noticeStore } from '../api/_lib/notices/store.js';
+
+const assert = asserter();
+const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => (
+  JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
+);
+/** @returns {any} */
+function sorted(/** @type {any} */ v) {
+  if (Array.isArray(v)) return v.map(sorted);
+  if (!v || typeof v !== 'object') return v;
+  return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])]));
+}
+const box = () => ({ ciphertext: randomBytes(12).toString('base64'), iv: randomBytes(12).toString('base64'),
+  tag: randomBytes(16).toString('base64'), keyId: 'k1' });
+
+/** @param {any} store a portal store */
+async function portalSuite(store, /** @type {string} */ on) {
+  for (const table of TABLES) {
+    const key = `k_${table}`;
+    const value = { companyId: 'co1', holderId: 'ada', status: 'open', createdAt: 1 };
+    assert(await store.putIfAbsent(table, key, value) === true
+      && await store.putIfAbsent(table, key, { ...value, status: 'other' }) === false, `${on} ${table}: put once`);
+    const read = await store.get(table, key);
+    assert(same(read, value) && (await store.list(table, { holderId: 'ada' })).length === 1, `${on} ${table}: read`);
+    const writes = await Promise.all([1, 2, 3, 4].map((n) => (
+      store.replaceIf(table, key, read, { ...value, rev: 1, writer: n }))));
+    assert(writes.filter(Boolean).length === 1, `${on} ${table}: of writers at once, one wins`);
+    assert(await store.replaceIf(table, key, read, value) === false, `${on} ${table}: an old read cannot write`);
+    await store.del(table, key);
+    assert(await store.get(table, key) === null && await store.replaceIf(table, key, read, value) === false,
+      `${on} ${table}: gone, and not brought back`);
+  }
+}
+
+/** @param {any} accounts an account store */
+async function accountSuite(accounts, /** @type {string} */ on) {
+  const at = Date.parse('2026-12-23T00:00:00Z');
+  const user = { id: 'u1', email: 'ada@example.test', name: 'Ada Example', sso: { issuer: 'https://id.test', sub: 's' } };
+  await accounts.insertUser(user);
+  assert((await accounts.getUserBySso('https://id.test', 's'))?.id === 'u1'
+    && await accounts.getUserBySso('https://other.test', 's') === null, `${on}: a single sign-on identity`);
+  await accounts.insertCompany(
+    { id: 'co1', name: 'Acme Test Inc.', createdBy: 'u1', createdAt: at },
+    { userId: 'u1', companyId: 'co1', role: 'owner', createdAt: at },
+    { companyId: 'co1', version: 1, ...box(), updatedAt: at, updatedBy: 'u1' });
+
+  const role = { id: 'r1', companyId: 'co1', createdAt: at, updatedAt: at, ...box() };
+  await accounts.putRole(role);
+  const next = { ...role, ...box(), updatedAt: at + 1 };
+  await accounts.putRole(next);
+  assert(same(await accounts.getRole('co1', 'r1'), next) && (await accounts.listRoles('co1')).length === 1,
+    `${on}: a custom role is kept and replaced`);
+  await accounts.putMembership({ userId: 'u1', companyId: 'co1', role: 'custom', roleId: 'r1', createdAt: at });
+  assert((await accounts.getMembership('u1', 'co1')).roleId === 'r1'
+    && (await accounts.listMembers('co1'))[0].roleId === 'r1', `${on}: the membership names its role`);
+  await accounts.putMembership({ userId: 'u1', companyId: 'co1', role: 'owner', createdAt: at });
+  assert((await accounts.getMembership('u1', 'co1')).roleId === undefined, `${on}: and drops it`);
+  await accounts.deleteRole('co1', 'r1');
+  assert(await accounts.getRole('co1', 'r1') === null, `${on}: a role is removed`);
+
+  const file = { id: 'wt1', companyId: 'co1', size: 3, createdAt: at, file: box() };
+  assert(await accounts.insertWordFile(file) === true && await accounts.insertWordFile(file) === false
+    && await accounts.countWordFiles('co1') === 1, `${on}: a template file is written once`);
+  assert((await accounts.getWordFile('co1', 'wt1')).file.tag === file.file.tag, `${on}: and read back`);
+
+  await accounts.setCapTableLevel({ companyId: 'co1', holderId: 'ada', level: 'full', updatedAt: at, updatedBy: 'u1' });
+  assert(await accounts.getCapTableLevel('co1', 'ada') === 'full'
+    && (await accounts.listCapTableLevels('co1'))[0].holderId === 'ada', `${on}: a cap table level`);
+  await accounts.setCapTableLevel({ companyId: 'co1', holderId: 'ada', level: null, updatedAt: at });
+  assert(await accounts.getCapTableLevel('co1', 'ada') === null, `${on}: and back to the default`);
+  const named = { companyId: 'co1', holderId: 'ada', entries: 2, updatedAt: at, rec: box() };
+  await accounts.putBeneficiaries(named);
+  await accounts.putBeneficiaries({ ...named, entries: 1 });
+  assert((await accounts.getBeneficiaries('co1', 'ada')).entries === 1
+    && (await accounts.listBeneficiaries('co1')).length === 1, `${on}: beneficiaries are replaced`);
+
+  const notices = noticeStore(accounts);
+  await notices.put('co1', 'settings', 'company', { on: { offer: true } });
+  await notices.put('co1', 'settings', 'company', { on: { offer: false } });
+  assert((await notices.get('co1', 'settings', 'company')).on.offer === false
+    && (await notices.list('co1', 'settings')).length === 1, `${on}: a notice record`);
+
+  await accounts.deleteCompany('co1');
+  assert((await accounts.listRoles('co1')).length === 0 && (await accounts.listBeneficiaries('co1')).length === 0
+    && await notices.get('co1', 'settings', 'company') === null, `${on}: deleting the company deletes its records`);
+}
+
+await portalSuite(new MemoryStore(), 'memory');
+await accountSuite(new MemoryAccountStore(), 'memory');
+
+const url = process.env.PG_TEST_DB;
+if (url) {
+  const env = { PGSSLMODE: process.env.PGSSLMODE };
+  const accounts = await PgAccountStore.connect(url, env);
+  const portal = await PgStore.connect(url, env);
+  const dir = new URL('../server/migrations/', import.meta.url);
+  for (let run = 0; run < 2; run++) { // twice: the migrations must be safe to repeat
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.sql')).sort()) {
+      await accounts.q(readFileSync(new URL(f, dir), 'utf8'));
+    }
+  }
+  await portalSuite(portal, 'postgres');
+  await accountSuite(accounts, 'postgres');
+  await accounts.pool.end();
+  await portal.pool.end();
+} else console.log('--- postgres not run (set PG_TEST_DB)');
