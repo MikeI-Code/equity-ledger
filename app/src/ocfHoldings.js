@@ -199,7 +199,10 @@ export function markDepartures(transactions, held, asOf = '9999-12-31') {
     const grant = grants.get(tx.security_id);
     const restricted = stock.get(tx.security_id)?.restricted;
     if (grant?.terminatedOn && grant.terminatedOn <= asOf) {
-      addComments(tx, left(grant.terminatedOn, grant.terminationReason, grant.windowClosesOn || 'none'));
+      // units a later sale speeds up get their own window from that day; one stated last day would end it early
+      const sped = !grant.exercisableUntil && grant.accelerated && grant.accelDate > grant.terminatedOn;
+      const until = sped ? '' : grant.windowClosesOn || 'none';
+      addComments(tx, left(grant.terminatedOn, grant.terminationReason, until));
     } else if (restricted?.terminatedOn && restricted.terminatedOn <= asOf && restricted.terminatedOn >= tx.date) {
       addComments(tx, left(restricted.terminatedOn, restricted.terminationReason, ''));
     }
