@@ -7,6 +7,7 @@ import { loadKeys } from '../accounts/datakey.js';
 import { CAP_TABLE_LEVELS, DEFAULT_LEVEL, holderCompany } from './capTableView.js';
 import { exportAll, readOwn, saveOwn } from './beneficiaries.js';
 import { PortalError } from './service.js';
+import { holderIdentity } from './identity.js';
 
 /** @typedef {Record<string, any>} Store an account store (accounts/store.js) */
 
@@ -50,7 +51,8 @@ export async function holderAdminRoute({ path, method, data, env, now, scope, ac
     return json(200, { holderId, level });
   }
   if (path === '/admin/holder-beneficiaries' && method === 'GET') {
-    const csv = await exportAll({ accounts, keys: loadKeys(env), companyId }, userId, now);
+    const { data: company } = await holderIdentity(accounts, env, companyId, '');
+    const csv = await exportAll({ accounts, keys: loadKeys(env), companyId, data: company }, userId, now);
     return new Response(csv, {
       status: 200,
       headers: { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'private, no-store',
@@ -71,7 +73,8 @@ export async function beneficiaryRoute({ method, data, env, now, session, accoun
   const accounts = given || (await createAccountStore(env));
   const companyId = await holderCompany(accounts, session, env);
   if (!companyId) throw new PortalError(503, 'not_configured', 'Beneficiaries are not set up on this server.');
-  const context = { accounts, keys: loadKeys(env), companyId };
+  const { data: company } = await holderIdentity(accounts, env, companyId, session.holderId);
+  const context = { accounts, keys: loadKeys(env), companyId, data: company };
   if (method === 'GET') return json(200, await readOwn(context, session, now));
   if (method === 'POST') return json(200, await saveOwn(context, session, data.beneficiaries, now));
   throw notFound();

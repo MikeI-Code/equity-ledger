@@ -5,6 +5,7 @@
 // HTML strings; the caller saves `data` (when {changed}) and re-renders. See PORTAL.md for the wiring.
 import { todayLocal, uid, deriveState, fmvAt, accessStatus } from './model.js';
 import { holderSnapshot, snapshotsForPublish } from './portal.js';
+import { sameHolder } from './corrections.js';
 import { inBatches } from './holderPublish.js';
 import { confirmDialog, promptDialog } from './ui.js';
 import { saveBlob } from './docStore.js';
@@ -61,8 +62,11 @@ export async function inviteHolder(data, holderId, asOf = today()) {
 
 // Remove a holder's access: their sessions, account, invite and published data are deleted.
 export async function revokeAccess(data, holderId) {
+  // the server removes every account of this person; their merged records are not published again
   const r = await post('/revoke', { holderId });
   const s = data.stakeholders.find(x => x.id === holderId);
+  const merged = [...sameHolder(data, holderId)].filter(id => id !== holderId);
+  if (s && merged.length) s.revokedAliases = merged;
   if (s) { delete s.portalInvited; delete s.invitedOn; }
   return r;
 }

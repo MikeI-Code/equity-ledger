@@ -1,5 +1,6 @@
 // @ts-check
 // A holder's equity statement as it stood on a day, kept encrypted and read by that holder only.
+import { sameHolder } from '../../../src/corrections.js';
 import { deriveState, equityStatement } from '../../../src/model.js';
 import { encryptJson, decryptJson } from '../accounts/datakey.js';
 
@@ -53,7 +54,9 @@ export async function makeStatements({ records, keys, companyId, data, date, hol
     const mine = all.filter((s) => s.holderId === holderId);
     if (!mine.some((s) => s.date === date)) {
       const rec = encryptJson(keys, companyId, statementFigures(data, state, holderId));
-      await records.put(companyId, 'statement', `${holderId}.${date}`, { holderId, date, rec });
+      const includes = [...sameHolder(data, holderId)];
+      await records.put(companyId, 'statement', `${holderId}.${date}`,
+        { holderId, date, rec, ...(includes.length > 1 ? { includes } : {}) });
       const old = mine.sort((a, b) => b.date.localeCompare(a.date)).slice(KEEP - 1);
       for (const s of old) await records.del(companyId, 'statement', `${holderId}.${s.date}`);
     }
@@ -63,11 +66,14 @@ export async function makeStatements({ records, keys, companyId, data, date, hol
 }
 
 /**
- * @param {{ records: import('./store.js').NoticeStore, keys: any, companyId: string, holderId: string }} who
- * @returns {Promise<Row[]>} this holder's statements, newest first
+ * A statement made while two records were one person is no longer shown once they are two again.
+ * @param {{ records: import('./store.js').NoticeStore, keys: any, companyId: string, holderIds: string[] }} who
+ * @returns {Promise<Row[]>} this person's statements, newest first
  */
-export async function statementsOf({ records, keys, companyId, holderId }) {
-  return (await records.list(companyId, 'statement')).filter((s) => s.holderId === holderId)
+export async function statementsOf({ records, keys, companyId, holderIds }) {
+  const mine = new Set(holderIds);
+  return (await records.list(companyId, 'statement'))
+    .filter((s) => mine.has(s.holderId) && (s.includes || []).every((/** @type {string} */ id) => mine.has(id)))
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((s) => ({ date: s.date, ...decryptJson(keys, companyId, s.rec) }));
 }

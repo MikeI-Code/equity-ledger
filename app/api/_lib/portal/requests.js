@@ -4,7 +4,8 @@
 // found in the saved records, so the server never says shares were issued when the ledger does not. The app records
 // payments only: nothing here moves money.
 import { deriveState, fmvAt, todayLocal } from '../../../src/model.js';
-import { sameHolder, termsChangedSince } from '../../../src/offerTerms.js';
+import { termsChangedSince } from '../../../src/offerTerms.js';
+import { keptHolder, sameHolder } from '../../../src/corrections.js';
 import {
   EXERCISE_TYPES, cashOutBar, earlyRule, election83bDue, exerciseSettings, payoutPerUnit, paymentDeadline,
   taxEstimate, unitsHeld,
@@ -51,10 +52,13 @@ async function companyRows(/** @type {RequestContext} */ ctx) {
   return rows.map((r) => r.value)
     .filter((r) => ['exercise', 'cashout'].includes(requestKind(r)) && inScope(r, { companyId: ctx.companyId }));
 }
-const holderRows = async (/** @type {RequestContext} */ ctx, /** @type {string} */ holderId) => (
-  /** @type {Row[]} */ (await ctx.store.list('requests', { holderId })).map((r) => r.value)
-    .filter((r) => ['exercise', 'cashout'].includes(requestKind(r)))
-);
+// rows stay under the id they were written with, so a merged person has them under more than one
+async function holderRows(/** @type {RequestContext} */ ctx, /** @type {string} */ holderId) {
+  const ids = [...sameHolder(ctx.data, holderId)];
+  const found = await Promise.all(ids.map((id) => ctx.store.list('requests', { holderId: id })));
+  return /** @type {Row[]} */ (found.flat()).map((r) => r.value)
+    .filter((r) => ['exercise', 'cashout'].includes(requestKind(r)));
+}
 
 /** Tells whoever delivers messages. The data holds ids, dates and counts only. */
 const tell = (/** @type {RequestContext} */ ctx, /** @type {any} */ kind, /** @type {Row} */ row,
@@ -202,7 +206,7 @@ export async function quoteRequest(ctx, session, ask) {
  * @returns {Promise<Row>} the row
  */
 export function createRequest(ctx, session, ask) {
-  return withAccount('request:' + session.holderId, async () => {
+  return withAccount('request:' + keptHolder(ctx.data, session.holderId), async () => {
     const { g, terms, termsHash, estimate } = await priced(ctx, session, ask);
     if (ask.termsHash !== termsHash) {
       throw conflict('The terms have changed. Read them again before you sign.', 'terms_changed');
@@ -509,7 +513,8 @@ export async function adminCancel(ctx, id, body) {
 /** The holder's own request. */
 async function mine(/** @type {RequestContext} */ ctx, /** @type {Row} */ session, /** @type {string} */ id) {
   const row = await ctx.store.get('requests', id);
-  if (!row?.tracked || row.holderId !== session.holderId || row.companyId !== ctx.companyId) throw notFound();
+  const own = row?.tracked && sameHolder(ctx.data, session.holderId).has(row.holderId);
+  if (!own || row.companyId !== ctx.companyId) throw notFound();
   return fresh(ctx, row);
 }
 
@@ -535,7 +540,9 @@ async function ownReceipt(/** @type {RequestContext} */ ctx, /** @type {Row} */ 
   /** @type {unknown} */ uploadId) {
   if (!uploadId) return '';
   const upload = await ctx.company?.accounts.getUpload(ctx.companyId, String(uploadId));
-  if (!upload || upload.personId !== session.holderId) throw bad('That receipt was not found.');
+  if (!upload || !sameHolder(ctx.data, session.holderId).has(upload.personId)) {
+    throw bad('That receipt was not found.');
+  }
   return String(upload.id);
 }
 

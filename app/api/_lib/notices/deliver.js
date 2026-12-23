@@ -1,6 +1,7 @@
 // @ts-check
 // Sending once. Every email is claimed in reminders_sent (the table and rules of reminders.js) before it goes and
 // marked once it has; a failed send releases the claim, so the next check tries again.
+import { sameHolder } from '../../../src/corrections.js';
 import { compose, kindOf, MAILS } from './kinds.js';
 
 /**
@@ -110,4 +111,24 @@ export async function portalHolders(portal, companyId, defaultCompanyId) {
   return new Map(rows.map((/** @type {Row} */ r) => r.value)
     .filter((/** @type {Row} */ a) => !a.guest && (a.companyId || defaultCompanyId) === companyId && a.email)
     .map((/** @type {Row} */ a) => [a.holderId, a.email]));
+}
+
+/**
+ * Lets mail for any record of a person reach their account, with that account's choices. An account of the record
+ * itself comes first. An opt-out on either counts.
+ * @param {Row} data the company
+ * @param {Map<string, string>} holders from portalHolders
+ * @param {Map<string, string[]>} optedOut
+ * @returns {{ holders: Map<string, string>, optedOut: Map<string, string[]> }}
+ */
+export function withAliases(data, holders, optedOut) {
+  const reach = new Map(holders);
+  const off = new Map(optedOut);
+  for (const [accountId, email] of holders) {
+    for (const id of sameHolder(data, accountId)) {
+      if (!reach.has(id)) reach.set(id, email);
+      off.set(id, [...new Set([...(off.get(id) || []), ...(optedOut.get(accountId) || [])])]);
+    }
+  }
+  return { holders: reach, optedOut: off };
 }

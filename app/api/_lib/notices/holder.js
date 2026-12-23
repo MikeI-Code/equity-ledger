@@ -7,7 +7,10 @@ import { noticeStore } from './store.js';
 import { listAnnouncements } from './announcements.js';
 import { statementsOf } from './statements.js';
 
-/** @typedef {{ accounts: any, keys: any, companyId: string, holderId: string }} Holder */
+/**
+ * @typedef {{ accounts: any, keys: any, companyId: string, holderId: string, holderIds?: string[] }} Holder
+ * holderIds: every record that is this person today
+ */
 
 /**
  * @param {any} accounts
@@ -21,17 +24,17 @@ export const companySettings = async (accounts, companyId) => (
  * The added fields of the holder's page.
  * @param {Holder} holder
  */
-export async function holderNotices({ accounts, keys, companyId, holderId }) {
+export async function holderNotices({ accounts, keys, companyId, holderId, holderIds = [holderId] }) {
   const records = noticeStore(accounts);
   const settings = await companySettings(accounts, companyId);
   const off = (await records.get(companyId, 'prefs', holderId))?.off || [];
   const announcements = (await listAnnouncements({ records, keys, companyId }))
-    .filter((a) => a.status === 'published' && a.recipients.includes(holderId))
+    .filter((a) => a.status === 'published' && holderIds.some((id) => a.recipients.includes(id)))
     .slice(0, 50)
     .map(({ id, title, body, publishedAt }) => ({ id, title, body, publishedAt }));
   return {
     announcements,
-    statements: await statementsOf({ records, keys, companyId, holderId }),
+    statements: await statementsOf({ records, keys, companyId, holderIds }),
     emailChoices: KINDS.filter((k) => k.optional && settings.on[k.id])
       .map((k) => ({ id: k.id, label: k.label, on: !off.includes(k.id) })),
   };

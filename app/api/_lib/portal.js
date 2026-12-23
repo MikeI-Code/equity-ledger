@@ -29,6 +29,8 @@ import { delivers, emitEvent } from './events.js';
 import { withCapTableLevel } from './portal/capTableView.js';
 import { beneficiaryRoute, forgetLevel, holderAdminRoute } from './portal/holderRoutes.js';
 import { holderNotices, saveHolderChoices, companySettings } from './notices/holder.js';
+import { holderIdentity } from './portal/identity.js';
+import { onePersonRows, removeAccess } from './portal/mergedAccess.js';
 
 const COOKIE = 'portal_session';
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -120,11 +122,23 @@ async function tell(notify, fn) {
   if (notify) try { await fn(notify); } catch (e) { console.error('[email] not queued:', e.message); }
 }
 
+/** The session with every record that is this person today; only its own id when that cannot be read. */
+async function asPerson(env, company, session) {
+  if (!company) return session;
+  try {
+    const { ids } = await holderIdentity(company.accounts, env, company.companyId, session.holderId);
+    return { ...session, holderIds: [...ids] };
+  } catch (e) {
+    console.error('[portal] merged records not read:', e.message);
+    return session;
+  }
+}
+
 /** Announcements, statements and email choices; the page still loads when they cannot be read. */
 async function noticesForHolder(company, session) {
   if (session.guest) return {};
   try {
-    return await holderNotices({ ...company, holderId: session.holderId });
+    return await holderNotices({ ...company, holderId: session.holderId, holderIds: session.holderIds });
   } catch (e) {
     console.error('[portal] notices unavailable:', e.message);
     return {};
@@ -168,17 +182,14 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         return json(200, { ...inv, link: `${base}/portal.html#invite=${inv.token}` });
       }
       if (path === '/revoke' && m === 'POST') {
-        const ctx = await uploadContext(env, accounts, { companyId: scope.companyId });
-        if (ctx) await rooms.endAllFor(ctx.accounts, ctx.companyId, String(data.holderId || ''), now);
+        const company = await uploadContext(env, accounts, { companyId: scope.companyId });
+        return json(200, await removeAccess({ store, company, env, scope, now }, String(data.holderId || '')));
       }
-      if (path === '/revoke' && m === 'POST') {
-        const revoked = await svc.revokeHolder(store, data.holderId, scope);
-        // after access is gone, so that a failure here cannot leave the person signed in
-        const ctx = await uploadContext(env, accounts, { companyId: scope.companyId });
-        if (ctx) await forgetLevel(ctx.accounts, ctx.companyId, String(data.holderId || ''));
-        return json(200, revoked);
+      if (path === '/admin/status' && m === 'GET') {
+        const company = await uploadContext(env, accounts, { companyId: scope.companyId });
+        const holders = await onePersonRows(company, env, await svc.holderStatuses(store, now, scope));
+        return json(200, { holders, companyId: scope.companyId || null, via: scope.via });
       }
-      if (path === '/admin/status' && m === 'GET') return json(200, { holders: await svc.holderStatuses(store, now, scope), companyId: scope.companyId || null, via: scope.via });
       // exercise and cash-out rows are checked against this company's saved records, when there are any
       const requestServer = async () => ({ env, store, company: await uploadContext(env, accounts, { companyId: scope.companyId }), signing, now });
       if (path === '/requests' && m === 'GET') {
@@ -291,7 +302,8 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
       const offers = view.mustSetUpTwoStep || session.guest ? [] : await offersForHolder({ env, store, company: ctx, signing, now }, session);
       const asked = view.mustSetUpTwoStep || session.guest ? {} : await exerciseForHolder({ env, store, company: ctx, signing, now }, session);
-      return json(200, { ...view, ...asked, offers, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session), tenders: await tenders.holderTenders(ctx, store, session, now), ...await noticesForHolder(ctx, session) } : {}) });
+      const person = await asPerson(env, ctx, session);
+      return json(200, { ...view, ...asked, offers, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, person), tenders: await tenders.holderTenders(ctx, store, session, now), ...await noticesForHolder(ctx, person) } : {}) });
     }
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
@@ -321,7 +333,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       needSession();
       if (limited('room:' + session.holderId, 600, 3600000, now)) return err(429, 'rate_limited', 'Too many downloads. Try again in an hour.');
       const ctx = await uploadContext(env, accounts, session);
-      return ctx ? fileResponse(await rooms.memberFile(ctx.accounts, ctx.keys, ctx.companyId, session, rm[1], rm[2], now)) : err(404, 'not_found', 'Not found.');
+      return ctx ? fileResponse(await rooms.memberFile(ctx.accounts, ctx.keys, ctx.companyId, await asPerson(env, ctx, session), rm[1], rm[2], now)) : err(404, 'not_found', 'Not found.');
     }
     const wm = path.match(/^\/uploads\/([A-Za-z0-9_-]{1,80})\/withdraw$/);
     if ((sendingFile || wm) && m === 'POST') {

@@ -79,6 +79,35 @@ function mergedIds(ledger, inForce) {
   return final;
 }
 
+/** @param {{ledger?: Entry[]}} data @returns {Map<string, string>} merged id -> the record it is now */
+function mergesInForce(data) {
+  const ledger = data.ledger || [];
+  return mergedIds(ledger, activeCorrections(ledger));
+}
+
+/**
+ * The stakeholder a record is today: itself, or the one it was merged into. Undone merges do not count.
+ * This and sameHolder are the only answers to "who is this"; portal rows keep the id they were written under.
+ * @param {{ledger?: Entry[]}} data
+ * @param {string} holderId
+ * @returns {string}
+ */
+export function keptHolder(data, holderId) {
+  return mergesInForce(data).get(holderId) || holderId;
+}
+
+/**
+ * Every stakeholder id that is one person today: the kept record and all merged into it, in either direction.
+ * @param {{ledger?: Entry[]}} data
+ * @param {string} holderId
+ * @returns {Set<string>} always holds holderId
+ */
+export function sameHolder(data, holderId) {
+  const merged = mergesInForce(data);
+  const kept = merged.get(holderId) || holderId;
+  return new Set([holderId, kept, ...[...merged].filter(([, to]) => to === kept).map(([from]) => from)]);
+}
+
 /**
  * An entry with merged stakeholder ids replaced by the ids kept.
  * @param {Entry} e

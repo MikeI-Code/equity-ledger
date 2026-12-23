@@ -5,8 +5,9 @@
 import { deriveState, todayLocal } from '../../../src/model.js';
 import { isAccepted, offerStatus } from '../../../src/awardEvents.js';
 import {
-  NOTICE_TYPES, awardKind, offerTerms, offerableAwards, sameHolder, termsChangedSince,
+  NOTICE_TYPES, awardKind, offerTerms, offerableAwards, termsChangedSince,
 } from '../../../src/offerTerms.js';
+import { sameHolder } from '../../../src/corrections.js';
 import { emitEvent } from '../events.js';
 import { companyDocuments } from './companyDocuments.js';
 import { sha256 } from './crypto.js';
@@ -73,10 +74,13 @@ const needsSignature = (/** @type {OfferContext} */ ctx, /** @type {Row} */ stat
   ctx.signingOn && NOTICE_TYPES.includes(awardKind(state, g))
 );
 
-const isHolder = (/** @type {Row} */ signer, /** @type {Row} */ session, /** @type {Row} */ g) => {
-  const ref = 'holder-' + String(g.holderId).replace(/[^A-Za-z0-9._:-]/g, '-').slice(0, 60);
-  return signer.ref === ref || String(signer.email || '').trim().toLowerCase() === session.email;
-};
+const signerRef = (/** @type {string} */ id) => 'holder-' + id.replace(/[^A-Za-z0-9._:-]/g, '-').slice(0, 60);
+
+// a notice sent before a merge names the record the holder was then
+const isHolder = (/** @type {OfferContext} */ ctx, /** @type {Row} */ signer, /** @type {Row} */ session) => (
+  [...sameHolder(ctx.data, session.holderId)].some((id) => signer.ref === signerRef(id))
+  || String(signer.email || '').trim().toLowerCase() === session.email
+);
 
 /**
  * The holder's place on the grant notice sent for this award, or null when none was. The signing store is the
@@ -87,7 +91,7 @@ async function notice(/** @type {OfferContext} */ ctx, /** @type {Row} */ sessio
   if (!id || !ctx.signing) return null;
   let row = await ctx.signing.getEnvelope(id);
   if (!row || row.companyId !== ctx.companyId || row.docRef !== `grant:${g.id}`) return null;
-  const find = (/** @type {Row} */ r) => (r.signers || []).find((/** @type {Row} */ s) => isHolder(s, session, g));
+  const find = (/** @type {Row} */ r) => (r.signers || []).find((/** @type {Row} */ s) => isHolder(ctx, s, session));
   if (find(row) && find(row).status !== 'signed' && ctx.refresh) row = (await ctx.refresh(id)) || row;
   const signer = find(row);
   if (!signer) return null;

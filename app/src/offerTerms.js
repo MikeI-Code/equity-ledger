@@ -3,7 +3,6 @@
 // holder to read and keeps the exact copy that was accepted. The holder's page never imports this file.
 import { AWARD_LABELS, addMonths, awardTypeOf, vestingSchedule } from './model.js';
 import { windowDays } from './exerciseWindow.js';
-import { effectiveLedger } from './corrections.js';
 
 /** @typedef {Record<string, any>} Row */
 
@@ -20,23 +19,6 @@ export const offerableAwards = (/** @type {Row} */ state) => /** @type {Row[]} *
 export const awardKind = (/** @type {Row} */ state, /** @type {Row} */ g) => (
   state.rsaAwards.includes(g) ? 'RSA' : awardTypeOf(g)
 );
-
-/**
- * The stakeholder records that are one person: the one given and any it was merged into.
- * @param {Row} data
- * @param {string} holderId
- * @returns {Set<string>}
- */
-export function sameHolder(data, holderId) {
-  const ids = new Set([holderId]);
-  const merges = effectiveLedger(/** @type {any} */ (data)).filter((e) => e.type === 'holder_merge');
-  let last = 0;
-  while (ids.size !== last) {
-    last = ids.size;
-    for (const e of /** @type {Row[]} */ (merges)) if (ids.has(e.fromId)) ids.add(e.toId);
-  }
-  return ids;
-}
 
 const lastDay = (/** @type {Row} */ g, /** @type {string} */ type) => (
   g.expiresOn || (['ISO', 'NSO', 'SAR'].includes(type) ? addMonths(g.date, 120) : '')

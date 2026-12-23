@@ -165,11 +165,15 @@ export async function endAllFor(accounts, companyId, personId, now = Date.now())
 }
 
 // ---------- the invited person ----------
-const isMember = async (accounts, companyId, personId, roomId) => (await accounts.listRoomItems(companyId, { kind: 'member', personId, roomId })).some((m) => m.status === 'active');
+// session.holderIds: every record that is this person today (set by ../portal.js); membership may name any of them
+const memberships = async (accounts, companyId, session, roomId) => (await Promise.all((session.holderIds || [session.holderId])
+  .map((personId) => accounts.listRoomItems(companyId, { kind: 'member', personId, ...(roomId ? { roomId } : {}) })))).flat();
 export async function myRooms(accounts, keys, companyId, session) {
   const out = [];
-  for (const m of await accounts.listRoomItems(companyId, { kind: 'member', personId: session.holderId })) {
-    if (m.status !== 'active') continue;
+  const seen = new Set();
+  for (const m of await memberships(accounts, companyId, session)) {
+    if (m.status !== 'active' || seen.has(m.roomId)) continue;
+    seen.add(m.roomId);
     const room = await accounts.getRoomItem(companyId, m.roomId); if (room?.status !== 'active') continue;
     const x = open(keys, room), files = (await accounts.listRoomItems(companyId, { kind: 'file', roomId: room.id })).filter((r) => r.status === 'active').map((r) => fileOut(keys, r)).sort((a, b) => a.filename.localeCompare(b.filename));
     out.push({ id: room.id, name: x.name, folders: x.folders.filter((f) => files.some((y) => y.folder === f)), files });
@@ -177,7 +181,7 @@ export async function myRooms(accounts, keys, companyId, session) {
   return out;
 }
 export async function memberFile(accounts, keys, companyId, session, roomId, fileId, now = Date.now()) {
-  if (!(await isMember(accounts, companyId, session.holderId, String(roomId)))) throw NOT_FOUND();
+  if (!(await memberships(accounts, companyId, session, String(roomId))).some((m) => m.status === 'active')) throw NOT_FOUND();
   if ((await roomRow(accounts, companyId, roomId)).status !== 'active') throw NOT_FOUND();
   const f = await child(accounts, companyId, roomId, 'file', fileId), out = send(keys, f), id = newId('rme');
   await accounts.insertRoomItem(item(companyId, 'event', id, roomId, now, { personId: session.holderId, rec: seal(keys, companyId, id, { name: session.name || session.email, email: session.email, fileId, filename: out.filename }) }));

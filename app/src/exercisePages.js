@@ -10,6 +10,7 @@ import {
   checkbox, commit, draftOf, forgetDraft, forgetDrafts, formValues, input, isBusy, list, once, problemBox, refuse,
   savedWords, text,
 } from './formKit.js';
+import { isInvited } from './portalHolderIds.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -258,8 +259,7 @@ function submitSettings(/** @type {PageContext} */ ctx, /** @type {Submission} *
 // ---------- actions ----------
 /** Publishes the holder's page after a change, when they are invited. */
 async function publish(/** @type {PageContext} */ ctx, /** @type {string} */ holderId) {
-  const person = /** @type {Row[]} */ (ctx.data.stakeholders).find((s) => s.id === holderId);
-  if (!person?.portalInvited) return;
+  if (!isInvited(ctx.data, holderId)) return;
   try {
     await publishSnapshots(ctx.data, ctx.today(), [holderId]);
   } catch (e) {

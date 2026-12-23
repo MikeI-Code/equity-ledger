@@ -14,6 +14,7 @@ import {
 import {
   commitEntries, forgetDraft, formValues, input, isBusy, list, once, problemBox, refuse, savedWords, select, text,
 } from './formKit.js';
+import { isInvited } from './portalHolderIds.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -97,7 +98,7 @@ function offersCard(/** @type {PageContext} */ ctx, /** @type {Row[]} */ offers)
   }
   const rows = offers.map((o) => {
     const [tag, words] = STATUS[o.status] || ['', o.status];
-    const invited = /** @type {Row[]} */ (ctx.data.stakeholders).find((s) => s.id === o.holderId)?.portalInvited;
+    const invited = isInvited(ctx.data, o.holderId);
     const answered = answeredIds().has(o.id) ? ' <span class="muted">answered, not yet recorded</span>'
       : isWaiting(o) && !invited
         ? ' <span class="muted">not invited to the portal, so cannot answer there</span>' : '';
@@ -155,8 +156,7 @@ function offersView(/** @type {PageContext} */ ctx) {
 
 /** Publishes the holders concerned, so their page matches. The entry is already saved, so a failure only says so. */
 async function publish(/** @type {PageContext} */ ctx, /** @type {string[]} */ holderIds) {
-  const people = /** @type {Row[]} */ (ctx.data.stakeholders);
-  const invited = holderIds.filter((id) => people.find((s) => s.id === id)?.portalInvited);
+  const invited = holderIds.filter((id) => isInvited(ctx.data, id));
   if (!invited.length) return;
   try {
     await publishSnapshots(ctx.data, ctx.today(), [...new Set(invited)]);
