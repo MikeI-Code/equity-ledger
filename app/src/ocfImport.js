@@ -394,7 +394,9 @@ export function ocfToLedger(input, { existing = null } = {}) {
         else { e.vestStart = vf.vestStart; e.months = vf.months; e.cliffMonths = vf.cliffMonths; e.every = vf.every; }
         if (t.early_exercisable) e.allowEarlyExercise = true;
         if (arr(t.termination_exercise_windows).length) warn('Termination exercise windows are not imported (the ledger does not track them).');
-        entries.push(e); secs.set(t.security_id, { kind: 'grant', entryId: e.id, holderId, shares, used: 0, award, plan: t.stock_plan_id }); ok(t); continue;
+        entries.push(e); // the class a split of it goes by: its own, else its plan's, else common
+        const classId = e.classId || plans.find(p => p.id === e.poolId)?.classId || commonCls?.id;
+        secs.set(t.security_id, { kind: 'grant', entryId: e.id, holderId, shares, used: 0, award, plan: t.stock_plan_id, classId }); ok(t); continue;
       }
       if (T === 'TX_CONVERTIBLE_ISSUANCE') {
         const amount = monetary(t.investment_amount);
@@ -531,7 +533,13 @@ export function ocfToLedger(input, { existing = null } = {}) {
       const cid = clsMap.get(t.stock_class_id), r = ratioOf(t.split_ratio);
       if (!cid || !Number.isInteger(r?.n) || !Number.isInteger(r?.d) || !(r.n > 0 && r.d > 0)) { skip(t, !cid ? `stock class ${t.stock_class_id} was not imported` : 'the split ratio is missing or not in whole numbers'); continue; }
       entries.push({ id: mint(t.id), type: 'split', date, classId: cid, numerator: r.n, denominator: r.d, rounding: 'down', origin: origin(t) });
-      for (const s of secs.values()) if (s.classId === cid && s.shares) s.shares = Math.floor(s.shares * r.n / r.d);
+      const times = (n) => Math.floor(n * r.n / r.d);
+      // exercised and still outstanding units are rounded separately, as the split of an award does
+      for (const s of secs.values()) if (s.classId === cid && s.shares) {
+        if (s.kind === 'grant') { const left = times(s.shares - s.used); s.used = times(s.used); s.shares = s.used + left; } else s.shares = times(s.shares);
+      }
+      // a later change of a plan's reserve is measured from the reserve as split
+      for (const [id, pi] of planInfo) if (plans.find(p => p.id === planMap.get(id))?.classId === cid) pi.last = times(pi.last);
       ok(t); continue;
     }
     if (T === 'TX_EQUITY_COMPENSATION_REPRICING') {
@@ -608,7 +616,7 @@ function expectedFromOCF(O, asOf, plansById) {
       if (!t.security_id || retracted.has(t.security_id)) continue;
       if (T === 'TX_STOCK_ISSUANCE') { sec.set(t.security_id, { kind: 'stock', holder: t.stakeholder_id, cls: t.stock_class_id, qty: numOf(t.quantity) || 0 }); if (t.stock_plan_id && pool.has(t.stock_plan_id) && !exResults.has(t.security_id)) pool.get(t.stock_plan_id).granted += numOf(t.quantity) || 0; }
       else if (T === 'TX_CONVERTIBLE_ISSUANCE') sec.set(t.security_id, { kind: 'safe', holder: t.stakeholder_id, amount: monetary(t.investment_amount) || 0 });
-      else { const q = numOf(t.quantity) || 0; const exp = normDate(t.expiration_date || t.warrant_expiration_date); sec.set(t.security_id, { kind: 'unit', holder: t.stakeholder_id, plan: t.stock_plan_id, qty: q, exp }); if (t.stock_plan_id && pool.has(t.stock_plan_id)) pool.get(t.stock_plan_id).granted += q; }
+      else { const q = numOf(t.quantity) || 0; const exp = normDate(t.expiration_date || t.warrant_expiration_date); sec.set(t.security_id, { kind: 'unit', holder: t.stakeholder_id, cls: t.stock_class_id, plan: t.stock_plan_id, qty: q, exp }); if (t.stock_plan_id && pool.has(t.stock_plan_id)) pool.get(t.stock_plan_id).granted += q; }
     } else if (T === 'TX_STOCK_TRANSFER' || T === 'TX_STOCK_CANCELLATION' || T === 'TX_STOCK_REPURCHASE') {
       const s = sec.get(t.security_id); if (!s) continue; const q = numOf(t.quantity) || 0;
       const balIssued = t.balance_security_id && issBySec.has(t.balance_security_id);
@@ -622,7 +630,7 @@ function expectedFromOCF(O, asOf, plansById) {
       s.qty = Math.max(0, s.qty - (q || 0));
     } else if (T === 'TX_CONVERTIBLE_CONVERSION' || T === 'TX_CONVERTIBLE_CANCELLATION') { const s = sec.get(t.security_id); if (s) s.amount = 0; }
     else if (T === 'TX_STOCK_CONVERSION') { const s = sec.get(t.security_id); if (s) s.qty = t.balance_security_id && issBySec.has(t.balance_security_id) ? 0 : Math.max(0, s.qty - (numOf(t.quantity_converted) || 0)); }
-    else if (T === 'TX_STOCK_CLASS_SPLIT') { const r = ratioOf(t.split_ratio); if (r) for (const s of sec.values()) if (s.cls === t.stock_class_id || (s.kind === 'unit' && planClasses.get(s.plan) === t.stock_class_id)) s.qty = Math.floor(s.qty * r.n / r.d);
+    else if (T === 'TX_STOCK_CLASS_SPLIT') { const r = ratioOf(t.split_ratio); if (r) for (const s of sec.values()) if ((s.cls || (s.kind === 'unit' && planClasses.get(s.plan))) === t.stock_class_id) s.qty = Math.floor(s.qty * r.n / r.d);
       if (r) for (const [id, p] of pool) if (planClasses.get(id) === t.stock_class_id) { const free = Math.floor((p.reserved - p.granted + p.returned) * r.n / r.d); p.granted = Math.floor(p.granted * r.n / r.d); p.returned = Math.floor(p.returned * r.n / r.d); p.reserved = free + p.granted - p.returned; } }
     else if (T === 'TX_STOCK_PLAN_POOL_ADJUSTMENT') { const p = pool.get(t.stock_plan_id); if (p) p.reserved = numOf(t.shares_reserved) || 0; }
     else if (T === 'TX_STOCK_PLAN_RETURN_TO_POOL') { const p = pool.get(t.stock_plan_id); if (p) p.returned += numOf(t.quantity) || 0; }
