@@ -4,7 +4,7 @@
 // past the role. Everything about people outside the department carries a canary word or an odd number.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { MemoryAccountStore } from '../api/_lib/accounts/store.js';
+import { MemoryAccountStore, PgAccountStore } from '../api/_lib/accounts/store.js';
 import { MemorySigningStore } from '../api/_lib/signing/store.js';
 import { MemoryStore } from '../api/_lib/portal/store.js';
 import { handleAccount } from '../api/_lib/accounts.js';
@@ -489,3 +489,18 @@ r = await guest.call('DELETE', base + `/members/${await userId('guest@example.te
 check(r.status === 200, 'a custom role member can leave');
 r = await guest.call('GET', base + '/access');
 check(r.status === 404, 'and then sees nothing');
+
+// ---------- Postgres keeps which role a member or invitation holds (statements only; no database here) ----------
+/** @type {{ sql: string, args: any[] }[]} */
+const sent = [];
+const pg = new PgAccountStore({
+  query: async (/** @type {string} */ sql, /** @type {any[]} */ args) => {
+    sent.push({ sql, args });
+    return { rows: [{ role: 'custom', role_id: 'role_1', created_at: new Date(NOW), data: args.at(-1) }] };
+  },
+});
+await pg.putMembership({ userId: 'u', companyId: co, role: 'custom', roleId: 'role_1', createdAt: NOW });
+check(sent[0].sql.includes('role_id=EXCLUDED.role_id') && sent[0].args.includes('role_1'), 'a membership keeps it');
+check((await pg.getMembership('u', co))?.roleId === 'role_1', 'and reads it back');
+await pg.putInvite({ key: 'k', id: 'i', companyId: co, email: 'a@example.test', role: 'custom', roleId: 'role_1' });
+check(JSON.parse(sent.at(-1)?.args[5]).roleId === 'role_1', 'an invitation keeps it');

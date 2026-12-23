@@ -57,7 +57,7 @@ export function companiesPage() {
       <p class="muted">You get a one-time link valid for 7 days. Send it to the person; they sign in (or create an account) with that email to join. Viewers can read everything but change nothing.</p>` : ''}
     ${manage && ui.versions?.length ? `<details><summary>Earlier versions (last ${ui.versions.length})</summary><table><tbody>${ui.versions.map((v, n) => `<tr><td>Version ${v.version}</td><td>${esc(when(v.updatedAt))}</td><td>${esc((m?.members || []).find(x => x.userId === v.updatedBy)?.email || '')}</td><td>${n === 0 ? '<span class="muted">current</span>' : !owner ? '' : `<button class="btn small" data-co-act="restore" data-v="${v.version}">Restore</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}
     ${owner ? `<p><button class="btn danger" data-co-act="delete">Delete this company</button> <span class="muted">Removes its data, versions, members and invitations for everyone.</span></p>` : ''}
-  </section>` : ''}${rolesSection()}${pendingImportsHtml(cur)}`;
+  </section>` : ''}${rolesSection(() => { ui.loadedFor = null; })}${pendingImportsHtml(cur)}`;
 }
 
 // ---------- AI assistant access (MCP): pending imports panel, and tokens on the Security page ----------

@@ -49,5 +49,6 @@ for (const page of ['dashboard', 'captable', 'stakeholders', 'ledger', 'reports'
   check(!html.includes('href="#/captable"') && !html.includes('href="#/ledger"'), `${page} has no links elsewhere`);
 }
 check(!asked.some((path) => path.endsWith('/data')), 'the company record was never asked for');
+check(!asked.some((path) => path.includes('/api/sign')), 'and no signing calls are made for them');
 assert.ok(app.show('#/companies').includes('Your role does not include the member list.'));
 process.exit(0);

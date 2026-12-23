@@ -101,7 +101,7 @@ function query() { return new URLSearchParams(location.hash.split('?')[1] || '')
 function go(path) { location.hash = '#/' + path; }
 let nextAfterLogin = null;
 
-function render() { const was = beforeRender(app); paneNarrow = null; renderView(); afterRender(app, was); syncPaneDrawer(); refreshStatusDrawer(); if (serverMode() && user) ensureSync(); }
+function render() { const was = beforeRender(app); paneNarrow = null; renderView(); afterRender(app, was); syncPaneDrawer(); refreshStatusDrawer(); if (serverMode() && user) { if (currentRole() === 'custom') stopSync(); else ensureSync(); } }
 function renderView() {
   user = currentUser();
   const [page, arg] = route();

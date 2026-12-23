@@ -21,6 +21,8 @@ const EMPTY = () => ({
 let state = EMPTY();
 /** @type {PageContext} */
 let ctx;
+/** Told when a member or invitation changed here, so that the lists above the roles card are read again. */
+let membersChanged = () => {};
 
 const base = () => `/companies/${encodeURIComponent(state.companyId)}`;
 
@@ -267,11 +269,12 @@ function submitRole(/** @type {Submission} */ submission) {
 
 /** A change made from the role section: sent, then the list read again. */
 async function send(/** @type {string} */ key, /** @type {() => Promise<unknown>} */ task,
-  /** @type {string} */ done) {
+  /** @type {string} */ done, /** @type {boolean} */ members = false) {
   await once(key, async () => {
     try {
       await task();
       forgetDraft(key);
+      if (members) membersChanged();
       ctx.toast(done);
     } catch (e) {
       keepDraft(key, {}, { problems: [failed(e).error] });
@@ -284,7 +287,7 @@ function assign(/** @type {Submission} */ submission) {
   const { userId, roleId } = filled(submission);
   if (!userId || !roleId) return refuse(ctx, submission, 'access-assign', ['Choose a member and a role.']);
   send('access-assign', () => request('PUT',
-    `/members/${encodeURIComponent(userId)}/access`, { roleId }), 'Role given.');
+    `/members/${encodeURIComponent(userId)}/access`, { roleId }), 'Role given.', true);
   return false;
 }
 
@@ -295,13 +298,14 @@ function invite(/** @type {Submission} */ submission) {
     const at = state;
     const made = await request('POST', '/access-invites', { email, roleId });
     at.link = made.link || '';
-  }, 'Invitation link created.');
+  }, 'Invitation link created.', true);
   return false;
 }
 
-function deleteRole(/** @type {HTMLElement} */ button) {
+async function deleteRole(/** @type {HTMLElement} */ button) {
   const id = String(button.dataset.id);
-  return send('access-delete', () => request('DELETE',
+  if (!await ctx.sure('Delete this role?')) return;
+  await send('access-delete', () => request('DELETE',
     `/roles/${encodeURIComponent(id)}`), 'Role deleted.');
 }
 
@@ -349,9 +353,11 @@ export function refreshRoles() {
 
 /**
  * The custom roles card of the Companies page, for owners.
+ * @param {() => void} [onMembersChanged]
  * @returns {string}
  */
-export function rolesSection() {
+export function rolesSection(onMembersChanged) {
+  if (onMembersChanged) membersChanged = onMembersChanged;
   if (!follow() || store.currentRole() !== 'owner') return '';
   if (!state.roles) {
     state.roles = { loading: true };

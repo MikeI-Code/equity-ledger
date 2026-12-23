@@ -106,7 +106,8 @@ const submit = (/** @type {string} */ name, /** @type {object} */ fields, /** @t
 
 await store.initStore();
 check(store.currentRole() === 'owner', 'the owner opens the company');
-rolesSection();
+let stale = 0;
+rolesSection(() => { stale += 1; });
 await settle(() => !rolesSection().includes('Loading'));
 check(rolesSection().includes('No custom roles yet'), 'the roles card lists none');
 feature.actions?.['access-new'](/** @type {any} */ ({ dataset: {} }), /** @type {any} */ ({}));
@@ -130,6 +131,10 @@ check(roleId, 'the saved role is listed');
 submit('access-invite', { email: 'member@example.test', roleId });
 await settle(() => rolesSection().includes('/#/invite/'));
 const token = /#\/invite\/([^"]+)"/.exec(rolesSection())?.[1];
+check(stale === 1, 'the member list is marked for reading again after an invitation');
+await feature.actions?.['access-delete'](/** @type {any} */ ({ dataset: { id: roleId } }), /** @type {any} */ ({}));
+check(!toasts.includes('Role deleted.') && /in role|another one first/.test(rolesSection()),
+  'a role with an invitation out is not deleted, and the page says why');
 who = 'member';
 await post('/invites/accept', { token });
 
