@@ -247,6 +247,7 @@ const fields = {
 await app.submit({ form: 'ex-new' }, { ...fields, volatility: '-1' });
 assert.equal((app.data().expenseReports || []).length, 0);
 await app.submit({ form: 'ex-new' }, fields);
+assert.match(app.toasts().at(-1) || '', /Report created/);
 const { id } = app.data().expenseReports[0];
 assert.match(show('expense/' + id), /data-form="ex-assumptions"/);
 assert.doesNotMatch(html(), /<i>FY<\/i>/);

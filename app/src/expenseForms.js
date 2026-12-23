@@ -94,6 +94,8 @@ export async function saveNewReport(/** @type {PageContext} */ ctx, /** @type {S
   if (refused.length) return refuse(ctx, submission, 'ex-new', refused);
   forgetDraft('ex-new');
   ctx.go('expense/' + report.id);
+  // it returns false like every form here, so the shared confirmation does not speak for it
+  ctx.toast(savedWords(ctx, 'Report created.'));
   return false;
 }
 

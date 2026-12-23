@@ -44,7 +44,9 @@ const fail = (/** @type {number} */ status, /** @type {string} */ code, /** @typ
 );
 const invalid = (/** @type {string} */ message) => new AccountError(400, 'invalid_request', message);
 /** What of each report is a fair market value: the columns named, or '*' when the report is nothing else. */
-const VALUE_COLUMNS = /** @type {Record<string, string[] | '*'>} */ ({ fmv: '*', exercises: ['fmv', 'spread'] });
+const VALUE_COLUMNS = /** @type {Record<string, string[] | '*'>} */ ({
+  fmv: '*', exercises: ['fmv', 'spread', 'valueNote'],
+});
 const denied = () => new AccountError(403, 'forbidden', 'This key does not include that.');
 
 function day(/** @type {Call} */ c, /** @type {string} */ name, fallback = '') {

@@ -139,6 +139,7 @@ check(!!used?.lastUsedAt && !!used.revokedAt, 'and both facts are kept');
 
 // fair market values need the Valuation permission, on every route and in every report
 const VALUE = 7.77123;
+const OTHER = 9.88456;
 const valued = await owner.post('/companies', { name: 'Valued Test Inc.', data: company({
   stakeholders: [person('ada', 'Ada Example', 'Engineering')],
   fmvs: [{ id: 'f1', date: '2024-01-01', value: VALUE, type: 'appraisal', source: 'Invented appraiser' }],
@@ -149,6 +150,9 @@ const valued = await owner.post('/companies', { name: 'Valued Test Inc.', data: 
     tx('x', 'exercise', '2024-03-01', { grantId: 'g', shares: 100, method: 'net', fmv: VALUE, withheldShares: 13,
       payment: { reference: 'P-1', receivedOn: '2024-03-01', amount: 0 } }),
     tx('v', 'exercise', '2024-04-01', { grantId: 'g', shares: 10, method: 'cash' }),
+    // done at another value than the 409A record's, which the report remarks on in words
+    tx('n', 'exercise', '2024-05-01', { grantId: 'g', shares: 20, method: 'net', fmv: OTHER, withheldShares: 3,
+      payment: { reference: 'P-2', receivedOn: '2024-05-01', amount: 0 } }),
   ],
 }) });
 const areas = ['captable', 'people', 'awards', 'exercises', 'fundraising', 'reports', 'settings'];
@@ -160,14 +164,15 @@ const paths = ['/company', '/people', '/captable', '/awards', '/transactions?lim
   ...REPORTS.map((r) => `/reports/${r.id}?asOf=2026-01-01`)];
 for (const path of paths) {
   const got = await read(without, path);
-  assert(!JSON.stringify(got.body).includes(String(VALUE)), 'no fair market value in ' + path);
+  assert(![VALUE, OTHER].some((v) => JSON.stringify(got.body).includes(String(v))), 'no fair market value in ' + path);
 }
 check((await read(without, '/reports/fmv')).status === 403, 'the value history is refused');
 check(!(await read(without, '/reports')).body.reports.some((/** @type {any} */ r) => r.id === 'fmv'),
   'and not offered');
 const exercises = (await read(without, '/reports/exercises?asOf=2026-01-01')).body;
-check(exercises.rows.length === 2 && !exercises.columns.some((/** @type {any} */ c) => /fmv|spread/.test(c[0]))
-  && !exercises.rows.some((/** @type {any} */ r) => 'fmv' in r || 'spread' in r),
+check(exercises.rows.length === 3
+  && !exercises.columns.some((/** @type {any} */ c) => /fmv|spread|valueNote/.test(c[0]))
+  && !exercises.rows.some((/** @type {any} */ r) => 'fmv' in r || 'spread' in r || 'valueNote' in r),
 'the exercise report comes without its value columns');
 const withValues = await keyWith([...areas, 'valuation']);
 for (const path of ['/reports/fmv', '/reports/exercises?asOf=2026-01-01', '/transactions']) {
