@@ -76,24 +76,27 @@ const shown = (/** @type {string} */ key, /** @type {string} */ name, /** @type 
   const draft = drafts.get(key);
   return draft ? text(draft.values, name) : String(initial ?? '');
 };
-const hint = (/** @type {string | undefined} */ words) => (words ? ` <span class="muted">(${words})</span>` : '');
+const hint = (/** @type {string | undefined} */ words) => (
+  words ? ` <span class="muted">(${escapeHtml(words)})</span>` : ''
+);
 
 /**
- * A labelled input that shows what was typed last.
+ * A labelled input that shows what was typed last. Labels, hints and option words are plain text and are escaped
+ * here, so that a name can be passed as it is. Only `attrs` is HTML.
  * @param {string} key the form
  * @param {string} name
- * @param {string} label HTML
+ * @param {string} label text
  * @param {{ type?: string, value?: unknown, attrs?: string, hint?: string }} [options]
  */
 export function input(key, name, label, { type = 'text', value = '', attrs = '', hint: words } = {}) {
-  return `<label>${label}${hint(words)}<input name="${escapeHtml(name)}" type="${type}" `
+  return `<label>${escapeHtml(label)}${hint(words)}<input name="${escapeHtml(name)}" type="${type}" `
     + `value="${escapeHtml(shown(key, name, value))}"${attrs ? ' ' + attrs : ''}></label>`;
 }
 
 /**
  * @param {string} key
  * @param {string} name
- * @param {string} label HTML
+ * @param {string} label text
  * @param {[string, string][]} options value and words
  * @param {{ value?: unknown, attrs?: string, hint?: string }} [settings]
  */
@@ -102,21 +105,21 @@ export function select(key, name, label, options, { value = '', attrs = '', hint
   const items = options.map(([v, words2]) => (
     `<option value="${escapeHtml(v)}"${v === chosen ? ' selected' : ''}>${escapeHtml(words2)}</option>`
   )).join('');
-  return `<label>${label}${hint(words)}<select name="${escapeHtml(name)}"${attrs ? ' ' + attrs : ''}>`
+  return `<label>${escapeHtml(label)}${hint(words)}<select name="${escapeHtml(name)}"${attrs ? ' ' + attrs : ''}>`
     + `${items}</select></label>`;
 }
 
 /**
  * @param {string} key
  * @param {string} name
- * @param {string} label HTML
+ * @param {string} label text
  * @param {{ checked?: boolean, value?: string }} [options]
  */
 export function checkbox(key, name, label, { checked = false, value = 'on' } = {}) {
   const draft = drafts.get(key);
   const on = draft ? list(draft.values, name).includes(value) : checked;
   return `<label class="check"><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(value)}"`
-    + `${on ? ' checked' : ''}> ${label}</label>`;
+    + `${on ? ' checked' : ''}> ${escapeHtml(label)}</label>`;
 }
 
 /** Why the form was refused, if it was. */

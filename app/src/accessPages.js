@@ -211,7 +211,7 @@ function recorded(/** @type {'department'|'costCenter'} */ field) {
 
 function roleForm(/** @type {Row | undefined} */ role) {
   const areas = Object.entries(AREAS).map(([area, spec]) => {
-    const boxes = Object.entries(spec.actions).map(([action, label]) => checkbox(KEY, 'perm', esc(label), {
+    const boxes = Object.entries(spec.actions).map(([action, label]) => checkbox(KEY, 'perm', label, {
       value: `${area}:${action}`, checked: !!role?.permissions[area]?.includes(action),
     })).join('');
     return `<fieldset><legend>${esc(spec.label)}</legend>${boxes}</fieldset>`;

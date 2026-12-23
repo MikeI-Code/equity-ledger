@@ -103,7 +103,7 @@ function offersCard(/** @type {PageContext} */ ctx, /** @type {Row[]} */ offers)
         ? ' <span class="muted">not invited to the portal, so cannot answer there</span>' : '';
     const pick = isWaiting(o) ? `<input type="checkbox" name="ids" value="${ctx.esc(o.id)}"
       aria-label="Select ${ctx.esc(o.label)}">` : '';
-    return `<tr><td>${pick}</td><td>${ctx.esc(ctx.holderName(o.holderId))}</td>
+    return `<tr><td>${pick}</td><td>${ctx.holderName(o.holderId)}</td>
       <td><a href="#/grant/${ctx.esc(o.id)}">${ctx.esc(o.label)}</a></td><td class="r">${ctx.num(o.units)}</td>
       <td><span class="tag ${tag}">${words}</span>${answered}</td><td>${ctx.esc(o.expiresOn || '—')}</td>
       <td>${rowButtons(ctx, o)}</td></tr>`;
@@ -118,10 +118,15 @@ function offersCard(/** @type {PageContext} */ ctx, /** @type {Row[]} */ offers)
     </form>${problemBox('offer-bulk')}</section>`;
 }
 
+/** A person's name as plain text, for places that escape it themselves. `ctx.holderName` is already HTML. */
+const nameOf = (/** @type {PageContext} */ ctx, /** @type {string} */ id) => (
+  ctx.data.stakeholders.find((s) => s.id === id)?.name || 'Unknown'
+);
+
 function offerForm(/** @type {PageContext} */ ctx, /** @type {Row[]} */ offerable) {
   if (!offerable.length) return '';
   const options = /** @type {[string, string][]} */ (offerable
-    .map((a) => [a.id, `${a.label}, ${ctx.holderName(a.holderId)}, ${ctx.num(a.units)} units`]));
+    .map((a) => [a.id, `${a.label}, ${nameOf(ctx, a.holderId)}, ${ctx.num(a.units)} units`]));
   return `<section class="card"><h2>Offer an award</h2><p class="muted">An award on the ledger counts as accepted. Once
     offered, the holder has to accept it by the date you give, or it is cancelled and its units return to the plan.</p>
     <form class="stack" data-form="offer-new">${select('offer-new', 'grantId', 'Award', options)}
@@ -136,7 +141,7 @@ function approvalsCard(/** @type {PageContext} */ ctx, /** @type {Row[]} */ unap
   const waiting = sets.length ? `<table><thead><tr><th>Draft set</th><th>Status</th></tr></thead>
     <tbody>${setRows}</tbody></table>` : '';
   const grants = unapproved.map((a) => `<li><a href="#/grant/${ctx.esc(a.id)}">${ctx.esc(a.label)}</a>,
-    ${ctx.esc(ctx.holderName(a.holderId))}</li>`).join('');
+    ${ctx.holderName(a.holderId)}</li>`).join('');
   const missing = unapproved.length ? `<details><summary>${unapproved.length} award${unapproved.length === 1 ? '' : 's'}
     with board approval not recorded</summary><ul>${grants}</ul></details>` : '';
   if (!waiting && !missing) return '';
@@ -215,7 +220,7 @@ async function offerAward(/** @type {PageContext} */ ctx, /** @type {Submission}
   const first = offerEntry(ctx.user.email, ctx.today(), { grantId, expiresOn });
   const early = problemsWith(ctx.data, first);
   if (early.length) return refuse(ctx, submission, 'offer-new', early);
-  if (!await ctx.sure(`Offer ${award.label} to ${ctx.holderName(award.holderId)}?`, {
+  if (!await ctx.sure(`Offer ${award.label} to ${nameOf(ctx, award.holderId)}?`, {
     text: `It counts as accepted now. Once offered, it is cancelled if it is not accepted by ${expiresOn}.`,
   })) return false;
   let envelopeId = '';
