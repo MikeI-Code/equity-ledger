@@ -30,6 +30,7 @@ export const onStatus = (fn) => { listeners.add(fn); return () => listeners.dele
 export const syncStatus = () => S.status;
 export const serverMode = () => S.mode === 'server';
 export const signupConfig = () => S.config?.signup || null;
+export const singleSignOn = () => S.config?.sso || null;
 // AI document reading (see DOCUMENT-AI.md): only in server mode, only when the server has it set up, only for editors
 export const aiExtractAvailable = () => serverMode() && !!S.config?.aiExtract && !!S.companyId && canWrite();
 // -> { type, fields, dropped, model }. Sends the document's text (never the file) to this server, which withholds tax ID numbers before
@@ -334,6 +335,8 @@ function finishSignIn(email) {
   sessionStorage.setItem(SESSION, email);
 }
 export function pendingEmail() { return pending; }
+// single sign-on came back and two-step sign-in is on: ask for the code as after a password
+export function resumeSecondStep(ticket) { S.ticket = ticket; pending = 'your account'; }
 export function cancelPending() { pending = null; S.ticket = null; S.pendingEmail = null; }
 
 export async function verifySecondStep(code, { trust = false, recovery = false } = {}) {

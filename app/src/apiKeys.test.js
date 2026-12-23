@@ -105,7 +105,8 @@ check((await read(mcpToken, '/company')).status === 401, 'an assistant token is 
 const rpc = new Request(ORIGIN + '/api/mcp', {
   method: 'POST', headers: { authorization: 'Bearer ' + full.body.key }, body: '{}',
 });
-check((await handleMcp(rpc, env, /** @type {any} */ ({ store }))).status === 401, 'an API key is not an assistant token');
+const rpcRes = await handleMcp(rpc, env, /** @type {any} */ ({ store }));
+check(rpcRes.status === 401, 'an API key is not an assistant token');
 check((await owner.get(base + '/mcp-tokens')).body.tokens.length === 1, 'keys are not listed as assistant tokens');
 const keyId = full.body.record.id;
 check((await owner.del(`${base}/mcp-tokens/${keyId}`)).status === 404, 'nor revoked there');

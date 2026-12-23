@@ -29,6 +29,8 @@ export class MemoryAccountStore {
   // users
   async getUser(id) { return clone(this.d.users[id] || null); }
   async getUserByEmail(email) { return clone(Object.values(this.d.users).find(u => u.email === email) || null); }
+  // single sign-on: the account already linked to a provider's id (sso.js)
+  async getUserBySso(issuer, sub) { return clone(Object.values(this.d.users).find(u => u.sso?.issuer === issuer && u.sso?.sub === sub) || null); }
   async insertUser(u) { if (Object.values(this.d.users).some(x => x.email === u.email)) throw new ConflictError('email exists'); this.d.users[u.id] = clone(u); this._changed(); }
   async updateUser(u) { if (!this.d.users[u.id]) return; this.d.users[u.id] = clone(u); this._changed(); }
   async countUsers() { return Object.keys(this.d.users).length; }
@@ -183,6 +185,7 @@ export class PgAccountStore {
   // users
   async getUser(id) { const r = await this.q('SELECT data FROM app_users WHERE id=$1', [id]); return r.rows[0]?.data ?? null; }
   async getUserByEmail(email) { const r = await this.q('SELECT data FROM app_users WHERE email=$1', [email]); return r.rows[0]?.data ?? null; }
+  async getUserBySso(issuer, sub) { const r = await this.q("SELECT data FROM app_users WHERE data->'sso'->>'issuer'=$1 AND data->'sso'->>'sub'=$2", [issuer, sub]); return r.rows[0]?.data ?? null; }
   async insertUser(u) {
     try { await this.q('INSERT INTO app_users (id, email, data) VALUES ($1,$2,$3)', [u.id, u.email, JSON.stringify(u)]); }
     catch (e) { if (e.code === '23505') throw new ConflictError('email exists'); throw e; }

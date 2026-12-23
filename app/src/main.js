@@ -27,7 +27,8 @@ import { applyDraftToData } from './pendingImport.js';
 import { unusedReserve } from './reserve.js';
 import { dealRoomsPage, installDealRooms, resetDealRooms } from './dealRooms.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm, handleGuestForm, uploadInboxHtml, waitingUploads } from './portalAdmin.js';
-import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
+import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke, resumeSecondStep } from './store.js';
+import { ssoLoginHtml } from './ssoClient.js';
 import { restrictedPage } from './accessPages.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
@@ -108,10 +109,11 @@ function renderView() {
   if (!user) {
     // remember the page asked for and return to it after signing in
     if (page === 'invite' && arg) { rememberInvite(arg); nextAfterLogin = 'invite/' + arg; app.innerHTML = authFrame(invitePage(arg, null)); return; }
+    if (page === 'sso' && arg) { resumeSecondStep(arg); return go('verify'); }
     if (!['login', 'signup', 'verify'].includes(page) && location.hash) nextAfterLogin = location.hash.slice(2);
     document.title = 'Equity Ledger';
     if (page === 'verify' && pendingEmail()) { app.innerHTML = verifyView(arg === 'backup'); return bindVerify(arg === 'backup'); }
-    app.innerHTML = page === 'signup' ? signupView() : loginView(); return bindAuth();
+    app.innerHTML = page === 'signup' ? signupView() : loginView(arg); return bindAuth();
   }
   if (page === 'invite' && arg) { app.innerHTML = authFrame(invitePage(arg, user)); return; }
   data = normalizeData(loadData(user.email));
@@ -130,7 +132,7 @@ function authFrame(inner) {
   return `<div class="auth-page"><div class="auth-tools">${themeToggleHtml()}</div><main class="auth"><div class="auth-card"><div class="brand big"><span class="logo"></span>Equity Ledger</div>${inner}</div>
   </main><footer class="auth-note">${serverMode() ? 'Your account and company data are stored on this server, encrypted at rest. Sessions end after 12 hours without activity.' : 'Accounts live in this browser only. Passwords are stored as salted hashes.'}</footer></div>`;
 }
-function loginView() {
+function loginView(reason) {
   return authFrame(`<h1>Sign in</h1>
   <form id="login" class="stack">
     <label>Email<input name="email" type="email" autocomplete="username" required></label>
@@ -138,6 +140,7 @@ function loginView() {
     <p class="error" id="err" role="alert"></p>
     <button class="btn primary" type="submit">Sign in</button>
   </form>
+  ${ssoLoginHtml(reason)}
   <p class="muted">New here? <a href="#/signup">Create an account</a></p>`);
 }
 function signupView() {

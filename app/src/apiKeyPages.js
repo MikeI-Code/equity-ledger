@@ -24,7 +24,8 @@ function managed() {
   return company && ['owner', 'admin'].includes(company.role) ? company : null;
 }
 
-const request = (/** @type {string} */ method, /** @type {string} */ path, /** @type {object|undefined} */ body = undefined) => (
+const request = (/** @type {string} */ method, /** @type {string} */ path,
+  /** @type {object|undefined} */ body = undefined) => (
   /** @type {Promise<any>} */ (store.companyRequest(method, state.companyId, path, body))
 );
 

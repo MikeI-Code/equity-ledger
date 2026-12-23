@@ -144,6 +144,31 @@ member that the company changed, not what changed. The member list and names are
 
 **Deploying.** Run `017_custom_roles.sql` before starting a server with this code: it reads `memberships.role_id`.
 
+## Single sign-on
+
+People can sign in through an OpenID Connect provider (Google Workspace, Microsoft Entra, Okta and the like). It is
+off unless these are set:
+
+| Variable | Meaning |
+|---|---|
+| `OIDC_ISSUER` | The provider's issuer URL, exactly as its discovery document names it |
+| `OIDC_CLIENT_ID` | The application's id at the provider |
+| `OIDC_CLIENT_SECRET` | Its secret; leave empty for a public client |
+| `OIDC_LABEL` | Optional text for the button |
+| `APP_ORIGIN` | Required. The first entry gives the redirect address |
+
+Register `<first APP_ORIGIN>/api/account/sso/callback` as the redirect address at the provider.
+
+- The flow is the authorization code flow with PKCE, state and nonce. The ID token's signature (RS256 or ES256),
+  issuer, audience and expiry are checked. The provider must use https (plain http is allowed only to this machine
+  outside production).
+- Single sign-on never creates an account or gives access. The person must already have accepted an invitation and
+  belong to a company.
+- The first sign-in links the account by an email address the provider marks as verified. After that the provider's
+  issuer and subject are what count. There is no screen to undo a link: remove the member instead.
+- Lockout applies, and someone with two-step sign-in is still asked for their code.
+- Password sign-in stays available. Removing someone at the provider does not remove them here.
+
 ## Key rotation
 
 1. Generate a new key; set it as `DATA_ENCRYPTION_KEY` and move the old one to `DATA_ENCRYPTION_KEYS_OLD`. Restart.

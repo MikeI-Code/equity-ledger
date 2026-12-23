@@ -13,6 +13,7 @@ import * as docs from './accounts/documents.js';
 import * as pshare from './accounts/packageShares.js';
 import * as sgi from './accounts/signedImport.js';
 import * as fmi from './accounts/formationImport.js';
+import * as sso from './accounts/sso.js';
 import { accessRoute } from './accounts/accessRoutes.js';
 import { integrationRoute } from './accounts/integrationRoutes.js';
 import { limited } from './portal.js';
@@ -82,7 +83,14 @@ export async function handleAccount(req, env = process.env, { store: given, now 
     const meta = { ip, ua: req.headers.get('user-agent') || '' };
     const body = fileUpload ? {} : await readBody(req);
 
-    if (path === '/config' && m === 'GET') return json(200, { server: true, signup: await svc.signupStatus(store, env), minPassword: svc.MIN_PASSWORD, aiExtract: aiExtractEnabled(env) });
+    if (path === '/config' && m === 'GET') return json(200, { server: true, signup: await svc.signupStatus(store, env), minPassword: svc.MIN_PASSWORD, aiExtract: aiExtractEnabled(env), ...(sso.ssoConfig(env) ? { sso: { label: sso.ssoConfig(env).label } } : {}) });
+    // single sign-on (sso.js): both are plain visits by the browser, so they carry no Origin to check
+    if ((path === '/sso/start' || path === '/sso/callback') && m === 'GET') {
+      if (limited('acct-sso:' + ip, 30, 600000, now)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
+      const answer = path === '/sso/start' ? await sso.begin({ env, keys, now })
+        : await sso.complete({ store, env, keys, now, meta, query: url.searchParams, flowCookie: readCookie(req, sso.FLOW_COOKIE), sessionCookie: accountCookie });
+      return answer || err(404, 'not_found', 'Single sign-on is not set up on this server.');
+    }
 
     // ---------- no session needed ----------
     if (AUTH_PATHS.has(path) && m === 'POST') {
