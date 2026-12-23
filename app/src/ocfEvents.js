@@ -148,9 +148,10 @@ export const asIssued = (/** @type {Record<string, any>} */ c) => (c.issued?.id 
  * The OCF transactions for a split, a class conversion or a repricing; [] for any other entry.
  * @param {Record<string, any>} e ledger entry
  * @param {{ certs: Record<string, any>, classes: { id: string, issuePrice?: number }[] }} held the certificates by id
+ * @param {string} [currency] the company's reporting currency
  * @returns {Record<string, unknown>[]}
  */
-export function eventTransactions(e, { certs, classes }) {
+export function eventTransactions(e, { certs, classes }, currency = 'USD') {
   const base = { id: 'tx_' + e.id, date: e.date };
   const cancel = (/** @type {number} */ quantity, /** @type {string} */ why) => ({
     ...base, object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', security_id: 'sec_' + e.grantId,
@@ -176,14 +177,14 @@ export function eventTransactions(e, { certs, classes }) {
       ...base, object_type: 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', stock_class_id: e.classId,
       new_ratio_conversion_mechanism: {
         type: 'RATIO_CONVERSION', ratio: { numerator: String(cls.issuePrice), denominator: String(e.priceAfter) },
-        conversion_price: { amount: String(e.priceAfter), currency: 'USD' }, rounding_type: 'FLOOR',
+        conversion_price: { amount: String(e.priceAfter), currency }, rounding_type: 'FLOOR',
       },
     }];
   }
   if (e.type === 'reprice') {
     return [{
       ...base, object_type: 'TX_EQUITY_COMPENSATION_REPRICING', security_id: 'sec_' + e.grantId,
-      new_exercise_price: { amount: String(e.strike), currency: 'USD' }, reason_text: e.reason,
+      new_exercise_price: { amount: String(e.strike), currency }, reason_text: e.reason,
     }];
   }
   const made = e.type === 'convert_class' ? certs[e.id] : null;
@@ -192,7 +193,7 @@ export function eventTransactions(e, { certs, classes }) {
   const issuance = (/** @type {Record<string, any>} */ c, /** @type {string} */ suffix) => ({
     object_type: 'TX_STOCK_ISSUANCE', id: `tx_${e.id}_${suffix}`, date: e.date, security_id: 'sec_' + c.id,
     custom_id: c.label, stakeholder_id: c.holderId, stock_class_id: c.classId,
-    share_price: { amount: String(asIssued(c).price ?? 0), currency: 'USD' },
+    share_price: { amount: String(asIssued(c).price ?? 0), currency },
     quantity: String(asIssued(c).shares), security_law_exemptions: [], stock_legend_ids: [],
   });
   return [{

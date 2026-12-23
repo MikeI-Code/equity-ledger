@@ -9,6 +9,7 @@ import { TOKEN, COMPANY, offerServer } from './testOfferServer.js';
 import { offerEntry } from './offerRows.js';
 import { checkSave } from './ledgerCheck.js';
 import { buildEnvelope } from './esign.js';
+import { toOCF } from './ocf.js';
 import { encryptBytes, loadKeys } from '../api/_lib/accounts/datakey.js';
 import { noticeStore } from '../api/_lib/notices/store.js';
 import { startNotices } from '../api/_lib/notices/job.js';
@@ -154,3 +155,9 @@ const first = (await send([])).idempotencyKey;
 const declined = { kind: 'grant', docId: 'n1', recordId: 'n1', status: 'declined' };
 assert((await send([{ ...declined, status: 'sent' }])).idempotencyKey === first, 'a retry reuses the key');
 assert((await send([declined])).idempotencyKey !== first, 'after a refusal the key changes');
+
+// ---------- the OCF export names the company's currency on every amount ----------
+const events = { ...data, ledger: [...data.ledger, { ...tx('rp', 'reprice', '2026-12-23',
+  { grantId: 'n1', strike: 0.5, reason: 'test' }) }] };
+const ocf = JSON.stringify(toOCF(events));
+assert(ocf.includes('"currency":"GBP"') && !ocf.includes('"currency":"USD"'), 'no amount is called dollars');

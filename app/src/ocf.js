@@ -125,7 +125,7 @@ export function toOCF(data, { asOf } = {}) {
         break;
       }
       case 'split': case 'reprice': case 'convert_class': case 'cash_out': case 'anti_dilution':
-        tx.push(...eventTransactions(e, { certs: certById, classes: data.classes }));
+        tx.push(...eventTransactions(e, { certs: certById, classes: data.classes }, currency));
         break;
       case 'performance': {
         const missed = (id) => deriveState({ ...data, ledger: effectiveLedger(data).filter(x => x.id !== id) }, e.date).grants.find(x => x.id === e.grantId)?.cancelled || 0;
