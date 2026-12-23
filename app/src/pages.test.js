@@ -105,6 +105,9 @@ const PAGES = [
   'scenario/missing',
   'report/missing',
   'template/missing',
+  'word-templates',
+  'import-sheet',
+  'word-template/missing',
   'draft/draft_1',
   'cofounder/pkt_1',
   'setup/company',
@@ -149,7 +152,7 @@ async function printed() {
   const seen = new Set();
   for (const html of [...rendered]) {
     for (const [, attributes] of html.matchAll(
-      /<button([^>]*data-act="(?:doc|rp-gen|rp-print|cs-print|slip-open|slip-all|rounds-csv|f3921-csv|upd-open|sh-csv|ledger-csv|csv|bld-csv-saved|pkt-doc|fr-print)"[^>]*)>/g,
+      /<button([^>]*data-act="(?:doc|rp-gen|rp-print|cs-print|slip-open|slip-all|rounds-csv|f3921-csv|upd-open|sh-csv|ledger-csv|csv|ct-xlsx|sh-xlsx|ledger-xlsx|rounds-xlsx|f3921-xlsx|bld-csv-saved|pkt-doc|fr-print)"[^>]*)>/g,
     )) {
       /** @type {Record<string, string>} */
       const dataset = {};

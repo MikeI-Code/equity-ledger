@@ -40,6 +40,13 @@ export const TEMPLATE_ROLES = {
   'ssn-promissory-note': ['company', 'party'],
   'ssn-board-consent': ['directors'],
   'ssn-investor-questionnaire': ['party'],
+  // documents made from the company's own Word templates (wordTemplatePages.js); the key ends in the purpose
+  'word-grant_notice': ['company', 'party'],
+  'word-option_agreement': ['company', 'party'],
+  'word-exercise_agreement': ['company', 'party'],
+  'word-certificate': ['company'],
+  'word-plan_document': ['company'],
+  'word-other': ['company', 'party'],
 };
 export const SAFE_ROLES = ['company', 'investor'];
 export const PACKET_ROLES = SIGN_ROLES;

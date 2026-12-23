@@ -37,7 +37,7 @@ const empty = (/** @type {unknown} */ v) => v === undefined || v === null || v =
 /**
  * @param {any} data company data
  * @param {number} year tax year
- * @returns {{rows: Row[], csv: string}}
+ * @returns {{rows: Row[], head: string[], cells: unknown[][], csv: string}}
  */
 export function form3921Export(data, year) {
   const company = data.company || {};
@@ -50,6 +50,7 @@ export function form3921Export(data, year) {
     row.missing = NEEDED.filter(([field]) => empty(row[field])).map(([, label]) => label).join('; ');
     return row;
   });
-  const csv = toCsv(COLUMNS.map(([head]) => head), rows.map((row) => COLUMNS.map(([, field]) => row[field])));
-  return { rows, csv };
+  const head = COLUMNS.map(([title]) => title);
+  const cells = rows.map((row) => COLUMNS.map(([, field]) => row[field]));
+  return { rows, head, cells, csv: toCsv(head, cells) };
 }

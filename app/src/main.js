@@ -19,6 +19,9 @@ import { openFillFromDocument } from './fillFromDoc.js';
 import { openFormationImport, openFormationReview } from './formationImportUi.js';
 import { holdersOfDoc } from './formationImport.js';
 import { createDocStore } from './docStore.js';
+import { defuseFormula } from './csv.js';
+import { saveRows } from './sheetExport.js';
+import { capExportButtons } from './capTableExport.js';
 import { createSignedStore } from './signedStore.js';
 import { openSignedImport, openSignedReview, signedImportsSection, handleSignedAct } from './signedImportUi.js';
 import { linksFor } from './signedImport.js';
@@ -312,7 +315,8 @@ const sigMenu = (kind, recordId, docId) => menuFor(sigFor(kind, recordId, docId)
 function holderEnvs(holderId, safes) {
   const mine = (e) => { const r = parseDocRef(e.docRef); if (!r) return false;
     if (r.kind === 'packet') return (data.packets || []).find(p => p.id === r.recordId)?.holderId === holderId;
-    if (r.kind === 'template') return (data.documents || []).find(d => d.id === r.recordId)?.values?.party === holderId;
+    if (r.kind === 'template') return (data.documents || []).find(d => d.id === r.recordId)?.values?.party === holderId
+      || (data.wordDocuments || []).some(d => d.id === r.recordId && d.holderId === holderId);
     if (r.kind === 'safe') return (safes || []).find(s => s.id === r.recordId)?.holderId === holderId;
     return false; };
   return sortNewest(sigEnvs().filter(mine));
@@ -592,7 +596,7 @@ function dashboard() {
   const jn = journey(data).filter(p => p.date <= ui.asOf);
   w.journey = `<section class="card"><div class="row between"><h2>Journey so far</h2>${jn.length > 1 ? '<button class="btn small" data-act="journey-svg">Download chart</button>' : ''}</div>${jn.length > 1 ? journeyChart(jn) : '<p class="muted">The chart fills in as financings are recorded: it needs at least two.</p>'}</section>`;
   const fr = fundingRounds(data).filter(r => r.date <= ui.asOf);
-  w.rounds = `<section class="card scroll"><div class="row between"><h2>Funding rounds</h2><span class="row"><a href="#/rounds">Details →</a>${fr.length ? '<button class="btn small" data-act="rounds-csv">Download (CSV)</button>' : ''}</span></div>${fr.length ? roundsTable(fr) : '<p class="muted">No financings recorded yet.</p>'}</section>`;
+  w.rounds = `<section class="card scroll"><div class="row between"><h2>Funding rounds</h2><span class="row"><a href="#/rounds">Details →</a>${fr.length ? '<button class="btn small" data-act="rounds-csv">Download (CSV)</button><button class="btn small" data-act="rounds-xlsx">Download (Excel)</button>' : ''}</span></div>${fr.length ? roundsTable(fr) : '<p class="muted">No financings recorded yet.</p>'}</section>`;
   const segsG = ownershipSegments(ct);
   w.donut = ct.fullyDiluted ? `<section class="hero">${gauge({ segments: segsG, total: ct.fullyDiluted, idle: { pct: num(ct.fullyDiluted), name: 'Fully diluted shares', val: `${data.company?.name ? data.company.name + ' · ' : ''}as of ${ui.asOf}`, detail: `${ct.rows.filter(r => r.fd > 0).length} holders on the scale · ${pct(ct.poolAvailable / ct.fullyDiluted, 1)} of it still unissued` } })}
     <div class="gauge-foot">${vizKey()}<a href="#/captable">Open the ownership table →</a></div></section>`
@@ -901,7 +905,7 @@ function captable() {
     ? gauge({ segments: classSegments(ct), total: ct.fullyDiluted, title: 'Fully diluted ownership by class', idle: { pct: num(ct.fullyDiluted), name: 'Fully diluted shares', val: `by class of security · as of ${ui.asOf}`, detail: `${num(ct.outstanding)} issued · ${num(ct.optionsOut)} granted · ${num(ct.poolAvailable)} reserved` } })
     : gauge({ segments: ownershipSegments(ct), total: ct.fullyDiluted, idle: { pct: num(ct.fullyDiluted), name: 'Fully diluted shares', val: `by holder · as of ${ui.asOf}`, detail: 'Move along the scale, or over a row, to read one position' } })}
     <div class="gauge-foot">${vizKey()}</div></section>` : '';
-  return `<div class="head"><h1>Ownership table</h1><div class="row"><button class="btn" data-act="csv">Export CSV</button></div></div>${figure}
+  return `<div class="head"><h1>Ownership table</h1><div class="row"><button class="btn" data-act="csv">Export CSV</button>${capExportButtons()}</div></div>${figure}
   ${(() => { const hc = [...healthChecks(data, st), ...valuationAlerts(data, st).filter(a => a.kind !== 'grant-below-fmv').map(a => ({ level: a.level, text: a.text }))]; const errs = hc.filter(i => i.level === 'error').length, warns = hc.filter(i => i.level === 'warning').length;
     return `<details class="card health ${errs ? 'bad' : warns ? 'warn' : 'ok'}"><summary>Data health: ${hc.length ? `${errs} problem${errs === 1 ? '' : 's'}, ${warns} warning${warns === 1 ? '' : 's'}, ${hc.length - errs - warns} note${hc.length - errs - warns === 1 ? '' : 's'}` : 'no issues found'}</summary>
     ${hc.length ? `<ul class="issues">${hc.map(i => `<li class="${i.level}"><b>${i.level}</b> ${esc(i.text)}</li>`).join('')}</ul>` : '<p class="muted">Every check passed.</p>'}</details>`; })()}
@@ -1078,7 +1082,7 @@ function stakeholders() {
   const rels = [...new Set(data.stakeholders.map(s => s.relationship))].sort();
   const relNow = query().get('relationship') || '';
   const nm = (id) => esc(data.stakeholders.find(s => s.id === id)?.name);
-  return `<div class="head"><h1>Stakeholders</h1><div class="row"><button class="btn" data-act="sh-csv">Download list (CSV)</button></div></div>
+  return `<div class="head"><h1>Stakeholders</h1><div class="row"><button class="btn" data-act="sh-csv">Download list (CSV)</button><button class="btn" data-act="sh-xlsx">Download list (Excel)</button></div></div>
   ${splitView('stakeholders', `${review.length ? `<details class="card health warn" open><summary>Review: ${review.length} item${review.length === 1 ? '' : 's'} need attention</summary><ul class="issues">${review.map(i => `<li class="warning"><b>${i.kind === 'duplicate' ? 'duplicate' : 'missing'}</b> ${esc(i.reason)}: ${i.ids.map(id => `<a href="#/stakeholder/${id}">${nm(id)}</a>`).join(', ')}
     ${i.kind === 'duplicate' ? i.ids.slice(1).map(id => ` <button class="btn small" data-act="sh-merge" data-keep="${i.ids[0]}" data-drop="${id}">Merge ${nm(id)} into ${nm(i.ids[0])}</button>`).join('') : ''}</li>`).join('')}</ul>
     <p class="muted">Merging moves every certificate, grant, SAFE and draft row to the record you keep and fills in its blank details.</p></details>` : ''}
@@ -1905,6 +1909,9 @@ app.addEventListener('click', async (ev) => {
   }
   else if (act === 'sh-csv') downloadRows(...STAKEHOLDER_CSV());
   else if (act === 'ledger-csv') downloadRows(...LEDGER_CSV());
+  else if (act === 'sh-xlsx') saveRows(...STAKEHOLDER_CSV());
+  else if (act === 'ledger-xlsx') saveRows(...LEDGER_CSV());
+  else if (act === 'rounds-xlsx') saveRows(...ROUNDS_CSV());
   else if (act === 'sh-merge') mergeInto(b.dataset.keep, b.dataset.drop);
   else if (act === 'sh-invite') { const s = data.stakeholders.find(x => x.id === b.dataset.id); if (s) { s.invitedOn = today(); save(); render(); } }
   else if (act === 'sh-del') { if (!stakeholderRefs(data, b.dataset.id) && await sure('Delete this stakeholder?')) { data.stakeholders = data.stakeholders.filter(s => s.id !== b.dataset.id); save(); go('stakeholders'); } }
@@ -1972,7 +1979,7 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'setup-delsig') { data.company.signatories.splice(+b.dataset.i, 1); save(); render(); }
   else if (act === 'setup-finish') { if (setupProgress(data).ready) { data.setupDone = today(); save(); go('dashboard'); } }
   else if (act === 'journey-svg') { const svg = app.querySelector('svg.journey'); if (svg) download('journey.svg', svg.outerHTML.replace(/var\((--[\w-]+)\)/g, (m, v) => CHART_PRINT[v] || '#000000'), 'image/svg+xml'); }
-  else if (act === 'rounds-csv') downloadRows('funding-rounds.csv', ['Round', 'Type', 'Date', 'Price per share', 'Cash raised', 'Post-money', 'Fully diluted after'], fundingRounds(data).map(r => [r.name, ROUND_KIND[r.kind], r.date, r.price, r.cash, r.post, r.fd]));
+  else if (act === 'rounds-csv') downloadRows(...ROUNDS_CSV());
   else if (act === 'upd-open') { const u = (data.updates || []).find(x => x.id === b.dataset.id); if (u) showHtml(investorUpdateDoc(data, u, u.metrics ? updateMetrics() : []), u.subject); }
   else if (act === 'upd-mail') {
     const u = (data.updates || []).find(x => x.id === b.dataset.id); if (!u) return;
@@ -2252,7 +2259,7 @@ function transferDialog(certId) {
 }
 
 // The three spreadsheets under Documents, as text: also what a package puts in its zip.
-const csvOf = (head, rows) => [head, ...rows].map(l => l.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+const csvOf = (head, rows) => [head, ...rows].map(l => l.map(v => `"${defuseFormula(v).replace(/"/g, '""')}"`).join(',')).join('\n');
 function captableCsv() {
   const st = deriveState(data, ui.asOf); const ct = capTable(data, st);
   const head = ['Stakeholder', ...data.classes.map(c => c.name), 'Options', 'Fully diluted', '% fully diluted'];
@@ -2261,6 +2268,7 @@ function captableCsv() {
 }
 const STAKEHOLDER_CSV = () => { const st = deriveState(data, ui.asOf); return ['stakeholders.csv', ['Name', 'Email', 'Type', 'Relationship', 'Job title', 'Employee ID', 'Cost center', 'Access'], data.stakeholders.map(s => [s.name, s.email, s.type, s.relationship, s.title, s.employeeId, s.costCenter, accessStatus(data, st, s).label])]; };
 const LEDGER_CSV = () => ['ledger.csv', ['Date', 'Event', 'Detail', 'Note', 'Recorded'], [...data.ledger].sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, TX[t.type] || t.type, plain(txDetail(t)), t.note || '', t.recorded || ''])];
+const ROUNDS_CSV = () => ['funding-rounds.csv', ['Round', 'Type', 'Date', 'Price per share', 'Cash raised', 'Post-money', 'Fully diluted after'], fundingRounds(data).map(r => [r.name, ROUND_KIND[r.kind], r.date, r.price, r.cash, r.post, r.fd])];
 const reportCsv = (name) => name === 'captable' ? captableCsv() : csvOf(...(name === 'ledger' ? LEDGER_CSV() : STAKEHOLDER_CSV()).slice(1));
 function downloadCSV() { download(`ownership-${ui.asOf}.csv`, captableCsv(), 'text/csv'); }
 
@@ -2308,7 +2316,8 @@ function pkgCtx() {
 }
 function packagesView() { return packagesPage(pkgCtx()); }
 function downloadRows(name, head, rows) {
-  download(name, [head, ...rows].map(l => l.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
+  const cell = (v) => `"${defuseFormula(v).replace(/"/g, '""')}"`; // user text must never run as a formula
+  download(name, [head, ...rows].map(l => l.map(cell).join(',')).join('\n'), 'text/csv');
 }
 function plain(html) { const d = document.createElement('div'); d.innerHTML = html; return d.textContent; }
 async function mergeInto(keepId, dropId) {

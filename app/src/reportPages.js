@@ -3,6 +3,7 @@
 // date, period and columns and previews the result; Generate downloads it as a spreadsheet (CSV); setups can
 // be saved as your own reports.
 import { REPORTS, REPORT_CATEGORIES, runReport } from './reports.js';
+import { reportWorkbook, saveWorkbook } from './sheetExport.js';
 import { applyChange, isBuilderDef, newDef, renderBuilder, runCustom, saveDef, toCSV } from './reportBuilder.js';
 import { page } from './docs.js';
 import { uid } from './model.js';
@@ -19,7 +20,7 @@ import { uid } from './model.js';
 const PCT_KEYS = new Set(['pctOutstanding', 'pctFD', 'used', 'discount', 'rate']);
 const PRICE_KEYS = new Set(['strike', 'price', 'value', 'fmv']);
 const MONEY_KEYS = new Set(['amount', 'cash', 'paid', 'spread', 'cap', 'costToExercise']);
-const BUILDER_CLICKS = new Set(['col-up', 'col-down', 'f-add', 'f-del', 'csv']);
+const BUILDER_CLICKS = new Set(['col-up', 'col-down', 'f-add', 'f-del', 'csv', 'xlsx']);
 
 /** What is being looked at, kept while the app is open: the options of each report and the builder's draft. */
 function viewState() {
@@ -107,6 +108,7 @@ function savedReports(ctx, match) {
         `<li><b>${ctx.esc(c.name)}</b><span class="muted">Custom report</span><span class="row">` +
         `<a class="btn small" href="#/report-builder?custom=${c.id}">Edit</a>` +
         `<button class="btn small primary" data-act="bld-csv-saved" data-id="${c.id}">Download (CSV)</button>` +
+        `<button class="btn small" data-act="bld-xlsx-saved" data-id="${c.id}">Excel</button>` +
         `<button class="btn ghost small" data-act="rp-del" data-id="${c.id}">Remove</button></span></li>`,
     );
   const basedItems = all
@@ -201,6 +203,7 @@ function optionsCard(ctx, { report, options, result, saved }) {
     `<details class="pop"><summary class="btn small">Columns (${result.columns.length} of ` +
     `${result.allColumns.length})</summary><div class="pop-body">${columns.join('')}</div></details>\n    ` +
     `<div class="row"><button class="btn primary" data-act="rp-gen" data-id="${id}">Download (CSV)</button>` +
+    `<button class="btn" data-act="rp-xlsx" data-id="${id}">Download (Excel)</button>` +
     `<button class="btn" data-act="rp-print" data-id="${id}">Print</button></div>\n    ` +
     `<form class="row" data-form="rp-save" data-id="${id}"><input name="name" required ` +
     'placeholder="Name for your report" aria-label="Report name" ' +
@@ -268,21 +271,43 @@ function reportView(ctx, state, id) {
  * @param {HTMLElement} button
  */
 function onGenerate(ctx, state, button) {
-  const report = REPORTS.find((r) => r.id === button.dataset.id);
-  if (!report) return;
-  const saved = (ctx.data.customReports || []).find((x) => x.id === button.dataset.custom);
-  const options = /** @type {Options} */ (
-    saved ? { asOf: ctx.ui.asOf, ...saved.opts } : reportOptions(ctx, state, report.id)
-  );
-  const result = runReport(ctx.data, report, options);
-  const name = (saved ? saved.name : report.name).replace(/[^\w-]+/g, '-').toLowerCase();
+  const chosen = chosenReport(ctx, state, button);
+  if (!chosen) return;
+  const { result, name } = chosen;
   ctx.downloadRows(
-    `${name}-${result.options.asOf}.csv`,
+    `${name}.csv`,
     result.columns.map((/** @type {string[]} */ x) => x[1]),
     result.rows.map((/** @type {Record<string, unknown>} */ row) =>
       result.columns.map((/** @type {string[]} */ [key]) => row[key] ?? ''),
     ),
   );
+}
+
+/** The same report as an Excel workbook. */
+function onExcel(
+  /** @type {PageContext} */ ctx, /** @type {State} */ state, /** @type {HTMLElement} */ button,
+) {
+  const chosen = chosenReport(ctx, state, button);
+  if (chosen) saveWorkbook(chosen.name, reportWorkbook(chosen.title, chosen.result, PCT_KEYS));
+}
+
+/**
+ * The report a download button stands for, run with its options, and the name to save it under.
+ * @param {PageContext} ctx
+ * @param {State} state
+ * @param {HTMLElement} button
+ */
+function chosenReport(ctx, state, button) {
+  const report = REPORTS.find((r) => r.id === button.dataset.id);
+  if (!report) return null;
+  const saved = (ctx.data.customReports || []).find((x) => x.id === button.dataset.custom);
+  const options = /** @type {Options} */ (
+    saved ? { asOf: ctx.ui.asOf, ...saved.opts } : reportOptions(ctx, state, report.id)
+  );
+  const result = runReport(ctx.data, report, options);
+  const title = saved ? saved.name : report.name;
+  const name = `${title.replace(/[^\w-]+/g, '-').toLowerCase()}-${result.options.asOf}`;
+  return { result, name, title };
 }
 
 /**
@@ -327,6 +352,16 @@ function onDownloadSaved(ctx, button) {
   if (saved) downloadCustom(ctx, saved);
 }
 
+/** A report made in the builder, as an Excel workbook. */
+function excelCustom(/** @type {PageContext} */ ctx, /** @type {{ name?: string }} */ definition) {
+  const title = definition.name || 'report';
+  saveWorkbook(title.replace(/[^\w-]+/g, '-'), reportWorkbook(title, runCustom(ctx.data, definition), PCT_KEYS));
+}
+function onDownloadExcel(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ button) {
+  const saved = (ctx.data.customReports || []).find((x) => x.id === button.dataset.id);
+  if (saved) excelCustom(ctx, saved);
+}
+
 /**
  * @param {PageContext} ctx
  * @param {HTMLElement} button
@@ -351,6 +386,7 @@ function onBuilderControl(ctx, state, event, isClick) {
   if (BUILDER_CLICKS.has(kind) !== isClick) return;
   if (isClick) event.preventDefault();
   if (kind === 'csv') return downloadCustom(ctx, state.builder);
+  if (kind === 'xlsx') return excelCustom(ctx, state.builder);
   let change;
   if (isClick) change = kind === 'f-del' ? { i: +control.dataset.i } : { key: control.dataset.key };
   else if (kind === 'col') change = { key: control.dataset.key, checked: control.checked };
@@ -449,9 +485,11 @@ export function reportFeature(ctx) {
     nav: [{ group: 'Documents', page: 'reports', label: 'Reports', after: 'templates' }],
     actions: {
       'rp-gen': (button) => onGenerate(ctx, state, button),
+      'rp-xlsx': (button) => onExcel(ctx, state, button),
       'rp-print': (button) => onPrint(ctx, state, button),
       'rp-del': (button) => onDelete(ctx, button),
       'bld-csv-saved': (button) => onDownloadSaved(ctx, button),
+      'bld-xlsx-saved': (button) => onDownloadExcel(ctx, button),
     },
     forms: {
       'bld-save': (submission) => saveBuilder(ctx, state, submission),

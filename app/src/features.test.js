@@ -71,8 +71,10 @@ assert.deepEqual(groups, {
   Documents: [
     'documents=Documents',
     'packages=Packages',
+    'word-templates=Word templates',
     'templates=Agreement templates',
     'reports=Reports',
+    'import-sheet=Import',
     'portal=Holder portal',
   ].join('|'),
   Company: [
@@ -91,6 +93,8 @@ assert.deepEqual(registry.parents(), {
   plan: 'settings',
   report: 'reports',
   'report-builder': 'reports',
+  'word-template': 'word-templates',
+  'import-sheet': 'reports',
   scenario: 'scenarios',
   template: 'templates',
 });

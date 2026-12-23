@@ -1,6 +1,7 @@
 // @ts-check
 // Documents (everything generated from the records, and the agreements made from templates) and the
 // agreement templates.
+import { capExportButtons } from './capTableExport.js';
 import { deriveState, form3921, uid } from './model.js';
 import { TEMPLATES, renderTemplate } from './templates.js';
 import { prepareElection } from './election83b.js';
@@ -73,6 +74,8 @@ function documentsView(ctx) {
 function companyRecords(ctx) {
   const csv = (/** @type {string} */ act, /** @type {string} */ label) =>
     `<button class="btn small" data-act="${act}">${label} (CSV)</button>`;
+  const excel = (/** @type {string} */ act, /** @type {string} */ label) =>
+    `<button class="btn small" data-act="${act}">${label} (Excel)</button>`;
   return (
     '<section class="card"><h2>Company records</h2><ul class="steps">\n    <li><b>Certificate of incumbency</b>' +
     `<span class="muted">Officers, directors and stockholders of record as of ${ctx.ui.asOf}. Banks and ` +
@@ -82,7 +85,8 @@ function companyRecords(ctx) {
     `name="year" type="number" min="2000" max="2100" value="${docState.minutesYear}"></label>` +
     '<button class="btn small">Open</button></form></li>\n    <li><b>Spreadsheets</b><span class="muted">' +
     'Ownership table, stakeholder list and the full transaction ledger.</span><span class="row">' +
-    `${csv('csv', 'Ownership')}${csv('sh-csv', 'Stakeholders')}${csv('ledger-csv', 'Ledger')}</span></li>\n  ` +
+    `${csv('csv', 'Ownership')}${csv('sh-csv', 'Stakeholders')}${csv('ledger-csv', 'Ledger')}` +
+    `${capExportButtons()}${excel('sh-xlsx', 'Stakeholders')}${excel('ledger-xlsx', 'Ledger')}</span></li>\n  ` +
     '</ul></section>'
   );
 }
@@ -166,6 +170,7 @@ function statements3921(ctx) {
   );
   const all = records.length
     ? '<button type="button" class="btn small" data-act="f3921-csv">All rows (CSV)</button>'
+      + '<button type="button" class="btn small" data-act="f3921-xlsx">All rows (Excel)</button>'
     : '';
   const heads = '<th>Employee</th><th>Grant</th><th>Exercised</th><th class="r">Shares</th><th></th>';
   return card(

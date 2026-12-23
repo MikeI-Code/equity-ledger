@@ -55,7 +55,7 @@ async function inflateRaw(bytes, limit, name) {
 }
 
 // Reads the entries of a ZIP (stored or deflate). Returns [{ name, bytes }] for every file entry, skipping folders.
-export async function readZipEntries(input, { maxEntryBytes = 64 * 1048576 } = {}) {
+export async function readZipEntries(input, { maxEntryBytes = 64 * 1048576, maxEntries = Infinity, maxTotalBytes = Infinity } = {}) {
   const buf = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (buf.length < 22) throw new OCFImportError('This is not a valid ZIP file (it is too small).');
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -65,8 +65,9 @@ export async function readZipEntries(input, { maxEntryBytes = 64 * 1048576 } = {
   const count = dv.getUint16(eocd + 10, true), cdSize = dv.getUint32(eocd + 12, true), cdOff = dv.getUint32(eocd + 16, true);
   if (count === 0xFFFF || cdOff === 0xFFFFFFFF || cdSize === 0xFFFFFFFF) throw new OCFImportError('ZIP64 archives are not supported. Re-create the .ocf.zip without ZIP64, or select the loose .json files.');
   if (cdOff + cdSize > buf.length) throw new OCFImportError('This ZIP file is damaged (its directory points past the end of the file).');
+  if (count > maxEntries) throw new OCFImportError(`The ZIP holds ${count} files; at most ${maxEntries} are accepted.`);
   const dec = new TextDecoder('utf-8'); const out = [];
-  let p = cdOff;
+  let p = cdOff, unpacked = 0;
   for (let i = 0; i < count; i++) {
     if (p + 46 > buf.length || dv.getUint32(p, true) !== 0x02014b50) throw new OCFImportError('This ZIP file is damaged (bad directory entry).');
     const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true), crc = dv.getUint32(p + 16, true), csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
@@ -76,6 +77,9 @@ export async function readZipEntries(input, { maxEntryBytes = 64 * 1048576 } = {
     if (name.endsWith('/')) continue;
     if (flags & 1) throw new OCFImportError(`${name} in the ZIP is password-protected; remove the password and try again.`, name);
     if (usize > maxEntryBytes) throw new OCFImportError(`${name} is larger than ${Math.round(maxEntryBytes / 1048576)} MB; refusing to open it.`, name);
+    // the declared size is checked against what comes out below, so the running total bounds what is unpacked
+    unpacked += usize;
+    if (unpacked > maxTotalBytes) throw new OCFImportError(`The ZIP unpacks to more than ${Math.round(maxTotalBytes / 1048576)} MB; refusing to open it.`);
     if (lho + 30 > buf.length || dv.getUint32(lho, true) !== 0x04034b50) throw new OCFImportError(`${name} in the ZIP is damaged (bad local header).`, name);
     const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
     if (start + csize > buf.length) throw new OCFImportError(`${name} in the ZIP is truncated.`, name);

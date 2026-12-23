@@ -141,6 +141,10 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
   with recorded exchange rates ([CURRENCY.md](CURRENCY.md)) and tender offers answered in the holder portal
   ([PORTAL.md](PORTAL.md)). Form 3921 figures download as a CSV; the app does not file the form. There are no HR or
   payroll connections and no e-filing: they need outside accounts.
+- **Your own Word templates:** upload `.docx` files with `{{fields}}`, fill them for one record or many, download or
+  send for signature after a preview; see [WORD-TEMPLATES.md](WORD-TEMPLATES.md).
+- **Spreadsheets:** check and import people, issues, grants, exercises, transfers and leavers, and download reports
+  as Excel; see [SPREADSHEETS.md](SPREADSHEETS.md).
 
 ## Screenshots
 

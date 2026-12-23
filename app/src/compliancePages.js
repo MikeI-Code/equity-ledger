@@ -17,6 +17,7 @@ import {
   uid,
 } from './model.js';
 import { FMV_TYPES, fmvDetail, fmvTypeLabel, recordFmv, valuationAlerts } from './valuation.js';
+import { saveRows } from './sheetExport.js';
 
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
@@ -436,6 +437,12 @@ function onForm3921Csv(ctx) {
   ctx.download(`form3921-${comp.year}.csv`, form3921Export(ctx.data, comp.year).csv, 'text/csv');
 }
 
+/** The same columns as the CSV, as a workbook. */
+function onForm3921Xlsx(/** @type {PageContext} */ ctx) {
+  const { head, cells } = form3921Export(ctx.data, comp.year);
+  saveRows(`form3921-${comp.year}.csv`, head, cells);
+}
+
 /**
  * @param {PageContext} ctx
  * @param {HTMLElement} button
@@ -520,6 +527,7 @@ export function complianceFeature(ctx) {
     actions: {
       'fmv-del': (button) => onValueDelete(ctx, button),
       'f3921-csv': () => onForm3921Csv(ctx),
+      'f3921-xlsx': () => onForm3921Xlsx(ctx),
       'task-done': (button) => onTaskDone(ctx, button),
       'task-del': (button) => onTaskDelete(ctx, button),
     },

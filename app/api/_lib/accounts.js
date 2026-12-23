@@ -10,6 +10,7 @@ import * as svc from './accounts/service.js';
 import { AccountError } from './accounts/service.js';
 import * as mcp from './accounts/mcp.js';
 import * as docs from './accounts/documents.js';
+import * as words from './accounts/wordFiles.js';
 import * as pshare from './accounts/packageShares.js';
 import * as sgi from './accounts/signedImport.js';
 import * as fmi from './accounts/formationImport.js';
@@ -72,7 +73,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
   const m = req.method;
   try {
     // an uploaded document's bytes are sent raw (application/octet-stream), so that one call is checked by Origin and type instead of JSON
-    const fileUpload = m === 'PUT' && /^\/companies\/[^/]+\/(documents|package-shares|signed-imports)\/[^/]+\/file(\/(signed|certificate))?$/.test(path);
+    const fileUpload = m === 'PUT' && /^\/companies\/[^/]+\/(documents|package-shares|signed-imports|word-templates)\/[^/]+\/file(\/(signed|certificate))?$/.test(path);
     if (m !== 'GET' && m !== 'HEAD') {
       const c = fileUpload ? (/^application\/octet-stream/i.test(req.headers.get('content-type') || '') ? originCsrfOk(req, env) : { ok: false, status: 415, code: 'unsupported_media_type', message: 'Send the file as application/octet-stream.' }) : csrfOk(req, env);
       if (!c.ok) return err(c.status, c.code, c.message);
@@ -170,6 +171,16 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       if (pm && m === 'GET' && !pm[2]) return json(200, await mcp.getPendingImport(store, keys, auth, id, decodeURIComponent(pm[1])));
       if (pm && m === 'POST' && pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'accept', now, body, keys));
       if (pm && m === 'DELETE' && !pm[2]) return json(200, await mcp.resolvePendingImport(store, auth, id, decodeURIComponent(pm[1]), 'discard', now, {}, keys));
+      // Word template files (Documents > Word templates): members read, owners and admins add
+      const wm = sub.match(/^\/word-templates\/([^/]+)\/file$/);
+      if (wm) {
+        const fileId = decodeURIComponent(wm[1]);
+        if (m === 'GET') return new Response(await words.getWordFile(store, keys, auth, id, fileId), { status: 200, headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+        if (m === 'PUT') {
+          if (+(req.headers.get('content-length') || 0) > words.MAX_WORD_BYTES) return err(413, 'payload_too_large', 'Templates may be at most 5 MB.');
+          return json(200, await words.putWordFile(store, keys, auth, { companyId: id, fileId, bytes: new Uint8Array(await req.arrayBuffer()), now }));
+        }
+      }
       // uploaded documents (Documents > Import a document): viewers read, owners and admins write
       if (sub === '/documents' && m === 'GET') return json(200, await docs.listDocuments(store, keys, auth, id));
       const dm = sub.match(/^\/documents\/([^/]+)(\/file)?$/);

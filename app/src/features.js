@@ -6,6 +6,7 @@ import { accessFeature } from './accessPages.js';
 import { apiKeyFeature } from './apiKeyPages.js';
 import { approvalFeature } from './approvalPages.js';
 import { awardFeature } from './awardPages.js';
+import { capTableExportFeature } from './capTableExport.js';
 import { complianceFeature } from './compliancePages.js';
 import { currencyFeature } from './currencyPages.js';
 import { tenderFeature } from './tenderPages.js';
@@ -22,6 +23,8 @@ import { reportFeature } from './reportPages.js';
 import { scenarioFeature } from './scenarioPages.js';
 import { statementsFeature } from './statementPages.js';
 import { tagFeature } from './tagPages.js';
+import { wordTemplateFeature } from './wordTemplatePages.js';
+import { sheetImportFeature } from './sheetImportPages.js';
 
 /**
  * @param {import('./pageContext.js').PageContext} context
@@ -49,5 +52,8 @@ export function appFeatures(context) {
     apiKeyFeature(context),
     currencyFeature(context),
     tenderFeature(context),
+    wordTemplateFeature(context),
+    sheetImportFeature(context),
+    capTableExportFeature(context),
   ];
 }
