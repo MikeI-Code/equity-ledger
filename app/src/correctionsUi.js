@@ -5,7 +5,7 @@ import { activeCorrections, entryHistory, isVoided, lastUndoable } from './corre
 import { previewEntries } from './ledgerCheck.js';
 import { unmerge } from './mergeUndo.js';
 import { conversionPartners } from './safePairs.js';
-import { uid, todayLocal } from './model.js';
+import { uid, todayLocal, awardTypeOf } from './model.js';
 import { openModal, confirmDialog, promptDialog, closeOverlays, toast } from './ui.js';
 
 const CHARS = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -20,10 +20,17 @@ const esc = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g,
 const FIELDS = [
   ['date', 'Date', 'date'], ['shares', 'Shares', 'number'], ['price', 'Price per share', 'number'],
   ['strike', 'Exercise price', 'number'], ['amount', 'Amount', 'number'], ['cap', 'Valuation cap', 'number'],
-  ['note', 'Note', 'text'],
+  ['fmv', 'Value per share', 'number'], ['note', 'Note', 'text'],
 ];
-const editable = (/** @type {Entry} */ entry) => (
-  FIELDS.filter(([key]) => key === 'date' || key === 'note' || entry[key] !== undefined)
+/** An SAR exercise is paid from the value per share, which older entries did not store. */
+const needsValue = (/** @type {Entry} */ entry, /** @type {Data | undefined} */ data) => {
+  if (entry.type !== 'exercise') return false;
+  const grant = /** @type {Entry[]} */ (data?.ledger || []).find((e) => e.id === entry.grantId);
+  return !!grant && awardTypeOf(/** @type {any} */ (grant)) === 'SAR';
+};
+const editable = (/** @type {Entry} */ entry, /** @type {Data | undefined} */ data = undefined) => (
+  FIELDS.filter(([key]) => key === 'date' || key === 'note' || entry[key] !== undefined
+    || (key === 'fmv' && needsValue(entry, data)))
 );
 const fixable = (/** @type {Entry} */ entry) => !['correction', 'holder_merge'].includes(entry.type);
 
@@ -141,10 +148,11 @@ export async function undoLast(ctx) {
 /**
  * The form that replaces values of an entry.
  * @param {Entry} entry as it stands
+ * @param {Data} [data]
  * @returns {string} HTML
  */
-export function replaceForm(entry) {
-  const inputs = editable(entry).map(([key, label, type]) => {
+export function replaceForm(entry, data) {
+  const inputs = editable(entry, data).map(([key, label, type]) => {
     // a plan reserve change is negative when shares leave the plan
     const floor = entry.type === 'pool' && key === 'shares' ? '' : ' min="0"';
     const step = type === 'number' ? ' step="any"' + floor : '';
@@ -158,16 +166,21 @@ export function replaceForm(entry) {
 
 /**
  * The entry with the values typed into the form, or null when nothing changed.
- * @type {(current: Entry, values: FormData) => Entry | null}
+ * @param {Entry} current
+ * @param {Pick<FormData, 'get'>} values
+ * @param {Data} [data]
+ * @returns {Entry | null}
  */
-function changedEntry(current, values) {
+export function changedEntry(current, values, data) {
   const next = { ...current };
   let changed = false;
-  for (const [key, , type] of editable(current)) {
+  for (const [key, , type] of editable(current, data)) {
     const typed = String(values.get(key) ?? '').trim();
     if (typed === String(current[key] ?? '')) continue;
     changed = true;
-    next[key] = type === 'number' && typed !== '' ? Number(typed) : typed;
+    // a blank value per share would be read as zero; without the field the value on record is used
+    if (key === 'fmv' && typed === '') delete next[key];
+    else next[key] = type === 'number' && typed !== '' ? Number(typed) : typed;
   }
   delete next.correctedBy;
   return changed ? next : null;
@@ -205,7 +218,7 @@ function submitReplacement(ctx, form) {
   const id = String(form.dataset.id);
   const values = new FormData(form);
   const reason = String(values.get('reason') || '').trim();
-  const next = changedEntry(/** @type {Entry} */ (asItStands(data, id)), values);
+  const next = changedEntry(/** @type {Entry} */ (asItStands(data, id)), values, data);
   const error = form.closest('.overlay')?.querySelector('[data-formerr]');
   const say = (/** @type {string} */ message) => {
     if (error) error.textContent = message;
@@ -234,7 +247,7 @@ export function installCorrections(app, ctx) {
     const id = String(button.dataset.id);
     const { corr } = button.dataset;
     if (corr === 'void') voidEntry(ctx, id, 'Remove this entry?');
-    else openModal({ title: 'Correct this entry', html: replaceForm(asItStands(ctx.data(), id)) });
+    else openModal({ title: 'Correct this entry', html: replaceForm(asItStands(ctx.data(), id), ctx.data()) });
   });
   app.addEventListener('submit', (ev) => {
     const form = /** @type {HTMLFormElement | null} */ (

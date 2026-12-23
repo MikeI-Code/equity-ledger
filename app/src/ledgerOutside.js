@@ -64,20 +64,26 @@ function frozenProblems(previous, next, state) {
 function rewriteProblems(previous, next, state) {
   const outside = (/** @type {Data} */ d) => JSON.stringify([d.classes, d.pools, d.fmvs]);
   if (outside(previous) === outside(next)) return [];
+  // A correction in the same save explains its own difference, so both sides are read with it.
+  const added = (next.ledger || []).slice((previous.ledger || []).length)
+    .filter((/** @type {Row} */ e) => e.type === 'correction');
+  const saved = added.length ? { ...previous, ledger: [...(previous.ledger || []), ...added] } : previous;
+  let was = state;
   let now;
   try {
-    const mixed = { ...previous, classes: next.classes, pools: next.pools, fmvs: next.fmvs };
+    if (added.length) was = deriveState(/** @type {CompanyData} */ (saved), '9999-12-31');
+    const mixed = { ...saved, classes: next.classes, pools: next.pools, fmvs: next.fmvs };
     now = deriveState(/** @type {CompanyData} */ (mixed), '9999-12-31');
   } catch {
     return []; // a missing class or plan is reported as an unknown reference
   }
   const certs = new Map(now.allCerts.map((c) => [c.id, c]));
-  const changed = state.allCerts.find((c) => {
+  const changed = was.allCerts.find((c) => {
     const other = certs.get(c.id);
     return !other || other.label !== c.label || other.classId !== c.classId || other.shares !== c.shares;
   });
   const payouts = new Map(now.payouts.map((p) => [p.id, p]));
-  const paid = state.payouts.find((p) => {
+  const paid = was.payouts.find((p) => {
     const other = payouts.get(p.id);
     return !other || other.shares !== p.shares || other.cash !== p.cash || other.fmv !== p.fmv;
   });
