@@ -2,7 +2,8 @@
 // A report as an Excel workbook: numbers and dates stay numbers and dates, so that they can be summed and sorted.
 import { writeXlsx, serialOfDay } from './xlsx.js';
 
-const MONEY = /(amount|value|strike|price|cost|cash|expense|paid|total)/i;
+// by name: "total" alone is a count of shares in the vesting report
+const MONEY = /^(cash|amount|strike|price|paid|fmv|spread|value|costToExercise)$|(Amount|Value|Price|Cost|Expense)$/;
 
 /**
  * The type of a column, from what is in it. Anything mixed stays text.

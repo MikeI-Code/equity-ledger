@@ -7,6 +7,8 @@ import { planDeparture } from './departure.js';
 import { checkGrantStrike } from './valuation.js';
 import { isDay } from './ledgerRules.js';
 import { LEAVING_REASONS } from './exerciseWindow.js';
+import { effectiveLedger } from './corrections.js';
+import { RELATIONSHIPS } from './personPages.js';
 
 /** @typedef {import('./types.js').CompanyData} CompanyData */
 /** @typedef {Record<string, any>} Row */
@@ -119,11 +121,42 @@ class RowProblem extends Error {
   }
 }
 
-/** @typedef {{ data: CompanyData, user: string, stamp: () => Row }} Context */
+/** @typedef {{ data: CompanyData, user: string, stamp: () => Row, named: Set<string>, taken: Set<string> }} Context
+ *  named holds the grant IDs written in the file, so that a numbered one never takes one of them; taken holds those
+ *  of the rows read so far */
+/** @typedef {{ line: number, made: Made }} Built */
 /** @typedef {{ entries?: Row[], person?: Row, words: string }} Made */
 
 const holderOf = (/** @type {Context} */ c, /** @type {string} */ text) =>
   one(c.data.stakeholders, text, ['email', 'name'], 'stakeholder');
+
+/** Grants as they stand after corrections: a voided one is gone and a renamed one has its new ID. */
+const grantsOf = (/** @type {Context} */ c) =>
+  /** @type {Row[]} */ (effectiveLedger(c.data).filter((t) => t.type === 'grant'));
+
+function freeLabel(/** @type {Context} */ c, /** @type {Set<string>} */ used) {
+  let number = used.size + 1;
+  while (used.has(`es-${number}`) || c.named.has(`es-${number}`)) number += 1;
+  return `ES-${number}`;
+}
+
+/** The relationship as the app spells it, so that the team pages find the person. */
+function relationshipOf(/** @type {string | undefined} */ text) {
+  if (!text) return undefined;
+  if (RELATIONSHIPS.includes(fold(text))) return fold(text);
+  throw new RowProblem('Relationship', `Relationship is one of ${RELATIONSHIPS.join(', ')}.`);
+}
+
+/** Two people may share a name when their email addresses tell them apart. */
+function newPersonProblem(/** @type {Context} */ c, /** @type {Row} */ v) {
+  if (v.email && c.data.stakeholders.some((s) => fold(s.email) === fold(v.email))) {
+    throw new RowProblem('Email', 'A stakeholder with that email is already on record or higher up in this file.');
+  }
+  if (c.data.stakeholders.some((s) => fold(s.name) === fold(v.name) && !(v.email && s.email))) {
+    throw new RowProblem('Name', 'A stakeholder with that name is already on record or higher up in this file. '
+      + 'Two people with one name need different email addresses.');
+  }
+}
 
 /** The kind of award, and the plan or share class it comes from. */
 function awardOf(/** @type {Context} */ c, /** @type {Row} */ v) {
@@ -168,14 +201,11 @@ const BUILD = {
     if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) {
       throw new RowProblem('Email', 'That is not an email address.');
     }
-    if (v.email && c.data.stakeholders.some((s) => fold(s.email) === fold(v.email))) {
-      throw new RowProblem('Email', 'A stakeholder with that email is already on record or higher up in this file.');
-    }
-    if (c.data.stakeholders.some((s) => fold(s.name) === fold(v.name))) {
-      throw new RowProblem('Name', 'A stakeholder with that name is already on record or higher up in this file.');
-    }
-    const person = /** @type {Row} */ ({ id: uid('sh'), ...v, type, email: v.email || '' });
+    newPersonProblem(c, v);
+    const relationship = relationshipOf(v.relationship);
+    const person = /** @type {Row} */ ({ id: uid('sh'), ...v, relationship, type, email: v.email || '' });
     for (const key of Object.keys(person)) if (person[key] === undefined) delete person[key];
+    c.data.stakeholders.push(/** @type {any} */ (person));
     return { person, words: `Add ${v.name}` };
   },
 
@@ -192,11 +222,10 @@ const BUILD = {
   grants(c, v) {
     const holder = holderOf(c, v.holder);
     const terms = awardOf(c, v);
-    const grants = c.data.ledger.filter((t) => t.type === 'grant');
-    const label = v.label || `ES-${grants.length + 1}`;
-    if (grants.some((g) => fold(/** @type {Row} */ (g).label) === fold(label))) {
-      throw new RowProblem('Grant ID', `Grant ID ${label} is already used.`);
-    }
+    const used = new Set([...grantsOf(c).map((g) => fold(g.label)), ...c.taken]);
+    const label = v.label || freeLabel(c, used);
+    if (used.has(fold(label))) throw new RowProblem('Grant ID', `Grant ID ${label} is already used.`);
+    c.taken.add(fold(label));
     const entry = {
       ...c.stamp(), type: 'grant', date: v.date, label, holderId: holder.id, ...terms, ...priceOf(c, v),
       shares: v.shares, ...vestingOf(v), ...(v.expiresOn ? { expiresOn: v.expiresOn } : {}),
@@ -207,8 +236,7 @@ const BUILD = {
   },
 
   exercises(c, v) {
-    const grants = /** @type {Row[]} */ (c.data.ledger.filter((t) => t.type === 'grant'));
-    const grant = one(grants, v.grant, ['label'], 'grant');
+    const grant = one(grantsOf(c), v.grant, ['label'], 'grant');
     const entry = {
       ...c.stamp(), type: 'exercise', date: v.date, grantId: grant.id, shares: v.shares,
       ...(v.fmv === undefined ? {} : { fmv: v.fmv }),
@@ -280,6 +308,38 @@ function valuesOf(/** @type {Map<Column, number>} */ at, /** @type {string[]} */
   return values;
 }
 
+// these read what earlier rows of the same file did, so each is checked against the ledger before the next is read
+const ONE_BY_ONE = new Set(['transfers', 'leavers']);
+
+/**
+ * Holds built rows to the ledger's rules. A group that passes together is taken as it is; one that does not is split
+ * until the rows at fault are found. That keeps a long file from being replayed once for every row.
+ * @param {Plan} plan
+ * @param {CompanyData} working gains what passes
+ * @param {Built[]} rows in date order
+ */
+function settle(plan, working, rows) {
+  if (!rows.length) return;
+  const entries = /** @type {any[]} */ (rows.flatMap((r) => r.made.entries || []));
+  const broken = entries.length ? previewEntries(working, entries) : [];
+  if (broken.length && rows.length > 1) {
+    const half = Math.ceil(rows.length / 2);
+    settle(plan, working, rows.slice(0, half));
+    settle(plan, working, rows.slice(half));
+    return;
+  }
+  if (broken.length) {
+    plan.errors.push({ row: rows[0].line, column: '', message: broken[0].message });
+    return;
+  }
+  working.ledger.push(...entries);
+  plan.entries.push(...entries);
+  for (const { line, made } of rows) {
+    if (made.person) plan.people.push(made.person);
+    plan.summary.push([String(line), made.words]);
+  }
+}
+
 /**
  * Checks a whole file. Nothing is changed.
  * @param {CompanyData} data
@@ -297,33 +357,37 @@ export function checkImport(data, kind, table, user) {
   const lines = table.slice(1).map((row, index) => ({ row, line: index + 2 }))
     .filter(({ row }) => row.some((v) => String(v ?? '').trim()));
   plan.rows = lines.length;
+  const most = ONE_BY_ONE.has(kind) ? 200 : 2000; // beyond this the check holds up the browser too long
+  if (lines.length > most) {
+    return { ...plan, fileProblems: [`A file may hold ${most} ${spec.label.toLowerCase()} rows. Split it.`] };
+  }
   plan.fileProblems = !table.length ? ['The file is empty.'] : problems;
   if (!plan.fileProblems.length && !lines.length) plan.fileProblems = ['There are no rows under the headings.'];
   if (plan.fileProblems.length) return plan;
   const working = { ...data, stakeholders: [...data.stakeholders], ledger: [...data.ledger] };
   const stamp = () => ({ id: uid('tx'), recorded: new Date().toISOString(), by: user });
-  const context = { data: working, user, stamp };
+  const labelColumn = [...at].find(([c]) => c.key === 'label')?.[1];
+  const named = new Set(labelColumn === undefined ? [] : lines.map(({ row }) => fold(row[labelColumn])));
+  const context = { data: working, user, stamp, named, taken: new Set() };
   // entries are taken in date order, so that a file need not be sorted; errors are reported by line
   const dateColumn = [...at].find(([c]) => c.key === 'date')?.[1];
   const when = (/** @type {string[]} */ row) => (dateColumn === undefined ? '' : String(row[dateColumn] ?? ''));
+  /** @type {Built[]} */
+  let waiting = [];
   for (const { row, line } of [...lines].sort((a, b) => when(a.row).localeCompare(when(b.row)) || a.line - b.line)) {
     try {
-      const made = BUILD[kind](context, valuesOf(at, row));
-      const entries = made.entries || [];
-      const broken = entries.length ? previewEntries(working, /** @type {any} */ (entries)) : [];
-      if (broken.length) throw new RowProblem('', broken[0].message);
-      working.ledger.push(.../** @type {any[]} */ (entries));
-      plan.entries.push(...entries);
-      if (made.person) {
-        working.stakeholders.push(/** @type {any} */ (made.person));
-        plan.people.push(made.person);
-      }
-      plan.summary.push([String(line), made.words]);
+      waiting.push({ line, made: BUILD[kind](context, valuesOf(at, row)) });
     } catch (e) {
       if (!(e instanceof Error)) throw e;
       plan.errors.push({ row: line, column: /** @type {any} */ (e).column || '', message: e.message });
     }
+    // a transfer or a departure is worked out from the ledger as the rows before it leave it
+    if (ONE_BY_ONE.has(kind)) {
+      settle(plan, working, waiting);
+      waiting = [];
+    }
   }
+  settle(plan, working, waiting);
   plan.errors.sort((a, b) => a.row - b.row);
   plan.summary.sort((a, b) => Number(a[0]) - Number(b[0]));
   return plan;

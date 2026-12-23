@@ -266,6 +266,12 @@ async function documentId(/** @type {Result} */ result) {
   return `wd_${(await sha256Hex(new TextEncoder().encode(content))).slice(0, 24)}`;
 }
 
+/** Whether an envelope for this very document is still open or has been completed. */
+function alreadyOut(/** @type {PageContext} */ ctx, /** @type {string} */ id, /** @type {string} */ purpose) {
+  const envelope = ctx.sigFor('template', id, `word-${purpose}`);
+  return !!envelope && !['declined', 'voided', 'expired'].includes(envelope.status);
+}
+
 async function onSend(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ button) {
   const result = state.results[Number(button.dataset.index)];
   if (!result || result.made.blockers.length || result.made.missing.length) return;
@@ -274,6 +280,7 @@ async function onSend(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */
   const delivery = button.dataset.delivery === 'embedded' ? 'embedded' : 'email';
   if (!(await ctx.sure(`Send "${made.title}" for signature? Have you read the preview?`))) return;
   const id = await documentId(result);
+  if (alreadyOut(ctx, id, purpose)) return ctx.toast('This document is already out for signature.', 'info');
   await once(`word-send:${id}`, async () => {
     try {
       const sent = await sendForSignature(ctx.data, {

@@ -1,6 +1,7 @@
 // @ts-check
 // The fields a Word template may use, and their values for one record. The list is closed: a template that asks for
 // anything else cannot be used, so that no document goes out with a {{field}} left in it.
+import { isDay } from './ledgerRules.js';
 import { deriveState, vestingSchedule } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { multiplyMoney } from './money.js';
@@ -172,9 +173,10 @@ function certificateValues(/** @type {CompanyData} */ data, /** @type {Row} */ c
 
 function exerciseValues(/** @type {Row} */ award, /** @type {Inputs} */ inputs) {
   const shares = Number(inputs.shares);
-  const valid = Number.isInteger(shares) && shares > 0 && shares <= award.outstanding;
+  // no more than can be exercised now, so that an agreement is never made for unvested units by mistake
+  const valid = Number.isInteger(shares) && shares > 0 && shares <= (award.exercisable || 0);
   return prefixed('exercise', {
-    date: text(inputs.date), shares: valid ? count(shares) : '',
+    date: isDay(inputs.date) ? text(inputs.date) : '', shares: valid ? count(shares) : '',
     total_price: valid ? total(shares, award.strike) : '',
   });
 }

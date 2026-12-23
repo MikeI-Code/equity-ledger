@@ -114,8 +114,10 @@ assert.equal(sent.holderId, 'ada');
 assert.equal(sent.versionId, saved.versions[0].id);
 assert.equal(sent.values['award.shares'], '4,800', 'the values sent are kept');
 await app.click({ act: 'word-send', index: '0' });
-await until(() => requests.length === 2, 'sent again');
-assert.equal(app.data().wordDocuments?.length, 1, 'the same document is one record');
+await app.click({ act: 'word-send', index: '0', delivery: 'embedded' });
+for (let turn = 0; turn < 200; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+assert.equal(requests.length, 1, 'a document that is out is not sent a second time');
+assert.equal(app.data().wordDocuments?.length, 1);
 
 app.record.downloads.length = 0;
 await app.click({ act: 'word-bulk', kind: 'grants' });

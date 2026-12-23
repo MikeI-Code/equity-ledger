@@ -94,3 +94,28 @@ assert.match(checkImport(book, 'issues', [['Stakeholder'], ['X']], 'a').fileProb
 assert.match(checkImport(book, 'people', [['Name']], 'a').fileProblems[0], /no rows/);
 assert.deepEqual(Object.keys(IMPORT_KINDS), ['people', 'issues', 'grants', 'exercises', 'transfers', 'leavers']);
 console.log('sheet import ok');
+
+// corrections count: a voided grant is gone, a renamed one goes by its new ID; blank IDs take free numbers
+const granted = (/** @type {string} */ id, /** @type {string} */ label) => tx(id, 'grant', '2024-01-01', {
+  label, holderId: 'ada', poolId: 'plan', awardType: 'NSO', optionType: 'NSO', shares: 100, strike: 1,
+  vestStart: '2024-01-01', months: 48, cliffMonths: 0, every: 1,
+});
+const corrected = make();
+corrected.ledger.push(/** @type {any} */ (granted('g_void', 'ES-1')), /** @type {any} */ (granted('g_old', 'ES-9')),
+  /** @type {any} */ (tx('c1', 'correction', '2024-02-01', { targetId: 'g_void', action: 'void', reason: 'wrong' })),
+  /** @type {any} */ (tx('c2', 'correction', '2024-02-01', {
+    targetId: 'g_old', action: 'replace', reason: 'renamed', entry: { ...granted('g_old', 'ES-2') },
+  })));
+const exerciseRows = (/** @type {string} */ id) => [['Grant ID', 'Exercise date', 'Shares'], [id, '2025-01-01', '1']];
+assert.match(checkImport(corrected, 'exercises', exerciseRows('ES-1'), 'a').errors[0].message, /no grant/);
+assert.equal(checkImport(corrected, 'exercises', exerciseRows('ES-2'), 'a').errors.length, 0);
+const mixed = checkImport(corrected, 'grants', [['Grant ID', ...columns], ['', ...grant()], ['ES-1', ...grant()],
+  ['', ...grant()], ['ES-4', ...grant()]], 'a');
+assert.deepEqual(mixed.errors, []);
+assert.deepEqual(mixed.entries.map((e) => e.label), ['ES-3', 'ES-1', 'ES-5', 'ES-4']);
+const twins = checkImport(make(), 'people', [['Name', 'Email', 'Relationship'],
+  ['Cy Example', 'cy@example.test', 'Employee'], ['Cy Example', 'cy2@example.test', ''], ['Cy Example', '', ''],
+  ['Di Example', '', 'staff']], 'a');
+assert.deepEqual(twins.errors.map((e) => e.row), [4, 5]);
+assert.equal(twins.people[0].relationship, 'employee');
+console.log('sheet import with corrections ok');

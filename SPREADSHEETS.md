@@ -12,10 +12,12 @@
 
 Rows are checked in date order against the same rules as the forms and the server (authorized shares, plan reserve,
 vesting, fair market value, what is exercisable). A stakeholder is matched by email or exact name; two records with the
-same name are an error, never a guess. Dates are `YYYY-MM-DD`. A file with an unknown or missing column is refused
+same name are an error, never a guess. Two people may share a name only when both have different email
+addresses. Relationship is one of the values the stakeholder form offers. Dates are `YYYY-MM-DD`. A file with an unknown or missing column is refused
 whole. A grant priced below fair market value, or with no value on record, needs a reason in its column.
 
-Limits: 5 MB, 20,000 rows and 200 columns. Only the first sheet of a workbook is read. Importing people does not
+Limits: 5 MB and 200 columns; 2,000 rows for people, issues, grants and exercises, and 200 for transfers and
+leavers, which are checked one at a time. Only the first sheet of a workbook is read. Importing people does not
 invite them or send anything. Each departure is recorded as the Departure page records it.
 
 ## Export
