@@ -82,7 +82,9 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
 - **Compliance and tax:** 409A history and expiry, stock-comp expense (Black-Scholes), the ISO
   $100K rule, Form 3921 data, QSBS holding periods, Rule 701 limits, a Delaware franchise tax
   estimate by both methods, and a deadlines calendar. Data health warns when a recorded exercise payment no longer matches the price
-  in force, for example after a repricing is corrected.
+  in force, for example after a repricing is corrected. Removing or correcting an entry is checked against the
+  records as they are when you answer, so a change that arrived while a question was open is kept, and you are asked
+  again if the payment figures changed.
 - **Documents:** certificates, grant notices, board and stockholder consents, investor updates and
   agreement templates. Includes the YC post-money SAFE and Series Seed forms (see [NOTICE](NOTICE)).
   E-signature works through a self-hosted [SignuDoc](https://github.com/NYLLON-SOFTWARE/signudoc).

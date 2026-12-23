@@ -116,12 +116,25 @@ function removalText(data, entry, together) {
   return text.join(' ');
 }
 
+/**
+ * What removing an entry would do to the company as it reads now, or null when there is nothing left to remove.
+ * @param {Context} ctx
+ * @param {string} id
+ * @param {string} reason
+ */
+function removalPlan(ctx, id, reason) {
+  const data = ctx.data();
+  const target = data && /** @type {Entry[]} */ (data.ledger).find((e) => e.id === id);
+  if (!target || isVoided(data, id)) return null;
+  const entries = removedWith(data, id).map((x) => correction(ctx.user(), x, 'void', reason));
+  const restored = target.type === 'holder_merge' ? unmerge(data, target) : data;
+  const problems = previewEntries(restored, entries);
+  return { data, entries, restored, problems, warnings: problems.length ? '' : paymentWarnings(data, entries) };
+}
+
 /** @type {(ctx: Context, id: string, title: string) => Promise<void>} */
 async function voidEntry(ctx, id, title) {
-  const entryWith = (/** @type {Data} */ d) => (
-    /** @type {Entry[]} */ (d.ledger).find((e) => e.id === id)
-  );
-  const asked = entryWith(ctx.data());
+  const asked = /** @type {Entry[]} */ (ctx.data().ledger).find((e) => e.id === id);
   if (!asked) return;
   const reason = await promptDialog(title, {
     text: removalText(ctx.data(), asked, removedWith(ctx.data(), id)),
@@ -129,25 +142,27 @@ async function voidEntry(ctx, id, title) {
     requiredMessage: 'Say why this entry is wrong.', confirmLabel: 'Remove entry',
   });
   if (reason === null) return;
-  // read again: the app may have reloaded its copy while the dialog was open
-  const data = ctx.data();
-  const target = data && entryWith(data);
-  if (!target) return;
-  const entries = removedWith(data, id).map((x) => correction(ctx.user(), x, 'void', reason));
-  const restored = target.type === 'holder_merge' ? unmerge(data, target) : data;
-  const problems = previewEntries(restored, entries);
-  if (problems.length) {
-    await confirmDialog('Other entries depend on this one', {
-      text: problems.map((p) => p.message).join(' ') + ' Correct or remove those first.', confirmLabel: 'OK',
-    });
-    return;
+  let accepted = '';
+  // Worked out afresh after every question: the app may have read the company again while it was open.
+  for (;;) {
+    const plan = removalPlan(ctx, id, reason);
+    if (!plan) return;
+    if (plan.problems.length) {
+      await confirmDialog('Other entries depend on this one', {
+        text: plan.problems.map((p) => p.message).join(' ') + ' Correct or remove those first.', confirmLabel: 'OK',
+      });
+      return;
+    }
+    if (!plan.warnings || plan.warnings === accepted) {
+      Object.assign(plan.data, plan.restored);
+      plan.data.ledger.push(...plan.entries);
+      ctx.save();
+      ctx.render();
+      return;
+    }
+    if (!await paymentAccepted(plan.warnings)) return;
+    accepted = plan.warnings;
   }
-  const warnings = paymentWarnings(data, entries);
-  if (warnings && !await paymentAccepted(warnings)) return;
-  Object.assign(data, restored);
-  data.ledger.push(...entries);
-  ctx.save();
-  ctx.render();
 }
 
 /**
@@ -265,8 +280,13 @@ function submitReplacement(ctx, form) {
   const problems = previewEntries(data, entries);
   if (problems.length) return say(problems.map((p) => p.message).join(' '));
   const save = () => {
-    ctx.data().ledger.push(...entries); // read again: it may have been reloaded while the question was open
+    // read again: it may have been reloaded, and changed, while the question was open
+    const now = ctx.data();
     closeOverlays();
+    if (isVoided(now, id) || previewEntries(now, entries).length) {
+      return toast('The records changed while you were deciding. Nothing was saved. Check and try again.', 'error');
+    }
+    now.ledger.push(...entries);
     ctx.save();
     ctx.render();
   };

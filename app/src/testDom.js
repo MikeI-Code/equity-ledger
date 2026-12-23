@@ -53,6 +53,7 @@ const EMAIL = 'ada@example.test';
  * @property {(target: { name: string, value: string }) => Promise<void>} input an input event, as from a slider
  * @property {() => string[]} toasts the HTML of every message shown so far
  * @property {() => void} decline answers the next yes/no question with no
+ * @property {(happens: () => void) => void} meanwhile runs while each later question is open, before its answer
  * @property {(text: string) => void} answer the text typed into the next questions that ask for some
  * @property {() => any} data the saved company file
  * @property {(next: unknown) => void} load
@@ -297,6 +298,7 @@ async function answerDialogs(body) {
     // what a test wants typed into a question that asks for text
     if (body.dataset.answer) Reflect.set(layer.querySelector('input') || {}, 'value', body.dataset.answer);
     body.children.splice(body.children.indexOf(layer), 1);
+    Reflect.get(body, 'meanwhile')?.();
     if (body.dataset.decline) {
       delete body.dataset.decline;
       Reflect.get(layer, '_dismiss')();
@@ -399,6 +401,9 @@ export async function bootApp(company) {
     toasts,
     answer: (/** @type {string} */ text) => {
       body.dataset.answer = text;
+    },
+    meanwhile: (/** @type {() => void} */ happens) => {
+      Reflect.set(body, 'meanwhile', happens);
     },
     /** The next yes/no question is answered no. */
     decline: () => {
