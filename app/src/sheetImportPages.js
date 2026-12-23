@@ -8,14 +8,14 @@ import { readXlsx, writeXlsx } from './xlsx.js';
 import { checkImport, errorTable, IMPORT_KINDS } from './sheetImport.js';
 import { templateSheets } from './sheetTemplate.js';
 import { recordLines, importEffect } from './sheetPreview.js';
-import { addAndSave } from './sheetApply.js';
+import { addAndSave, shownAs } from './sheetApply.js';
 import { saveWorkbook } from './sheetExport.js';
 import { OFFICE_LIMITS } from './officeZip.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
 /** @typedef {import('./sheetImport.js').Plan} Plan */
-/** @typedef {{ kind: string, fileName: string, table: string[][], plan: Plan }} Checked */
+/** @typedef {{ kind: string, fileName: string, table: string[][], plan: Plan, seen?: string }} Checked */
 
 /** @type {Checked | null} */
 let checked = null;
@@ -23,6 +23,7 @@ let checked = null;
 let adding = false;
 
 const SHOWN = 200;
+const RECORD_HEAD = ['Row', 'Date', 'Entry', 'Details'];
 
 const columnsOf = (/** @type {{ columns: import('./sheetImport.js').Column[] }} */ kind) =>
   kind.columns.map((c) => c.header + (c.required ? ' *' : '')).join(', ');
@@ -79,7 +80,8 @@ function previewPart(/** @type {PageContext} */ ctx, /** @type {Plan} */ plan) {
   return `<p>All ${plan.rows} rows are fine. Nothing is saved yet.</p>${similar}
   <h3>Effect as of ${ctx.esc(effect.date)}</h3>${table(ctx, ['', 'Before', 'After'], changes(effect.totals))}
   ${effect.holders.length ? table(ctx, ['Fully diluted shares of', 'Before', 'After'], changes(effect.holders)) : ''}
-  <h3>Records that will be added</h3>${table(ctx, ['Row', 'Date', 'Entry', 'Details'], recordLines(ctx.data, plan))}
+  <h3>Records that will be added</h3><p><button type="button" class="btn small" data-act="imp-records">Download all of
+  them (Excel)</button></p>${table(ctx, RECORD_HEAD, recordLines(ctx.data, plan))}
   <p class="row"><button type="button" class="btn primary" data-act="imp-apply">Add all ${plan.rows} rows</button>
   <button type="button" class="btn" data-act="imp-clear">Cancel</button></p>`;
 }
@@ -135,10 +137,8 @@ async function check(/** @type {PageContext} */ ctx, /** @type {Submission} */ {
   };
   try {
     const rows = await rowsOf(file);
-    checked = {
-      kind: fields.kind, fileName: file.name, table: rows,
-      plan: checkImport(ctx.data, fields.kind, rows, ctx.user.email),
-    };
+    const plan = checkImport(ctx.data, fields.kind, rows, ctx.user.email);
+    checked = { kind: fields.kind, fileName: file.name, table: rows, plan, seen: shownAs(ctx.data, plan) };
   } catch (e) {
     const problem = e instanceof Error ? e.message : String(e);
     checked = { kind: fields.kind, fileName: file.name, table: [], plan: { ...empty, fileProblems: [problem] } };
@@ -151,6 +151,14 @@ function onErrors() {
   const rows = errorTable(checked.table, [...checked.plan.errors, ...checked.plan.unchecked]);
   const columns = rows[0].map((header, i) => ({ header, width: i === rows[0].length - 1 ? 70 : 20 }));
   saveWorkbook(`import-problems-${checked.kind}`, writeXlsx([{ name: 'Import', columns, rows: rows.slice(1) }]));
+}
+
+/** Every record of the preview, however many there are. */
+function onRecords(/** @type {PageContext} */ ctx) {
+  if (!checked) return;
+  const columns = RECORD_HEAD.map((header, i) => ({ header, width: i === 3 ? 100 : 16 }));
+  const rows = recordLines(ctx.data, checked.plan);
+  saveWorkbook(`import-records-${checked.kind}`, writeXlsx([{ name: 'Records', columns, rows }]));
 }
 
 /** Asks before writing, as the other imports do. */
@@ -170,11 +178,11 @@ async function onApply(/** @type {PageContext} */ ctx) {
   adding = true;
   try {
     if (!(await confirmAdd(ctx, file.plan)) || checked !== file) return;
-    const result = await addAndSave(ctx, file.kind, file.table);
+    const result = await addAndSave(ctx, file.kind, file.table, file.seen || '');
     if (result.added) checked = null;
-    else file.plan = result.plan;
+    else Object.assign(file, { plan: result.plan, seen: shownAs(ctx.data, result.plan) });
     ctx.render();
-    ctx.toast(result.message, result.added && result.message.startsWith('Added ') ? undefined : 'error');
+    ctx.toast(result.message, result.saved ? undefined : 'error');
   } finally {
     adding = false;
   }
@@ -196,6 +204,7 @@ export function sheetImportFeature(ctx) {
     actions: {
       'imp-template': (button) => onTemplate(ctx, button),
       'imp-errors': () => onErrors(),
+      'imp-records': () => onRecords(ctx),
       'imp-apply': () => onApply(ctx),
       'imp-clear': () => onClear(ctx),
     },

@@ -29,25 +29,29 @@ export function importKey(kind, rows) {
 
 /**
  * What an earlier import of the same content added and is still on record. Voided entries do not count, so that a
- * file taken back by corrections can be added again.
+ * file taken back by corrections can be added again. A corrected entry still counts: its replacement need not carry
+ * the key, so the key is read from the entry as it was first saved.
  * @param {CompanyData} data
  * @param {string} key
  * @returns {Row[]}
  */
 export function importedBefore(data, key) {
-  return [.../** @type {Row[]} */ (data.stakeholders), .../** @type {Row[]} */ (effectiveLedger(data))]
-    .filter((record) => record.importKey === key);
+  const inForce = new Set(/** @type {Row[]} */ (effectiveLedger(data)).map((e) => e.id));
+  return [...data.stakeholders.filter((s) => /** @type {Row} */ (s).importKey === key),
+    .../** @type {Row[]} */ (data.ledger).filter((e) => e.importKey === key && inForce.has(e.id))];
 }
 
 /**
- * Takes back what an import added. Only for records the server has not accepted: saved entries are never removed.
+ * Takes back exactly these records. Only for ones the server has not accepted: saved entries are never removed. It
+ * goes by id and not by key, because an earlier, voided import of the same file carries the same key.
  * @param {CompanyData} data changed in place
- * @param {string} key
+ * @param {Row[]} added
  * @returns {number} how many records were taken back
  */
-export function withdrawImport(data, key) {
+export function withdrawRecords(data, added) {
+  const ids = new Set(added.map((record) => record.id));
   const before = data.ledger.length + data.stakeholders.length;
-  const kept = (/** @type {Row} */ record) => record.importKey !== key;
+  const kept = (/** @type {Row} */ record) => !ids.has(record.id);
   data.ledger = /** @type {any} */ (/** @type {Row[]} */ (data.ledger).filter(kept));
   data.stakeholders = /** @type {any} */ (/** @type {Row[]} */ (data.stakeholders).filter(kept));
   return before - data.ledger.length - data.stakeholders.length;
@@ -61,8 +65,14 @@ const ALIKE = /** @type {Record<string, string[]>} */ ({
   transfer: ['certId', 'toHolderId', 'shares', 'date'],
 });
 
+/** Older entries may name the award type only as optionType, and leave a price of nothing out. */
+const valueOf = (/** @type {Row} */ e, /** @type {string} */ field) => {
+  if (field === 'awardType') return e.awardType || e.optionType || '';
+  return e[field] ?? (field === 'price' || field === 'strike' ? 0 : '');
+};
+
 const likeness = (/** @type {Row} */ e) => (ALIKE[e.type]
-  ? JSON.stringify([e.type, ...ALIKE[e.type].map((field) => e[field] ?? '')]) : '');
+  ? JSON.stringify([e.type, ...ALIKE[e.type].map((field) => valueOf(e, field))]) : '');
 
 /**
  * Rows that look like an entry on record or like a row higher up. Not errors: two alike events can both be real.

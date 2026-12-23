@@ -186,3 +186,48 @@ assert.deepEqual([rowsIn(chain.errors), rowsIn(chain.unchecked)], [[2], [3]]);
 const spaced = readCsv('Name,Email,Address\r\nAda B,,"1 Road\nTown"\r\n\r\nCy B,wrong,\r\n');
 assert.deepEqual(checkImport(make(), 'people', spaced, 'a').errors.map((e) => e.row), [4]);
 console.log('sheet import once only and dependencies ok');
+
+// 200 transfers with 5 independent errors, among them a mistyped certificate and an unreadable cell
+const manyBook = make();
+run(manyBook, 'issues', [issueHead, ...Array.from({ length: 200 },
+  (_, i) => ['Bo Example', 'Common', '100', '2024-03-01', String(i + 1)])]);
+const transferHead = ['Certificate', 'To', 'Shares', 'Transfer date'];
+const transfers = [transferHead, ...Array.from({ length: 200 },
+  (_, i) => [`CS-${i + 1}`, 'Ada Example', '100', '2024-04-01'])];
+transfers[3][1] = 'Nobody';
+transfers[10][0] = 'CS-9999';
+transfers[60][3] = 'soon';
+transfers[100][2] = '500';
+transfers[150][0] = 'XX-1';
+const manyWas = JSON.stringify(manyBook);
+const manyWrong = run(manyBook, 'transfers', transfers);
+assert.deepEqual(manyWrong.errors.map((e) => e.row), [4, 11, 61, 101, 151], JSON.stringify(manyWrong.errors));
+assert.deepEqual(manyWrong.unchecked, []);
+same(manyBook, manyWas);
+
+// 200 leavers with 5 errors
+const staff = make();
+const names = Array.from({ length: 200 }, (_, i) => `Staff ${i}`);
+run(staff, 'people', [['Name'], ...names.map((n) => [n])]);
+run(staff, 'grants', [columns, ...names.map((n) => [n, 'NSO', 'Acme Plan', '100', '1', '2024-01-01', '48', '12'])]);
+const leaving = [['Stakeholder', 'Service ends', 'Reason'], ...names.map((n) => [n, '2026-06-30', 'resignation'])];
+leaving[1][0] = 'Nobody';
+leaving[2][1] = 'June';
+leaving[50][2] = 'bored';
+leaving[100][0] = 'Bo Example';
+leaving[200][0] = 'Staff 10';
+const staffWas = JSON.stringify(staff);
+const staffWrong = run(staff, 'leavers', leaving);
+assert.deepEqual(staffWrong.errors.map((e) => e.row), [2, 3, 51, 101, 201], JSON.stringify(staffWrong.errors));
+same(staff, staffWas);
+
+// a corrected entry still counts as imported; an entry without optionType or price still matches
+const fixedBook = make();
+const oneIssue = [issueHead, ['Bo Example', 'Common', '10', '2024-03-01', '']];
+const [made] = run(fixedBook, 'issues', oneIssue).entries;
+const { importKey: dropped, ...replacement } = made;
+assert(dropped);
+fixedBook.ledger.push(/** @type {any} */ (tx('fix', 'correction', '2024-04-01',
+  { targetId: made.id, action: 'replace', reason: 'note', entry: { ...replacement, note: 'x' } })));
+assert.match(checkImport(fixedBook, 'issues', oneIssue, 'a').fileProblems[0], /already added/);
+console.log('sheet import 200-row transfers and leavers ok');

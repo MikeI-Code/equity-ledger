@@ -11,7 +11,9 @@
 3. If any row is wrong, each one is listed with its line number. **Download the file with problems marked** gives the
    whole file back with a Problem column. Correct it and check the same file again: that column is ignored.
 4. If every row passes, the page shows every record that will be added and the totals and fully diluted holdings
-   before and after. **Add all** asks once, then adds everything in one save.
+   before and after. The page shows 200 records; **Download all of them (Excel)** gives every one.
+5. **Add all** asks once, then adds everything in one save. If the records changed since the check, nothing is added
+   and the new preview is shown.
 
 ### All or nothing, once only
 

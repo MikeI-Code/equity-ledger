@@ -8,6 +8,7 @@ import { checkGrantStrike } from './valuation.js';
 import { isDay } from './ledgerRules.js';
 import { LEAVING_REASONS } from './exerciseWindow.js';
 import { effectiveLedger } from './corrections.js';
+import { certPrefix } from './certNumbers.js';
 import { RELATIONSHIPS } from './personPages.js';
 import { importKey, importedBefore, similarRows } from './sheetDuplicates.js';
 
@@ -128,11 +129,32 @@ class RowProblem extends Error {
 }
 
 /** A certificate that is not on record at all may be one an earlier row of the file would have created. */
-class MissingCertificate extends RowProblem {}
+class MissingCertificate extends RowProblem {
+  constructor(/** @type {string} */ label, /** @type {boolean} */ mayFollow) {
+    super('Certificate', `There is no certificate "${label}".`);
+    this.mayFollow = mayFollow;
+  }
+}
 
-/** @typedef {{ data: CompanyData, user: string, stamp: () => Row, named: Set<string>, taken: Set<string> }} Context
+/** A certificate number in its two parts, such as CS and 4. */
+const numberOf = (/** @type {unknown} */ label) => /^(.+)-(\d+)$/.exec(fold(label));
+
+/**
+ * Whether a certificate that is not on record is one the failed rows before this one would have made: a class's next
+ * numbers, two for each such row (the new certificate and the balance). Anything else is simply wrong.
+ */
+function mayFollow(/** @type {Context} */ c, /** @type {string} */ label, /** @type {{ label: string }[]} */ known) {
+  const [, prefix, number] = numberOf(label) || [];
+  if (!prefix || !c.data.classes.some((k) => fold(certPrefix(k)) === prefix)) return false;
+  const highest = Math.max(0, ...known.map((k) => numberOf(k.label)).filter((m) => m?.[1] === prefix)
+    .map((m) => Number(m?.[2])));
+  return Number(number) > highest && Number(number) <= highest + 2 * (c.failed.get(prefix) || 0);
+}
+
+/** @typedef {{ data: CompanyData, user: string, stamp: () => Row, named: Set<string>, taken: Set<string>,
+ *   failed: Map<string, number> }} Context
  *  named holds the grant IDs written in the file, so that a numbered one never takes one of them; taken holds those
- *  of the rows read so far */
+ *  of the rows read so far; failed counts the wrong transfer rows of each certificate prefix */
 /** @typedef {{ line: number, made: Made }} Built */
 /** @typedef {{ entries?: Row[], person?: Row, words: string }} Made */
 
@@ -257,7 +279,7 @@ const BUILD = {
     const held = deriveState(c.data, v.date).certs;
     const known = deriveState(c.data, '9999-12-31').allCerts;
     if (!known.some((k) => fold(k.label) === fold(v.certificate))) {
-      throw new MissingCertificate('Certificate', `There is no certificate "${v.certificate}".`);
+      throw new MissingCertificate(v.certificate, mayFollow(c, v.certificate, known));
     }
     const cert = one(held, v.certificate, ['label'], `certificate held on ${v.date}`);
     const to = holderOf(c, v.to);
@@ -382,7 +404,10 @@ function parseRows(/** @type {Map<Column, number>} */ at, /** @type {{ row: stri
       return { line, values: valuesOf(at, row) };
     } catch (e) {
       if (!(e instanceof RowProblem)) throw e;
-      return { line, values: /** @type {Row} */ ({}), problem: e };
+      // the certificate of a wrong transfer row still says which numbers that row would have used up
+      const certificate = [...at].find(([c]) => c.key === 'certificate');
+      const values = /** @type {Row} */ (certificate ? { certificate: String(row[certificate[1]] ?? '') } : {});
+      return { line, values, problem: e };
     }
   });
 }
@@ -397,7 +422,7 @@ function repeatProblem(/** @type {CompanyData} */ data, /** @type {string} */ ke
 
 /** Sorts a row's problem into an error, or a row that could not be checked because an earlier one is wrong. */
 function report(/** @type {Plan} */ plan, /** @type {number} */ line, /** @type {Error} */ e) {
-  if (e instanceof MissingCertificate && plan.errors.length) {
+  if (e instanceof MissingCertificate && e.mayFollow && plan.errors.length) {
     const first = plan.errors[0].row;
     plan.unchecked.push({
       row: line, message: `Not checked. ${e.message} Row ${first}, which is wrong, may be the one that creates it.`,
@@ -405,6 +430,15 @@ function report(/** @type {Plan} */ plan, /** @type {number} */ line, /** @type 
     return;
   }
   plan.errors.push({ row: line, column: /** @type {any} */ (e).column || '', message: e.message });
+}
+
+/** Notes a transfer row that did not go through, for the rows that name what it would have made. */
+function countFailed(/** @type {Plan} */ plan, /** @type {Context} */ context, /** @type {number} */ line,
+  /** @type {Row} */ values) {
+  const prefix = numberOf(values.certificate)?.[1];
+  if (prefix && [...plan.errors, ...plan.unchecked].some((p) => p.row === line)) {
+    context.failed.set(prefix, (context.failed.get(prefix) || 0) + 1);
+  }
 }
 
 /** Checks each row against the ledger as the rows before it leave it. */
@@ -427,6 +461,7 @@ function buildRows(/** @type {Plan} */ plan, /** @type {string} */ kind, /** @ty
     if (ONE_BY_ONE.has(kind)) {
       settle(plan, working, waiting);
       waiting = [];
+      countFailed(plan, context, line, values);
     }
   }
   settle(plan, working, waiting);
@@ -462,7 +497,7 @@ export function checkImport(data, kind, table, user) {
   const working = { ...data, stakeholders: [...data.stakeholders], ledger: [...data.ledger] };
   const stamp = () => ({ id: uid('tx'), recorded: new Date().toISOString(), by: user });
   const named = new Set(rows.map((r) => fold(r.values.label)));
-  buildRows(plan, kind, { data: working, user, stamp, named, taken: new Set() }, rows);
+  buildRows(plan, kind, { data: working, user, stamp, named, taken: new Set(), failed: new Map() }, rows);
   mark(plan);
   plan.warnings = similarRows(data, plan.entries.map((entry, i) => ({ line: plan.lines[i], entry })));
   plan.errors.sort((a, b) => a.row - b.row);
