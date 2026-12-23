@@ -318,12 +318,13 @@ const poolsWithLapses = (pools, grants, date, cocs, known) => {
  */
 function settledLapse(g, date, cocs, pools, known) {
   if (cocs.length) return lapsedAt(g, date, cocs, pools);
-  const key = `${g.exercised}|${g.cancelled}|${g.shares}|${g.windowClosesOn}|${g.terminatedOn}|`
-    + `${g.performanceMissed}|${g.cashedOut}|${g.outcomes ? Object.keys(g.outcomes).length : 0}`;
   const kept = known.get(g);
-  if (kept?.key === key) return kept.units;
+  const results = g.outcomes ? Object.keys(g.outcomes).length : 0;
+  if (kept && kept.exercised === g.exercised && kept.cancelled === g.cancelled && kept.shares === g.shares
+    && kept.closes === g.windowClosesOn && kept.left === g.terminatedOn && kept.results === results) return kept.units;
   const units = lapsedAt(g, date, cocs, pools);
-  known.set(g, { key, units });
+  known.set(g, { exercised: g.exercised, cancelled: g.cancelled, shares: g.shares, closes: g.windowClosesOn,
+    left: g.terminatedOn, results, units });
   return units;
 }
 /** The plan an award draws on. Phantom units draw on none. */

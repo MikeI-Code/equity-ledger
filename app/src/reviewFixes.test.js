@@ -119,7 +119,7 @@ const paid = tx('ex', 'exercise', '2024-06-01', { grantId: 'g', shares: 100, pay
     { asOf: END, from: '2020-01-01', to: END }).rows;
   const [issued] = report('share-issuance');
   assert.deepEqual([issued.shares, issued.price, issued.amount], [1000, 1, 1000]);
-  const changed = report('captable-ledger').find((r) => r.event === 'Stock split');
+  const changed = report('captable-ledger').find((/** @type {Row} */ r) => r.event === 'Stock split');
   assert.deepEqual([changed?.security, changed?.note], ['Every share class', '10 for 1']);
 }
 
