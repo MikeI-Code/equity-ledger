@@ -173,8 +173,8 @@ function offersView(/** @type {PageContext} */ ctx) {
   return `<div class="head"><h1>Offers &amp; approvals</h1>
     <button type="button" class="btn small" data-act="offers-refresh">Refresh</button></div>
     <p class="muted">${ctx.num(open)} offer${open === 1 ? '' : 's'} waiting for an answer.</p>${serverNote(ctx)}
-    ${answersCard(ctx)}${offersCard(ctx, offers)}${offerForm(ctx, offerable)}${approvalsCard(ctx, unapproved)}
-    ${acceptedCard(ctx)}`;
+    ${answersCard(ctx)}${offersCard(ctx, offers)}${offerForm(ctx, offerable)}${
+  approvalsCard(ctx, unapproved)}${acceptedCard(ctx)}`;
 }
 
 /** Tells the holders. Says so plainly when nothing on the server sends messages. */
