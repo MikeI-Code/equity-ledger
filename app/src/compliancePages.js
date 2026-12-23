@@ -1,6 +1,7 @@
 // @ts-check
 // Compliance & tax (409A records, stock-based compensation expense, the ISO $100K rule, Form 3921 data, a
 // QSBS holding-period estimate, Rule 701 and Delaware franchise tax) and the Deadlines page.
+import { form3921Export } from './form3921Export.js';
 import {
   addMonths,
   deadlines,
@@ -227,8 +228,20 @@ function form3921Card(ctx) {
     'what the form asks for. Employees must receive theirs by January 31.</p>\n    <table><thead><tr>' +
     '<th>Employee</th><th>Grant</th><th>Grant date</th><th>Exercise date</th><th class="r">Exercise price</th>' +
     '<th class="r">409A value on exercise</th><th class="r">Shares</th></tr></thead>' +
-    `<tbody>${rows.join('') || emptyRow(7, `No ISO exercises in ${comp.year}.`)}</tbody></table></section>`
+    `<tbody>${rows.join('') || emptyRow(7, `No ISO exercises in ${comp.year}.`)}</tbody></table>` +
+    `${form3921Gaps(ctx)}</section>`
   );
+}
+
+/** The file to hand to whoever files the forms, and what it still lacks. */
+function form3921Gaps(/** @type {PageContext} */ ctx) {
+  const { rows } = form3921Export(ctx.data, comp.year);
+  if (!rows.length) return '';
+  const gaps = rows.map((r) => `<li>${ctx.holderName(r.holderId)}, ${ctx.esc(r.exerciseDate)}: ` +
+    `${ctx.esc(r.missing)}</li>`).join('');
+  return '<p><button type="button" class="btn small" data-act="f3921-csv">Download CSV</button></p>' +
+    '<p class="muted">The app does not file Form 3921 or make the official copies. It keeps no employee taxpayer ' +
+    `numbers: add them in your filing tool.</p><p>Still missing:</p><ul>${gaps}</ul>`;
 }
 
 /**
@@ -420,13 +433,7 @@ async function onValueDelete(ctx, button) {
 
 /** @param {PageContext} ctx */
 function onForm3921Csv(ctx) {
-  const rows = form3921(ctx.data, comp.year).map((r) => {
-    const h = ctx.data.stakeholders.find((s) => s.id === r.holderId);
-    const fmv = r.fmvOnExercise ?? '';
-    return [h?.name, h?.address, r.grantLabel, r.grantDate, r.exerciseDate, r.exercisePrice, fmv, r.shares];
-  });
-  const head = ['Employee', 'Employee address', 'Grant', 'Grant date', 'Exercise date', 'Exercise price'];
-  ctx.downloadRows(`form3921-${comp.year}.csv`, [...head, 'FMV on exercise', 'Shares'], rows);
+  ctx.download(`form3921-${comp.year}.csv`, form3921Export(ctx.data, comp.year).csv, 'text/csv');
 }
 
 /**
