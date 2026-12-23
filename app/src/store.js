@@ -7,6 +7,8 @@
 // The sync API main.js uses (currentUser, loadData, saveData, twoStepStatus) works in both modes; the
 // server-mode extras are async and only called when serverMode() is true.
 import { verifyTotp } from './totp.js';
+import { checkSave } from './ledgerCheck.js';
+import { rebase } from './rebase.js';
 const USERS = 'el_users';
 const SESSION = 'el_session';
 const dataKey = (email) => 'el_data_' + email;
@@ -20,7 +22,7 @@ const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2
 // ======================================================================================
 const API = () => (globalThis.EQUITY_ACCOUNT_API || '/api/account');
 const S = { mode: 'local', config: null, user: null, twoStep: { enabled: false, backupLeft: 0 }, companies: [], companyId: null, role: null,
-  json: null, version: 0, dirty: false, inflight: null, timer: 0, retry: 0, creating: null, ticket: null, pendingEmail: null,
+  json: null, base: null, version: 0, dirty: false, inflight: null, timer: 0, retry: 0, creating: null, ticket: null, pendingEmail: null,
   status: { state: 'idle', message: '' }, conflict: null };
 const listeners = new Set();
 function setStatus(state, message = '', extra = {}) { S.status = { state, message, ...extra }; for (const f of listeners) try { f(S.status); } catch { /* ignore */ } }
@@ -68,7 +70,7 @@ async function afterSignIn() {
   const pick = S.companies.find(c => c.id === want) || S.companies[0];
   if (pick) await selectCompany(pick.id); else clearCompany();
 }
-function clearCompany() { S.companyId = null; S.role = null; S.json = null; S.version = 0; S.dirty = false; globalThis.EQUITY_COMPANY_ID = undefined; }
+function clearCompany() { S.companyId = null; S.role = null; S.json = null; S.base = null; S.version = 0; S.dirty = false; globalThis.EQUITY_COMPANY_ID = undefined; }
 export async function refreshCompanies() { S.companies = (await api('GET', '/companies')).companies; return S.companies; }
 export const companies = () => S.companies;
 export const currentCompany = () => S.companies.find(c => c.id === S.companyId) || null;
@@ -77,9 +79,10 @@ export const currentRole = () => S.role;
 export const canWrite = () => !serverMode() || !S.companyId || S.role === 'owner' || S.role === 'admin';
 
 export async function selectCompany(id) {
-  if (S.dirty) await flush();
+  await saveBeforeLeaving();
   const r = await api('GET', `/companies/${encodeURIComponent(id)}/data`);
   S.companyId = id; S.role = r.role; S.version = r.version; S.json = r.data == null ? null : JSON.stringify(r.data); S.dirty = false; S.conflict = null;
+  S.base = S.json;
   globalThis.EQUITY_COMPANY_ID = id; // the holder portal admin uses the session for this company
   try { localStorage.setItem(SELECTED + ':' + S.user.id, id); } catch { /* private mode */ }
   setStatus('saved', r.role === 'viewer' ? 'View only' : 'All changes saved');
@@ -109,7 +112,7 @@ export async function removeMember(id, userId) {
   if (userId === S.user.id) { if (id === S.companyId) clearCompany(); await refreshCompanies(); if (!S.companyId && S.companies[0]) await selectCompany(S.companies[0].id); }
 }
 export const versionsOf = (id) => api('GET', `/companies/${encodeURIComponent(id)}/versions`);
-export async function restoreVersion(id, version) { if (S.dirty) await flush(); await api('POST', `/companies/${encodeURIComponent(id)}/versions/${version}/restore`, {}); if (id === S.companyId) await reloadCompany(); }
+export async function restoreVersion(id, version) { await saveBeforeLeaving(); await api('POST', `/companies/${encodeURIComponent(id)}/versions/${version}/restore`, {}); if (id === S.companyId) await reloadCompany(); }
 // AI assistant access (MCP): personal access tokens, and imports an assistant staged for review (see MCP.md)
 const co = (id) => `/companies/${encodeURIComponent(id)}`;
 export const mcpTokens = (id) => api('GET', `${co(id)}/mcp-tokens`);
@@ -203,16 +206,20 @@ export async function flush({ force = false } = {}) {
   if (S.creating) await S.creating.catch(() => {});
   if (!S.dirty || !S.companyId || (S.conflict && !force)) return;
   const sent = S.json, base = force && S.conflict ? S.conflict.version : S.version, id = S.companyId;
+  // the server's own check, run here first so a refused change is explained without a round trip
+  const problems = checkSave(parse(S.base), parse(sent));
+  if (problems.length) return refuse(problems);
   setStatus('saving', 'Saving…');
   S.inflight = (async () => {
     try {
       const r = await api('PUT', `/companies/${encodeURIComponent(id)}/data`, { data: sent == null ? null : JSON.parse(sent) }, { 'if-match': `"${base}"` });
       if (id !== S.companyId) return;
-      S.version = r.version; S.conflict = null; S.retry = 0;
+      S.version = r.version; S.base = sent; S.conflict = null; S.retry = 0;
       if (S.json === sent) { S.dirty = false; setStatus('saved', 'All changes saved'); } else schedule(200);
     } catch (e) {
       if (id !== S.companyId) return;
       if (e.status === 409) { S.conflict = { version: e.server?.version }; setStatus('conflict', 'This company was changed elsewhere (another tab, device or person). Reload to see the latest, or keep your version.'); }
+      else if (e.status === 422) { refuse(e.server?.problems || [{ message: e.message }]); }
       else if (e.status === 403) { S.dirty = false; setStatus('readonly', e.message); }
       else if (e.status === 401) { setStatus('error', 'You were signed out. Sign in again; unsaved changes in this tab will be lost.'); }
       else { S.retry = Math.min(S.retry + 1, 6); setStatus('offline', `Not saved: ${e.message} Retrying…`); schedule(2000 * 2 ** S.retry); }
@@ -220,7 +227,34 @@ export async function flush({ force = false } = {}) {
   })();
   return S.inflight;
 }
-export const keepMine = () => flush({ force: true });
+const parse = (json) => (json == null ? null : JSON.parse(json));
+// Refused changes stay on screen and unsaved; nothing is retried until the person changes something.
+function refuse(problems) {
+  const first = problems.slice(0, 3).map((p) => p.message).join(' ');
+  const more = problems.length > 3 ? ` (${problems.length - 3} more)` : '';
+  setStatus('refused', `Not saved. ${first}${more}`, { problems });
+}
+// Opening another company (or restoring) must not silently drop changes that were refused.
+async function saveBeforeLeaving() {
+  if (!S.dirty) return;
+  await flush();
+  if (S.dirty && S.status.state === 'refused') throw new Error('Fix or discard your unsaved changes first.');
+}
+/**
+ * Put my unsaved changes on top of the version saved elsewhere, then save the result.
+ * @returns {Promise<void>}
+ */
+export async function keepMine() {
+  if (!S.conflict) return flush();
+  const id = S.companyId;
+  const r = await api('GET', `/companies/${encodeURIComponent(id)}/data`);
+  if (id !== S.companyId) return undefined;
+  const merged = rebase(parse(S.base), parse(S.json), r.data);
+  S.base = r.data == null ? null : JSON.stringify(r.data);
+  S.json = merged == null ? null : JSON.stringify(merged);
+  S.version = r.version; S.conflict = null; S.dirty = true;
+  return flush();
+}
 
 // ======================================================================================
 // local mode (browser only)
@@ -380,7 +414,16 @@ export function saveData(email, data) {
   }
   localStorage.setItem(dataKey(email), JSON.stringify(data));
 }
+// Server mode: clearing is its own owner-only, audited operation, never a normal save. Returns a promise there.
 export function clearData(email) {
-  if (serverMode()) return saveData(email, null);
+  if (serverMode()) return clearOnServer();
   localStorage.removeItem(dataKey(email));
+}
+async function clearOnServer() {
+  if (!S.companyId) return;
+  clearTimeout(S.timer);
+  if (S.inflight) await S.inflight.catch(() => {});
+  const r = await api('POST', `/companies/${encodeURIComponent(S.companyId)}/clear`, { ifMatch: S.version });
+  S.json = null; S.base = null; S.version = r.version; S.dirty = false; S.conflict = null;
+  setStatus('saved', 'All changes saved');
 }

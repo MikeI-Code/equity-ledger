@@ -51,7 +51,7 @@ export function companiesPage() {
       ${m.invites.length ? `<h3>Open invitations</h3><table><tbody>${m.invites.map(i => `<tr><td>${esc(i.email)}</td><td>${esc(ROLE_LABEL[i.role])}</td><td class="muted">expires ${esc(when(i.expiresAt))}</td><td><button class="btn small ghost" data-co-act="revoke-invite" data-id="${esc(i.id)}">Cancel</button></td></tr>`).join('')}</tbody></table>` : ''}`}
     ${manage ? `<form class="row" data-co-form="invite"><label class="asof">Invite by email <input name="email" type="email" required></label><label class="asof">Role <select name="role">${['viewer', 'admin', ...(owner ? ['owner'] : [])].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></label><button class="btn primary">Create invitation link</button></form>
       <p class="muted">You get a one-time link valid for 7 days. Send it to the person; they sign in (or create an account) with that email to join. Viewers can read everything but change nothing.</p>` : ''}
-    ${manage && ui.versions?.length ? `<details><summary>Earlier versions (last ${ui.versions.length})</summary><table><tbody>${ui.versions.map((v, n) => `<tr><td>Version ${v.version}</td><td>${esc(when(v.updatedAt))}</td><td>${esc((m?.members || []).find(x => x.userId === v.updatedBy)?.email || '')}</td><td>${n === 0 ? '<span class="muted">current</span>' : `<button class="btn small" data-co-act="restore" data-v="${v.version}">Restore</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    ${manage && ui.versions?.length ? `<details><summary>Earlier versions (last ${ui.versions.length})</summary><table><tbody>${ui.versions.map((v, n) => `<tr><td>Version ${v.version}</td><td>${esc(when(v.updatedAt))}</td><td>${esc((m?.members || []).find(x => x.userId === v.updatedBy)?.email || '')}</td><td>${n === 0 ? '<span class="muted">current</span>' : !owner ? '' : `<button class="btn small" data-co-act="restore" data-v="${v.version}">Restore</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}
     ${owner ? `<p><button class="btn danger" data-co-act="delete">Delete this company</button> <span class="muted">Removes its data, versions, members and invitations for everyone.</span></p>` : ''}
   </section>` : ''}${pendingImportsHtml(cur)}`;
 }
@@ -160,16 +160,17 @@ export function installSyncBar(render) {
   let bar = document.getElementById('syncbar');
   if (!bar) { bar = document.createElement('div'); bar.id = 'syncbar'; bar.setAttribute('role', 'status'); document.body.appendChild(bar); }
   const show = (s) => {
-    const loud = ['offline', 'conflict', 'error', 'readonly'].includes(s.state);
+    const loud = ['offline', 'conflict', 'error', 'readonly', 'refused'].includes(s.state);
     bar.className = 'syncbar ' + s.state + (loud ? ' loud' : '');
-    bar.innerHTML = s.state === 'idle' ? '' : `<span>${esc(s.message)}</span>${s.state === 'conflict' ? ' <button class="btn small primary" data-sync="reload">Reload latest</button> <button class="btn small" data-sync="mine">Keep my version</button>' : ''}${s.state === 'offline' ? ' <button class="btn small" data-sync="retry">Retry now</button>' : ''}`;
-    const tag = document.querySelector('.top .sync'); if (tag) tag.textContent = s.state === 'saving' ? 'Saving…' : s.state === 'saved' ? 'Saved' : s.state === 'pending' ? 'Unsaved' : s.state === 'offline' ? 'Offline' : s.state === 'conflict' ? 'Changed elsewhere' : '';
+    bar.innerHTML = s.state === 'idle' ? '' : `<span>${esc(s.message)}</span>${s.state === 'conflict' ? ' <button class="btn small primary" data-sync="reload">Reload latest</button> <button class="btn small" data-sync="mine">Keep my version</button>' : ''}${s.state === 'offline' ? ' <button class="btn small" data-sync="retry">Retry now</button>' : ''}${s.state === 'refused' ? ' <button class="btn small" data-sync="discard">Discard unsaved changes</button>' : ''}`;
+    const tag = document.querySelector('.top .sync'); if (tag) tag.textContent = s.state === 'saving' ? 'Saving…' : s.state === 'saved' ? 'Saved' : s.state === 'pending' ? 'Unsaved' : s.state === 'offline' ? 'Offline' : s.state === 'conflict' ? 'Changed elsewhere' : s.state === 'refused' ? 'Not saved' : '';
   };
   store.onStatus(show); show(store.syncStatus());
   bar.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-sync]'); if (!b) return;
     if (b.dataset.sync === 'reload') store.reloadCompany().then(render).catch(e => alert(e.message));
-    else if (b.dataset.sync === 'mine') confirmDialog('Keep your version?', { text: 'It replaces the version saved elsewhere. The other version stays in the history on the Companies page.', confirmLabel: 'Keep mine', danger: true }).then(ok => { if (ok) store.keepMine(); });
+    else if (b.dataset.sync === 'mine') confirmDialog('Keep your changes?', { text: 'Your changes are added on top of the version saved elsewhere. Nothing already recorded there is removed.', confirmLabel: 'Keep mine' }).then(ok => ok && store.keepMine().then(render)).catch(e => alert(e.message));
+    else if (b.dataset.sync === 'discard') confirmDialog('Discard unsaved changes?', { text: 'The last saved version is loaded again.', confirmLabel: 'Discard', danger: true }).then(ok => ok && store.reloadCompany().then(render)).catch(e => alert(e.message));
     else store.flush();
   });
 }

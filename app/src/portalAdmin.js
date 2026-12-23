@@ -7,6 +7,7 @@ import { todayLocal, uid, deriveState, accessStatus } from './model.js';
 import { holderSnapshot, snapshotsForPublish } from './portal.js';
 import { confirmDialog, promptDialog } from './ui.js';
 import { saveBlob } from './docStore.js';
+import { previewEntries } from './ledgerCheck.js';
 
 const API = () => (globalThis.EQUITY_PORTAL_API || '/api/portal');
 const TOKEN_KEY = 'el_portal_admin_token';
@@ -69,17 +70,19 @@ export async function loadPortalAdmin() {
   } catch (e) { return { error: e.message, status: e.status, holders: [], requests: [] }; }
 }
 
-// Approve a request: writes the normal exercise entry to the ledger, then tells the server. If the server
-// call fails the ledger entry is removed again. The caller saves `data` and should republish afterwards.
+// Approve a request: tells the server, then writes the normal exercise entry to the ledger (a ledger entry is never
+// taken out again). The caller saves `data` and should republish afterwards.
 export async function approveRequest(data, req, { date = today(), note = '' } = {}) {
   const g = deriveState(data, date).grants.find(x => x.id === req.grantId);
   if (!g) throw new Error('That award is no longer on the ledger.');
   if (g.expired) throw new Error('That award has expired.');
   if (req.shares > g.exercisable) throw new Error(`Only ${num(g.exercisable)} can be exercised on ${date}. Decline the request or ask the holder for a smaller number.`);
   const tx = { id: uid('tx'), recorded: new Date().toISOString(), by: 'holder portal', type: 'exercise', date, grantId: g.id, shares: req.shares, note: 'Requested by the holder in the portal' };
+  // checked before the holder is told: the ledger only ever gains an entry the server will accept
+  const problems = previewEntries(data, [tx]);
+  if (problems.length) throw new Error(problems.map((p) => p.message).join(' '));
+  await post(`/requests/${encodeURIComponent(req.id)}/decide`, { decision: 'approved', note, ledgerEntryId: tx.id });
   data.ledger.push(tx);
-  try { await post(`/requests/${encodeURIComponent(req.id)}/decide`, { decision: 'approved', note, ledgerEntryId: tx.id }); }
-  catch (e) { data.ledger = data.ledger.filter(x => x.id !== tx.id); throw e; }
   return tx;
 }
 export const declineRequest = (req, note = '') => post(`/requests/${encodeURIComponent(req.id)}/decide`, { decision: 'declined', note });

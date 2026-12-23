@@ -32,8 +32,12 @@ const shaped = (data) => ({
   pools: list(data?.pools), ledger: list(data?.ledger), fmvs: list(data?.fmvs),
 });
 
-/** JSON with sorted keys, so that two copies of an entry compare equal whatever order their keys are in. */
-function canonical(value) {
+/**
+ * JSON with sorted keys, so that two copies of an entry compare equal whatever order their keys are in.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function canonical(value) {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (!isObject(value)) return JSON.stringify(value) ?? 'null';
   const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
