@@ -15,6 +15,7 @@ import { reportFeature } from './reportPages.js';
 import { scenarioFeature } from './scenarioPages.js';
 import { statementsFeature } from './statementPages.js';
 import { tagFeature } from './tagPages.js';
+import { wordTemplateFeature } from './wordTemplatePages.js';
 
 /**
  * @param {import('./pageContext.js').PageContext} context
@@ -35,5 +36,6 @@ export function appFeatures(context) {
     awardFeature(context),
     personFeature(context),
     tagFeature(context),
+    wordTemplateFeature(context),
   ];
 }

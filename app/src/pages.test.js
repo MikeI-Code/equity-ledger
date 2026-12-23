@@ -100,6 +100,8 @@ const PAGES = [
   'scenario/missing',
   'report/missing',
   'template/missing',
+  'word-templates',
+  'word-template/missing',
   'draft/draft_1',
   'cofounder/pkt_1',
   'setup/company',

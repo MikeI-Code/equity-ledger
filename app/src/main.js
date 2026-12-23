@@ -300,7 +300,8 @@ const sigMenu = (kind, recordId, docId) => menuFor(sigFor(kind, recordId, docId)
 function holderEnvs(holderId, safes) {
   const mine = (e) => { const r = parseDocRef(e.docRef); if (!r) return false;
     if (r.kind === 'packet') return (data.packets || []).find(p => p.id === r.recordId)?.holderId === holderId;
-    if (r.kind === 'template') return (data.documents || []).find(d => d.id === r.recordId)?.values?.party === holderId;
+    if (r.kind === 'template') return (data.documents || []).find(d => d.id === r.recordId)?.values?.party === holderId
+      || (data.wordDocuments || []).some(d => d.id === r.recordId && d.holderId === holderId);
     if (r.kind === 'safe') return (safes || []).find(s => s.id === r.recordId)?.holderId === holderId;
     return false; };
   return sortNewest(sigEnvs().filter(mine));

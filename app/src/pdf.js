@@ -131,7 +131,7 @@ const STYLE = {
   li: { size: 10.5, lead: 14.5, before: 0, after: 3 },
 };
 
-export async function renderPdf(html, { title = 'Document', signers = [], author = 'Equity Ledger' } = {}) {
+export async function renderPdf(html, { title = 'Document', signers = [], author = 'Equity Ledger', signaturePage = true } = {}) {
   const pdf = await PDFDocument.create();
   // fixed dates so the same input always produces identical bytes (safe Idempotency-Key retries)
   const fixed = new Date(Date.UTC(2000, 0, 1));
@@ -230,6 +230,11 @@ export async function renderPdf(html, { title = 'Document', signers = [], author
   if (inPlace.length && signers.length === 1) {
     const bytes = await pdf.save({ useObjectStreams: false });
     return { bytes, pageCount: pdf.getPageCount(), bodyPages, fields: inPlace.map(f => ({ signer: signers[0].ref, ...f })) };
+  }
+
+  if (!signaturePage) { // a copy to file or post, not one to sign here
+    const bytes = await pdf.save({ useObjectStreams: false });
+    return { bytes, pageCount: pdf.getPageCount(), bodyPages, fields: [] };
   }
 
   // ---------- Signatures page(s) ----------
