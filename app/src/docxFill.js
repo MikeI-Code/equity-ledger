@@ -90,13 +90,19 @@ function breakLines(/** @type {XmlElement} */ element) {
       breakLines(node);
       continue;
     }
-    node.children = node.children.flatMap(/** @returns {import('./officeXml.js').XmlNode[]} */ (item) => {
-      if (typeof item === 'string' || item.name !== 'w:t' || !item.children.join('').includes('\n')) return [item];
-      return item.children.join('').split('\n').flatMap((line, index) => {
-        const text = { name: 'w:t', attrs: { ...item.attrs }, children: [line] };
-        return index ? [{ name: 'w:br', attrs: {}, children: [] }, text] : [text];
+    /** @type {import('./officeXml.js').XmlNode[]} */
+    const items = [];
+    for (const item of node.children) {
+      if (typeof item === 'string' || item.name !== 'w:t' || !item.children.join('').includes('\n')) {
+        items.push(item);
+        continue;
+      }
+      item.children.join('').split('\n').forEach((line, index) => {
+        if (index) items.push({ name: 'w:br', attrs: {}, children: [] });
+        items.push({ name: 'w:t', attrs: { ...item.attrs }, children: [line] });
       });
-    });
+    }
+    node.children = items;
   }
 }
 
@@ -142,7 +148,7 @@ function stripIdentifiers(/** @type {XmlElement} */ element) {
 
 function repeatRows(/** @type {XmlElement} */ element, /** @type {Set<XmlElement>} */ rows,
   /** @type {Values} */ values, /** @type {Values[]} */ schedule, /** @type {Set<XmlElement>} */ done) {
-  element.children = element.children.flatMap((node) => {
+  element.children = element.children.flatMap(/** @returns {import('./officeXml.js').XmlNode[]} */ (node) => {
     if (typeof node === 'string') return [node];
     if (!rows.has(node)) {
       repeatRows(node, rows, values, schedule, done);
