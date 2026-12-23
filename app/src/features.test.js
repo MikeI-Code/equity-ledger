@@ -83,6 +83,7 @@ assert.deepEqual(groups, {
 });
 assert.deepEqual(registry.parents(), {
   consent: 'consents',
+  plan: 'settings',
   report: 'reports',
   'report-builder': 'reports',
   scenario: 'scenarios',

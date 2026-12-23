@@ -47,6 +47,7 @@ import { checkGrantStrike, valuationAlerts, fmvTypeLabel } from './valuation.js'
 import { multiplyMoney, sumMoney } from './money.js';
 import { createRegistry, liveContext } from './registry.js';
 import { appFeatures } from './features.js';
+import { grantCard } from './grantPages.js';
 import { consentSetup } from './governancePages.js';
 import { comp } from './compliancePages.js';
 
@@ -1150,36 +1151,9 @@ function vestingTemplateCard() {
 
 function grants() {
   const st = deriveState(data, ui.asOf);
-  const next = 'ES-' + (data.ledger.filter(t => t.type === 'grant').length + 1);
-  const tpls = vestingTemplates(data);
   return `<div class="head"><h1>Grants &amp; awards</h1>${asOfBar()}</div>
   <div class="kpis">${st.pools.map(p => kpi(esc(p.name) + ' available', num(p.available))).join('')}</div>
-  <details class="card"><summary>Grant an award</summary><form class="grid-form" data-form="grant">
-    <label>Grant ID<input name="label" value="${next}" required></label>
-    <label>Stakeholder<select name="holderId" required>${holderOptions()}</select></label>
-    <label>Type<select name="awardType"><option value="ISO">Incentive stock options (ISO)</option><option value="NSO">Non-qualified stock options (NSO)</option><option value="RSU">Restricted stock units (RSU)</option><option value="RSA">Restricted stock award (RSA)</option><option value="SAR">Stock appreciation rights (SAR)</option><option value="WARRANT">Warrant</option></select></label>
-    <label>Plan <span class="muted">(not needed for warrants)</span><select name="poolId">${data.pools.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}<option value="">No plan</option></select></label>
-    <label>Share class <span class="muted">(warrants only)</span><select name="classId">${data.classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
-    <label>Quantity<input name="shares" type="number" min="1" required></label>
-    <label>Price <span class="muted">(exercise, base or purchase price; 0 for RSUs)</span><input name="strike" type="number" step="any" min="0" value="0"></label>
-    <label>Grant date<input name="date" type="date" value="${today()}"></label>
-    <label>Vesting template<select name="vestingTemplateId" data-vt-pick><option value="">Custom</option>${tpls.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
-    <label>Vesting start<input name="vestStart" type="date" value="${today()}"></label>
-    <label>Vesting months<input name="months" type="number" value="48" min="0"></label>
-    <label>Cliff months<input name="cliffMonths" type="number" value="12" min="0"></label>
-    <label>Vest every (months)<input name="every" type="number" value="1" min="1"></label>
-    <label>Acceleration<select name="acceleration">${Object.entries(ACCELERATION).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
-    <label>Accelerated share <span class="muted">(% of unvested, if acceleration applies)</span><input name="accelPct" type="number" min="1" max="100" value="100"></label>
-    <label>Double-trigger window <span class="muted">(months after a sale)</span><input name="doubleTriggerWindowMonths" type="number" min="0" value="12"></label>
-    <label>Protection before a sale <span class="muted">(months)</span><input name="preWindowMonths" type="number" min="0" value="3"></label>
-    <label class="check"><input type="checkbox" name="accelIfNotAssumed"> Fully vests if the buyer doesn't take over the award</label>
-    <label>Expiry date <span class="muted">(optional; warrants and short-term awards)</span><input name="expiresOn" type="date"></label>
-    <label>SARs are paid in<select name="settleIn"><option value="cash">Cash</option><option value="shares">Shares (net of the base price)</option></select></label>
-    <label class="check"><input type="checkbox" name="noVesting"> Fully vested at grant (no vesting schedule)</label>
-    <label>Override reason <span class="muted">(only if the price is below the fair market value in effect on the grant date, or none is in effect; saved on the grant)</span><input name="fmvOverride" autocomplete="off" placeholder="Leave blank unless the check blocks the grant"></label>
-    <p class="muted">${(() => { const f = fmvAt(data, today()); return f ? `Fair market value in effect today: <b>${price(f.value)}</b> (${esc(fmvTypeLabel(f))}${f.valid ? '' : '; out of date, see <a href="#/valuation">Valuation</a>'}).` : 'No fair market value is recorded yet: <a href="#/valuation">prepare an estimate</a> or record an appraiser\'s value.'; })()} Options and SARs can't be granted below it without a typed reason.</p>
-    <button class="btn primary">Grant</button></form><p class="error" id="formerr"></p>
-    <p class="muted">RSUs turn into shares when you settle vested units. RSAs are issued as shares straight away and unvested shares can be bought back. SARs pay the gain over the base price. Warrants can go to anyone, don't need a plan and can expire. Manage all of them on <a href="#/manage">Manage equity</a>.</p></details>
+  ${grantCard(context)}
   <section class="card">${grantTable([...st.grants, ...st.phantoms])}</section>
   ${vestingTemplateCard()}`;
 }
@@ -1789,8 +1763,8 @@ function settings() {
     <label>Major investor min. shares (0 = every holder)<input name="majorInvestorMin" type="number" min="0" value="0"></label>
     <button class="btn primary">Add class</button></form></details></section>
   <section class="card"><h2>Equity plans</h2><table><thead><tr><th>Plan</th><th class="r">Reserved</th><th class="r">Granted</th><th class="r">Returned</th><th class="r">Available</th></tr></thead><tbody>
-  ${st.pools.map(p => `<tr><td>${esc(p.name)}</td><td class="r">${num(p.reservedTotal)}</td><td class="r">${num(p.granted)}</td><td class="r">${num(p.returned)}</td><td class="r">${num(p.available)}</td></tr>`).join('')}</tbody></table>
-  ${protectiveNote(st, ['pool'])}<form class="grid-form" data-form="poolinc"><label>Plan<select name="poolId">${data.pools.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><label>Add shares to reserve<input name="shares" type="number" min="1" required></label><label>Board approval date<input name="date" type="date" value="${today()}"></label><button class="btn">Increase reserve</button></form></section>
+  ${st.pools.map(p => `<tr><td><a href="#/plan/${esc(p.id)}">${esc(p.name)}</a></td><td class="r">${num(p.reservedTotal)}</td><td class="r">${num(p.granted)}</td><td class="r">${num(p.returned)}</td><td class="r">${num(p.available)}</td></tr>`).join('')}</tbody></table>
+  ${protectiveNote(st, ['pool'])}<form class="grid-form" data-form="poolinc"><label>Plan<select name="poolId">${data.pools.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><label>Add shares to reserve<input name="shares" type="number" min="1" required></label><label>Board approval date<input name="date" type="date" value="${today()}"></label><button class="btn">Increase reserve</button></form><p><a href="#/plan/new">Add an equity plan</a></p></section>
   <section class="card"><h2>Data</h2><div class="row"><button class="btn" data-act="export">Export all data (JSON)</button><button class="btn" data-act="export-sensitive" title="The default export leaves the tax ID out">Export including tax ID</button><label class="btn">Import JSON<input type="file" accept="application/json" data-import hidden></label><button class="btn danger" data-act="reset">Delete company data</button></div></section>`;
 }
 
@@ -2051,7 +2025,7 @@ function keepFocus(fn) {
 }
 
 // What the confirmation toast says after a form is saved; anything not listed says "Saved."
-const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
+const SAVED = { issue: 'Shares issued.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
 const QUIET_FORMS = new Set(['sm-add', 'setup-parse']);
 app.addEventListener('submit', async (ev) => {
   const f = ev.target; const kind = f.dataset.form; if (!kind) return;
@@ -2149,24 +2123,6 @@ app.addEventListener('submit', async (ev) => {
       if (issued + reserved + +d.shares > authorizedNow(cls)) return err(`Not enough authorized ${cls.name}: ${num(authorizedNow(cls) - issued - reserved)} left after the plan reserve.`);
       if (+d.vestMonths > 0 && (+d.vestCliff || 0) > +d.vestMonths) return err('The cliff cannot be longer than the vesting period.');
       addTx({ type: 'issue', date: d.date, holderId: d.holderId, classId: d.classId, shares: +d.shares, price: +d.price, ...(+d.vestMonths > 0 ? { vesting: { months: +d.vestMonths, cliff: +d.vestCliff || 0, ...accelFromForm(d) } } : {}) }); break;
-    }
-    case 'grant': {
-      if (!d.holderId) return err('Choose a stakeholder.');
-      const type = d.awardType || 'ISO';
-      const st = deriveState(data, '9999-12-31'); const p = d.poolId ? st.pools.find(x => x.id === d.poolId) : null;
-      if (type !== 'WARRANT' && !p) return err('Choose the plan this award comes from.');
-      if (p && +d.shares > p.available) return err(`Only ${num(p.available)} are available in ${p.name}.`);
-      if (['ISO', 'NSO', 'SAR'].includes(type) && !(+d.strike > 0)) return err('Enter the exercise or base price.');
-      const full = !!d.noVesting;
-      if (!full && !(+d.months >= 1)) return err('Vesting must last at least one month, or tick "Fully vested at grant".');
-      if (d.expiresOn && d.expiresOn <= d.date) return err('The expiry date must be after the grant date.');
-      const tpl = vestingTemplates(data).find(x => x.id === d.vestingTemplateId);
-      const fmvCheck = checkGrantStrike(data, { date: d.date, strike: +d.strike || 0, awardType: type, overrideReason: d.fmvOverride });
-      if (!fmvCheck.ok) { app.querySelector('[name="fmvOverride"]')?.focus(); return err(fmvCheck.message); }
-      addTx({ type: 'grant', date: d.date, label: d.label, holderId: d.holderId, poolId: d.poolId || '', ...(type === 'WARRANT' ? { classId: d.classId } : {}), awardType: type, optionType: type, shares: +d.shares, strike: +d.strike || 0,
-        vestStart: d.vestStart || d.date, months: full ? 0 : +d.months, cliffMonths: full ? 0 : +d.cliffMonths || 0, every: +d.every || 1, acceleration: d.acceleration || 'none', ...(d.acceleration && d.acceleration !== 'none' ? { accelPct: +d.accelPct || 100, doubleTriggerWindowMonths: d.doubleTriggerWindowMonths === '' ? 12 : +d.doubleTriggerWindowMonths, preWindowMonths: d.preWindowMonths === '' ? 3 : +d.preWindowMonths } : {}), ...(d.accelIfNotAssumed ? { accelIfNotAssumed: true } : {}), ...(tpl ? { vestingTemplateId: tpl.id } : {}),
-        ...(d.expiresOn ? { expiresOn: d.expiresOn } : {}), ...(type === 'SAR' ? { settleIn: d.settleIn || 'cash' } : {}),
-        ...(fmvCheck.override ? { fmvOverride: { ...fmvCheck.override, by: user.email, at: new Date().toISOString() } } : {}) }); break;
     }
     case 'exercise': {
       const g = deriveState(data, d.date).grants.find(x => x.id === f.dataset.id);

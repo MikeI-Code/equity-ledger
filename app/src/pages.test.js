@@ -48,6 +48,8 @@ const PAGES = [
   'manage?tab=givenup',
   'departure',
   'equity-events',
+  'plan/new',
+  'plan/missing',
   'equity-events?tab=convert',
   'equity-events?tab=reprice',
   'safes',
@@ -120,6 +122,7 @@ function recordPages(data) {
   return [
     ...data.stakeholders.map((holder) => 'stakeholder/' + holder.id),
     ...grants.map((grant) => 'grant/' + grant.id),
+    ...data.pools.map((pool) => 'plan/' + pool.id),
     ...data.stakeholders.map((holder) => 'departure?holder=' + holder.id),
     'ledger?sel=' + data.ledger[0].id,
     'stakeholders?sel=' + data.stakeholders[0].id,

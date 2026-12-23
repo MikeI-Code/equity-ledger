@@ -7,6 +7,8 @@ import { departureFeature } from './departurePages.js';
 import { documentFeature } from './documentPages.js';
 import { equityEventFeature } from './equityEventPages.js';
 import { governanceFeature } from './governancePages.js';
+import { grantFeature } from './grantPages.js';
+import { planFeature } from './planPages.js';
 import { reportFeature } from './reportPages.js';
 import { scenarioFeature } from './scenarioPages.js';
 import { statementsFeature } from './statementPages.js';
@@ -25,5 +27,7 @@ export function appFeatures(context) {
     reportFeature(context),
     departureFeature(context),
     equityEventFeature(context),
+    planFeature(context),
+    grantFeature(context),
   ];
 }
