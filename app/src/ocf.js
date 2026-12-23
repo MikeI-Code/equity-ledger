@@ -4,7 +4,7 @@
 import { deriveState, vestedShares } from './model.js';
 import {
   lapseTransactions, exerciseWindows, eventTransactions, asIssued, refusalTransactions, securityEntries,
-  cancelledByDeparture, departedGrants, exerciseComment, compensationOf,
+  cancelledByDeparture, departedGrants, exerciseComment, compensationOf, repurchaseTransactions,
 } from './ocfEvents.js';
 import { effectiveLedger } from './corrections.js';
 
@@ -122,6 +122,10 @@ export function toOCF(data, { asOf } = {}) {
       case 'safe_convert': {
         const res = effectiveLedger(data).find(x => x.type === 'issue' && x.source === 'SAFE conversion' && x.date === e.date && x.shares === e.shares);
         tx.push({ object_type: 'TX_CONVERTIBLE_CONVERSION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.safeId), resulting_security_ids: res ? [SEC_ID(res.id)] : [] });
+        break;
+      }
+      case 'repurchase': {
+        tx.push(...repurchaseTransactions(e, { certs: certById, repurchases: st.repurchases }, currency));
         break;
       }
       case 'split': case 'reprice': case 'convert_class': case 'cash_out': case 'anti_dilution':

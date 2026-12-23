@@ -317,6 +317,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
   for (const t of tx) {
     if (t.object_type === 'TX_STOCK_TRANSFER' || EXERCISE.has(t.object_type)) { claim(t.resulting_security_ids, t, 'result'); if (t.balance_security_id) claim([t.balance_security_id], t, 'balance'); }
     else if (t.object_type === 'TX_STOCK_CONVERSION') { claim(t.resulting_security_ids, t, 'result'); if (t.balance_security_id) claim([t.balance_security_id], t, 'balance'); }
+    else if (t.object_type === 'TX_STOCK_REPURCHASE' && t.balance_security_id) claim([t.balance_security_id], t, 'balance');
   }
   const convResult = new Set(); for (const t of tx) if (t.object_type === 'TX_CONVERTIBLE_CONVERSION') for (const id of arr(t.resulting_security_ids)) convResult.add(id);
   const ordered = [...tx].map((t, i) => ({ t, i, d: normDate(t.date) })).sort((a, b) => ((a.d || '9') < (b.d || '9') ? -1 : (a.d || '9') > (b.d || '9') ? 1 : rank(a.t.object_type) - rank(b.t.object_type) || a.i - b.i)).map(x => x.t);
@@ -458,12 +459,15 @@ export function ocfToLedger(input, { existing = null } = {}) {
       entries.push({ id: mint(t.id), type: 'cancel_cert', date, certId: sec.entryId, ...(t.reason_text ? { note: t.reason_text } : {}), origin: origin(t) }); secs.delete(t.security_id); ok(t); continue;
     }
     if (T === 'TX_STOCK_REPURCHASE') {
-      if (!sec || sec.kind !== 'cert') { gone(); continue; }
+      // what the holder keeps is described by its own issuance, which goes the way the repurchase does
+      const kept = (okFlag) => { if (t.balance_security_id) settle(t.balance_security_id, okFlag, `balance of ${t.id}, which was skipped`); };
+      if (!sec || sec.kind !== 'cert') { gone(); kept(false); continue; }
       const q = posInt(t.quantity), px = monetary(t.price);
-      if (!sec.restricted) { skip(t, 'the ledger can only repurchase unvested restricted stock, and this certificate has no vesting'); continue; }
-      if (!(q > 0) || q > sec.shares || !(px >= 0)) { skip(t, 'quantity or price is invalid'); continue; }
+      if (!sec.restricted) { skip(t, 'the ledger can only repurchase unvested restricted stock, and this certificate has no vesting'); kept(false); continue; }
+      if (!(q > 0) || q > sec.shares || !(px >= 0)) { skip(t, 'quantity or price is invalid'); kept(false); continue; }
       entries.push({ id: mint(t.id), type: 'repurchase', date, certId: sec.entryId, shares: q, price: px, ...note(t), origin: origin(t) });
       if (q < sec.shares) { const nid = t.balance_security_id; if (nid) { secs.set(nid, { ...sec, entryId: entries[entries.length - 1].id + '_r', shares: sec.shares - q }); } warn(`Repurchase ${t.id} leaves a balance; later transactions on it are only imported if the balance security id is given.`); }
+      kept(q < sec.shares);
       secs.delete(t.security_id); ok(t); continue;
     }
     if (GRANT_CANCEL.has(T)) {

@@ -30,4 +30,6 @@ already recorded. It does not convert them.
   notes are recorded in the reporting currency only.
 - Spreadsheet, OCF and assistant imports cannot carry a currency record.
 - The valuation (409A) screens and their report are written for US dollars and keep the dollar sign.
+- Locked expense report figures are not converted either: changing the reporting currency relabels them too.
+- CSV and Excel downloads hold plain numbers in the reporting currency, without naming it.
 - The app gives no accounting advice on gains or losses from exchange rates.

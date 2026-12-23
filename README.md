@@ -102,6 +102,9 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
 - **Data:** reports (including award offers and exercise payments), a report builder, CSV export, and Open Cap Table Format (OCF) export and import
   (a `.ocf.zip` or loose JSON, previewed and reconciled before anything is saved; see [IMPORT.md](IMPORT.md)). The OCF
   export is a draft, so validate it against the OCF schema before you rely on it.
+  The OCF export has no object for award offers or board approvals. A tender buyback is written as a stock
+  repurchase; importing such a file reports the repurchase as skipped, as the ledger can only import repurchases of
+  unvested restricted stock.
 - **Document import:** upload a PDF or image (an EIN letter, certificate of incorporation, registered, resident or
   statutory agent notice, state annual report or statement of information, certificate of good standing, franchise tax
   notice, bylaws, board or stockholder consent, stock purchase agreement, 83(b) election, SAFE or signed FAST advisor agreement). The

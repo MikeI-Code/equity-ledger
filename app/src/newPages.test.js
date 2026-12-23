@@ -33,6 +33,16 @@ await app.submit({ form: 'fx-reporting' }, { currency: 'GBP' });
 assert.equal(app.data().company.currency, 'GBP');
 assert.match(show('rounds'), /£/);
 assert.doesNotMatch(show('rounds'), /\$\d/);
+const report = {
+  name: 'FY26', standard: 'asc718', from: '2026-01-01', to: '2026-12-31', periodMonths: '12', volatility: '50',
+  riskFree: '4', dividendYield: '0', forfeitureRate: '0',
+};
+assert.match(show('expense'), /data-form="ex-new"/);
+await app.submit({ form: 'ex-new' }, report);
+const [made] = app.data().expenseReports || [];
+assert.ok(made, `an expense report is made: ${html().slice(-600)}`);
+assert.match(show(`expense/${made.id}`), /£\d/);
+assert.doesNotMatch(html(), /\$\d/);
 reset(structuredClone(before));
 
 // ---------- tender offers ----------

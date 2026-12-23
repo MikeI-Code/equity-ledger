@@ -145,6 +145,31 @@ export function fromComments(comments) {
 export const asIssued = (/** @type {Record<string, any>} */ c) => (c.issued?.id === c.id ? c.issued : c);
 
 /**
+ * A buyback by the company (a repurchase of unvested stock, or a tender offer), with what the holder keeps.
+ * @param {Record<string, any>} e the repurchase entry
+ * @param {{ certs: Record<string, any>, repurchases: Record<string, any>[] }} held
+ * @param {string} currency the company's reporting currency
+ * @returns {Record<string, unknown>[]} [] when the repurchase did not take effect
+ */
+export function repurchaseTransactions(e, { certs, repurchases }, currency) {
+  const done = repurchases.find((r) => r.id === e.id);
+  if (!done) return [];
+  const kept = certs[e.id + '_r'];
+  const out = [{
+    object_type: 'TX_STOCK_REPURCHASE', id: 'tx_' + e.id, date: e.date, security_id: 'sec_' + e.certId,
+    quantity: String(done.shares), price: { amount: String(done.price), currency },
+    ...(kept ? { balance_security_id: 'sec_' + kept.id } : {}),
+  }];
+  if (!kept) return out;
+  return [...out, {
+    object_type: 'TX_STOCK_ISSUANCE', id: `tx_${e.id}_bal`, date: e.date, security_id: 'sec_' + kept.id,
+    custom_id: kept.label, stakeholder_id: kept.holderId, stock_class_id: kept.classId,
+    share_price: { amount: String(asIssued(kept).price ?? 0), currency }, quantity: String(asIssued(kept).shares),
+    security_law_exemptions: [], stock_legend_ids: [], comments: ['Balance after repurchase'],
+  }];
+}
+
+/**
  * The OCF transactions for a split, a class conversion or a repricing; [] for any other entry.
  * @param {Record<string, any>} e ledger entry
  * @param {{ certs: Record<string, any>, classes: { id: string, issuePrice?: number }[] }} held the certificates by id

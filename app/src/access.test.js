@@ -11,6 +11,7 @@ import { handleAccount } from '../api/_lib/accounts.js';
 import { handlePortal, _resetLimiter } from '../api/_lib/portal.js';
 import { handleSign } from '../api/_lib/bridge.js';
 import { handleMcp } from '../api/_lib/mcp.js';
+import { handleApi } from '../api/_lib/publicApi.js';
 import { decryptJson, loadKeys } from '../api/_lib/accounts/datakey.js';
 import { parseRole } from './accessModel.js';
 import { deriveState } from './model.js';
@@ -532,3 +533,71 @@ check(sent[0].sql.includes('role_id=EXCLUDED.role_id') && sent[0].args.includes(
 check((await pg.getMembership('u', co))?.roleId === 'role_1', 'and reads it back');
 await pg.putInvite({ key: 'k', id: 'i', companyId: co, email: 'a@example.test', role: 'custom', roleId: 'role_1' });
 check(JSON.parse(sent.at(-1)?.args[5]).roleId === 'role_1', 'an invitation keeps it');
+
+// ---------- the routes added by the other areas: refused to a custom role, and really there ----------
+const memberId = await userId('member@example.test');
+await owner.call('POST', base + '/roles', { name: 'Again', departments: ['Engineering'],
+  permissions: departmentRole.permissions }).then((/** @type {any} */ made) => owner.call('PUT',
+  base + `/members/${memberId}/access`, { roleId: made.body.id }));
+check((await member.call('GET', base + '/access')).body.view.people?.length > 0, 'the member is limited again');
+const accountRoutes = /** @type {[string, string, any?][]} */ ([
+  ['GET', '/notices'], ['GET', '/notices/preview?kind=vesting'], ['POST', '/notices/test', {}],
+  ['PUT', '/notices/settings', {}], ['POST', '/notices/announcements', {}],
+  ['POST', '/notices/announcements/a/publish', {}], ['GET', '/notices/announcements/a/recipients'],
+  ['POST', '/notices/schedules', {}], ['DELETE', '/notices/schedules/s'], ['GET', '/notices/runs/r'],
+  ['GET', '/word-templates/wt/file'], ['GET', '/api-keys'], ['POST', '/api-keys', {}],
+]);
+for (const [method, path, body] of accountRoutes) {
+  r = await member.call(method, base + path, body);
+  check(r.status === 403, `${method} ${path} is forbidden (${r.status})`);
+  r = await owner.call(method, base + path, body);
+  check(r.status !== 403 && r.body.error?.message !== 'No such route.', `and is a route: ${method} ${path}`);
+}
+for (const [method, path, body] of /** @type {[string, string, any?][]} */ ([
+  ['GET', '/admin/offers'], ['POST', '/admin/offers/notify', {}], ['POST', '/admin/requests/x/confirm', {}],
+  ['POST', '/admin/requests/x/complete', {}], ['POST', '/admin/requests/x/reopen', {}],
+  ['POST', '/admin/requests/x/cancel', {}], ['GET', '/admin/tenders/to'], ['GET', '/admin/holder-settings'],
+  ['POST', '/admin/holder-settings', {}], ['GET', '/admin/holder-beneficiaries'],
+])) {
+  r = await member.portal(method, path, co, body);
+  check(r.status === 401 || r.status === 403, `portal ${method} ${path} is refused (${r.status})`);
+  r = await owner.portal(method, path, co, body);
+  check(![401, 403].includes(r.status) && r.body.error?.message !== 'No such route.',
+    `and is a route: ${method} ${path} (${r.status})`);
+}
+
+// ---------- API keys and assistant tokens ----------
+const record = ['canary bank account', 'canary pro forma', 'canary expense report', 'canary template',
+  'canary word document'];
+const everything = Object.fromEntries(['captable', 'people', 'awards', 'exercises', 'fundraising', 'reports',
+  'settings'].map((area) => [area, ['view']]));
+const apiPaths = ['/company', '/people', '/captable', '/awards', '/transactions', '/reports',
+  '/reports/captable-summary', '/reports/offer-acceptance', '/reports/exercise-payments'];
+for (const [label, access, hidden] of /** @type {[string, any, string[]][]} */ ([
+  ['a department key', { permissions: { captable: ['view'], people: ['view'], awards: ['view'],
+    exercises: ['view'], settings: ['view'] }, departments: ['Engineering'] }, SECRETS],
+  ['a whole-record key', { permissions: everything }, record],
+])) {
+  const made = await owner.call('POST', base + '/api-keys', { name: label, ...access });
+  check(made.status === 200, `${label} is made`);
+  let answered = 0;
+  let text = '';
+  for (const path of apiPaths) {
+    const res = await handleApi(new Request(ORIGIN + '/api/v1' + path, {
+      headers: { authorization: 'Bearer ' + made.body.key },
+    }), env, { store, now: NOW });
+    answered += res.status === 200 ? 1 : 0;
+    text += (await res.text()).toLowerCase();
+  }
+  check(answered >= 4 && text.includes('ada'), `${label} answers (${answered})`);
+  const found = hidden.filter((word) => text.includes(word));
+  check(!found.length, `${label} never sees ${found.join() || 'what it must not'}`);
+}
+r = await owner.call('POST', base + '/mcp-tokens', { name: 'desk', scope: 'read' });
+const deskToken = r.body.token;
+const tools = (await owner.mcp(deskToken, 'tools/list', {})).body.result.tools;
+let said = '';
+for (const { name } of tools) said += (await owner.mcp(deskToken, 'tools/call', { name, arguments: {} })).text;
+check(tools.length > 5 && said.toLowerCase().includes('ada example'), 'the assistant tools answer');
+const leaked = record.filter((word) => said.toLowerCase().includes(word));
+check(!leaked.length, `no tool gives out ${leaked.join() || 'bank details, templates or reports'}`);
