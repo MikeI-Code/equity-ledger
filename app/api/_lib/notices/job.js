@@ -58,8 +58,13 @@ const why = (/** @type {any} */ e) => e?.code || e?.name || 'error'; // never th
  * @param {string} today
  */
 function stageOfEvent(event, today) {
-  if (event.kind === 'offer.sent' || event.kind === 'offer.expired') return '';
+  // an offer can be extended and run out again, so its expiry date is part of what was said
+  if (event.kind === 'offer.sent' || event.kind === 'offer.expired') return String(event.data?.expiresOn || '');
   if (event.kind === 'offer.reminder') return `asked:${today}`;
+  // a payment that did not arrive is asked for, and reported, again
+  if (event.kind === 'exercise.payment_due' || event.kind === 'exercise.payment_reported') {
+    return `${event.kind}:${today}`;
+  }
   return event.kind;
 }
 
@@ -244,10 +249,12 @@ export function startNotices(env = process.env, deps = {}) {
   };
   const unsubscribe = notify ? onEvent(async (ctx, event) => {
     const { accounts } = await stores();
-    if (!(await queueEvent({ accounts, now: ctx?.now }, event))) return;
+    // false says nothing will be sent (the kind is off), for the event list to tell the caller
+    if (!(await queueEvent({ accounts, now: ctx?.now }, event))) return false;
     clearTimeout(timer);
     timer = setTimeout(() => run(), kickMs);
     timer.unref?.();
+    return true;
   }) : () => {};
   return {
     run,

@@ -222,6 +222,13 @@ async function suite(makeStore, label) {
     same((await w.run('2027-03-23')).length, 1, 'and 2 days before');
     same((await w.run('2027-03-24')).length, 0, 'no more');
     same(subjects(await w.run('2027-03-26')), ['Your award offer from Acme Test Inc. expired'], 'expired');
+    // extended, it is offered and expires afresh
+    await w.addEntries([grant('g2', 'ada', {
+      offer: { status: 'offered', expiresOn: '2027-04-02' }, date: '2027-03-05', recorded: '2027-03-05T12:00:00Z',
+    })]);
+    await w.run('2027-03-27');
+    assert(subjects(await w.run('2027-04-03')).includes('Your award offer from Acme Test Inc. expired'),
+      'an extended offer that runs out again is announced again');
     await w.portal.del('accounts', w.holder.ada);
     await w.addEntries([grant('g5', 'ada', {
       offer: { status: 'offered', expiresOn: '2027-04-25' }, date: '2027-04-05', recorded: '2027-04-05T12:00:00Z',
@@ -352,6 +359,9 @@ async function suite(makeStore, label) {
     await emitEvent({ now: at('2027-03-02') }, { ...event, kind: 'exercise.payment_reported' });
     await job.run({ now: at('2027-03-02') });
     same(tos(take()), [w.users.admin.email, w.users.owner.email].sort(), 'payments reported go to the team');
+    await emitEvent({ now: at('2027-03-03') }, { ...event, kind: 'exercise.payment_reported' });
+    await job.run({ now: at('2027-03-03') });
+    same(take().length, 2, 'reported again after being asked for again: told again');
     await job.stop();
     await emitEvent({}, { ...event, subject: 'xr_3' });
     same((await noticeStore(w.accounts).list(w.id, 'event')).length, 0, 'stopped listening');

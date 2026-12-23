@@ -63,12 +63,12 @@ function offerItems(/** @type {Scan} */ scan) {
     const date = g.offer.expiresOn || '';
     const item = { holderId: g.holderId, subject: g.id, date };
     if (status === 'expired') {
-      return fresh(scan, 'offer', date) ? [{ ...item, mail: 'offerExpired', stage: '' }] : [];
+      return fresh(scan, 'offer', date) ? [{ ...item, mail: 'offerExpired', stage: date }] : [];
     }
     if (status !== 'offered') return [];
     const out = [];
     const since = settings.since.offer || today;
-    if (offeredOn(data, g.id) >= since) out.push({ ...item, mail: 'offerSent', stage: '' });
+    if (offeredOn(data, g.id) >= since) out.push({ ...item, mail: 'offerSent', stage: date });
     const days = date ? stageFor(settings.offerDays, daysUntil(today, date)) : 0;
     // not on top of the offer email on the same day
     if (days && offeredOn(data, g.id) < today) out.push({ ...item, mail: 'offerReminder', stage: `${date}:d${days}` });
