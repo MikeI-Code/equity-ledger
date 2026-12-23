@@ -60,11 +60,12 @@ export async function requestServer(data) {
     const { cookie } = await client.person().post('/login', { email: OWNER, password: 'a-long-password' });
     return client.person(cookie).post(`/companies/${COMPANY}${path}`, body);
   };
+  const clear = async () => asOwner('/clear', { ifMatch: (await saved()).version });
   const restore = async (/** @type {number} */ version) => (
     asOwner(`/versions/${version}/restore`, { ifMatch: (await saved()).version }));
   /** Empties the company, then saves a whole history into it. */
   const clearAndImport = async (/** @type {Row} */ next) => {
-    await asOwner('/clear', { ifMatch: (await saved()).version });
+    await clear();
     const { cookie } = await client.person().post('/login', { email: OWNER, password: 'a-long-password' });
     const { version } = await server.accounts.getData(COMPANY);
     return client.person(cookie).put(`/companies/${COMPANY}/data`, { data: next, version, importHistory: true }, {});
@@ -83,5 +84,5 @@ export async function requestServer(data) {
     return String(sent.json.request.id);
   };
   const row = async (/** @type {string} */ id) => /** @type {Row} */ (await server.store.get('requests', id));
-  return { ...server, data, saved, put, restore, clearAndImport, post, admin, decide, act, ask, row };
+  return { ...server, data, saved, put, restore, clear, clearAndImport, post, admin, decide, act, ask, row };
 }

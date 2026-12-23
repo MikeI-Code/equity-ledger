@@ -8,6 +8,8 @@ import { TOKEN, offerServer } from './testOfferServer.js';
 import { onEvent } from '../api/_lib/events.js';
 import { MemorySigningStore } from '../api/_lib/signing/store.js';
 import { recordCreated } from '../api/_lib/signing/service.js';
+import { encryptBytes, loadKeys } from '../api/_lib/accounts/datakey.js';
+import { docx, para } from './testDocx.js';
 
 const today = todayLocal();
 const later = addDays(today, 8);
@@ -19,6 +21,12 @@ before.drafts = [{
   rows: [{ holderId: 'ada', poolId: 'plan', shares: 10, strike: 4, optionType: 'ISO', vestStart: '2026-12-01',
     months: 48, cliffMonths: 12, every: 1 }],
 }];
+// a company template that is only read in the portal, so the admin's screens need no copy of the file
+before.wordTemplates = [{ id: 'wt_opt', name: 'Option agreement', purpose: 'option_agreement', versions: [{
+  id: 'wf_option_one', fileName: 'o.docx', size: 1, sha256: 'x', fields: [], at: '2026-01-01T00:00:00.000Z',
+  by: 'owner@example.test',
+}] }];
+const sentWith = { option_agreement: 'wf_option_one' };
 const RealFormData = FormData;
 const { app, show, html, ledger, accepted } = await bootAdmin(structuredClone(before));
 // the screen stand-in reads forms; a FormData built empty, as for an upload, is the real one
@@ -33,6 +41,11 @@ const heard = /** @type {string[]} */ ([]);
 onEvent((_, event) => heard.push(event.kind));
 const signing = /** @type {any} */ (new MemorySigningStore());
 const server = offerServer(app.data(), { env: { SIGNUDOC_URL: 'http://127.0.0.1:9', SIGNUDOC_API_KEY: 'k' }, signing });
+await server.accounts.insertWordFile({
+  id: 'wf_option_one', companyId: 'co_test', size: 1, createdAt: 1,
+  file: encryptBytes(loadKeys({ DATA_ENCRYPTION_KEY: 'ab'.repeat(32) }), 'co_test',
+    Buffer.from(docx(para('OPTION AGREEMENT'))), 'wordtpl:wf_option_one:file'),
+});
 /** @type {any[]} */
 const envelopes = [];
 /** Stands in for the signing bridge: keeps the envelope with the reference and signers the app sent. */
@@ -111,6 +124,7 @@ await settle();
 const offer = ledger().find((/** @type {any} */ e) => e.type === 'offer');
 assert.deepEqual([offer.grantId, offer.status, offer.expiresOn], [grant.id, 'offered', later]);
 assert.ok(heard.includes('offer.sent'));
+assert.deepEqual(offer.templates, sentWith, 'the offer keeps the versions it was made with');
 accepted(before);
 assert.match(show('offers'), /Awaiting acceptance/);
 
@@ -122,6 +136,8 @@ await app.submit({ form: 'offer-bulk' }, { ids: [grant.id], expiresOn: addDays(l
   { submitter: { value: 'extend' } });
 await settle();
 assert.equal(ledger().filter((/** @type {any} */ e) => e.type === 'offer').at(-1).expiresOn, addDays(later, 15));
+assert.equal(ledger().filter((/** @type {any} */ e) => e.type === 'offer').at(-1).templates, undefined,
+  'moving the last day sends nothing');
 accepted(before);
 
 // ---------- the holder's answer ----------
@@ -157,6 +173,7 @@ await app.click({ act: 'offer-notice', id: 'g1' });
 await settle();
 assert.equal(noticed().envelopeId, envelopes.at(-1).id, 'sending again moves the offer to the new notice');
 assert.equal(noticed().expiresOn, later);
+assert.deepEqual(noticed().templates, sentWith, 'sending again keeps the versions sent with it');
 accepted(before);
 
 server.save(app.data());

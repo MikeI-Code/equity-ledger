@@ -80,8 +80,8 @@ function differs(/** @type {Row} */ row, /** @type {Row} */ entry, /** @type {bo
   if (!row.confirmed) return entry.grantId !== row.grantId || (entry.shares ?? entry.units) !== row.shares;
   const signed = /** @type {Row} */ (ledgerEntry(row));
   if (SIGNED.some((k) => entry[k] !== signed[k]) || entry.payment?.amount !== signed.payment.amount) return true;
-  // a correction of a completed request's entry may move its date; the first record of it may not
-  return isNew && entry.date !== signed.date;
+  // a completed request's entry may have had its date put right; until then it is the day the money arrived
+  return isNew && row.status !== 'completed' && entry.date !== signed.date;
 }
 
 /** Why the terms the holder signed no longer hold on the day the money arrived, or ''. */
@@ -151,7 +151,8 @@ function answerProblem(/** @type {Save} */ save, /** @type {Row} */ row, /** @ty
     return { code: 'answer_mismatch', message: `${who} is not what this entry says. Record it from the offers page.`,
       entryId };
   }
-  const stale = !save.known.has(entryId) && row.response === 'accept'
+  // once recorded, the answer is history: what changes the award afterwards does not reopen it
+  const stale = !save.known.has(entryId) && row.status !== 'completed' && row.response === 'accept'
     && termsChangedSince(save.next, row.grantId, row.createdAt, row.answeredOn);
   return stale ? { code: 'terms_changed', entryId, message: `${who}: the terms changed after it was given. Reject it `
     + 'and offer the award again.' } : null;

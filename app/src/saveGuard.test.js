@@ -162,3 +162,53 @@ async function answered(response = 'accept') {
 }
 assert(COMPANY);
 console.log('saveGuard: ok');
+
+// what was recorded can be got back after the company was cleared, whatever was put right or changed since
+{
+  const { t, id, entry } = await confirmed();
+  assert.equal((await t.put(entry)).status, 200);
+  assert.equal((await t.act(id, 'complete')).status, 200);
+  assert.equal((await t.put(correct('c1', entry.id, { ...entry, date: '2026-12-22' }))).status, 200);
+  const full = { ...(await t.saved()).data };
+  const res = await t.clearAndImport(full);
+  assert.equal(res.status, 200, `a corrected date, imported again: ${JSON.stringify(res.body)}`);
+  const { version } = await t.saved();
+  await t.put(tx('more', 'pool', '2026-12-23', { poolId: 'plan', shares: 1 }));
+  await t.clear();
+  const back = await t.restore(version);
+  assert.equal(back.status, 200, `a corrected date, restored: ${JSON.stringify(back.body)}`);
+}
+{
+  const { t, entry } = await answered();
+  assert.equal((await t.put(entry)).status, 200);
+  await t.call('/admin/offers', { token: TOKEN });
+  t.clock.now += 1000;
+  assert.equal((await t.put(reprice)).status, 200);
+  const { version } = await t.saved();
+  await t.put(tx('more', 'pool', '2026-12-23', { poolId: 'plan', shares: 1 }));
+  await t.clear();
+  const back = await t.restore(version);
+  assert.equal(back.status, 200, `a recorded acceptance, then a repricing: ${JSON.stringify(back.body)}`);
+}
+
+// a request for the whole award records, paid in cash or out of the shares, and by someone since merged
+for (const choice of [{}, { method: 'net' }, { merged: true }]) {
+  const { merged, ...how } = /** @type {{ merged?: boolean, method?: string }} */ (choice);
+  const option = grantOf('g1', 'ada', 100, { awardType: 'NSO', optionType: 'NSO' });
+  const data = requestCompany([option]);
+  Object.assign(data.exerciseSettings, { netAllowed: true });
+  const t = await requestServer(data);
+  const cookie = await ada(t);
+  const id = await t.ask(cookie, { grantId: 'g1', shares: 100, ...how });
+  assert.equal((await t.decide(id, { decision: 'approved' })).status, 200);
+  await t.post(`/requests/${id}/payment`, { reference: 'W1' }, cookie);
+  if (merged) {
+    const res = await t.put(tx('m', 'holder_merge', '2026-12-23', { fromId: 'ada', toId: 'bo', fromName: 'Ada Example' }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  }
+  const confirm = await t.act(id, 'confirm');
+  assert.equal(confirm.status, 200, `${JSON.stringify(choice)}: ${JSON.stringify(confirm.json)}`);
+  const res = await t.put(confirm.json.entry);
+  assert.equal(res.status, 200, `the whole award ${JSON.stringify(choice)}: ${JSON.stringify(res.body)}`);
+}
+console.log('saveGuard: recovery ok');
