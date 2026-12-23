@@ -34,14 +34,14 @@ const SECRETS = [
 ];
 
 // ---------- clients ----------
-function client(name) {
+function client(/** @type {string} */ name) {
   const c = /** @type {any} */ ({ name, cookie: '', seen: [] });
-  const headersFor = (method, extra) => ({
+  const headersFor = (/** @type {string} */ method, /** @type {object} */ extra) => ({
     ...(method === 'GET' ? {} : { 'content-type': 'application/json', origin: ORIGIN }),
     ...(c.cookie ? { cookie: 'account_session=' + c.cookie } : {}),
     ...extra,
   });
-  const keep = async (path, res) => {
+  const keep = async (/** @type {string} */ path, /** @type {Response} */ res) => {
     const text = await res.text();
     c.seen.push(path + ' ' + res.status + ' ' + JSON.stringify([...res.headers]) + ' ' + text);
     const session = res.headers.get('set-cookie')?.match(/^account_session=([^;]*)/)?.[1];
@@ -50,24 +50,27 @@ function client(name) {
     try { body = JSON.parse(text); } catch { /* not JSON */ }
     return { status: res.status, body: /** @type {any} */ (body), text };
   };
-  /** @param {any} [body] */
-  c.call = async (method, path, body, headers = {}) => {
+  c.call = async (/** @type {string} */ method, /** @type {string} */ path, /** @type {any} */ body = undefined,
+    headers = {}) => {
     const req = new Request(ORIGIN + '/api/account' + path, {
       method, headers: headersFor(method, headers),
-      body: method === 'GET' ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body ?? {}),
+      body: method === 'GET' ? undefined
+        : body instanceof Uint8Array ? /** @type {any} */ (body) : JSON.stringify(body ?? {}),
     });
     return keep(method + ' ' + path, await handleAccount(req, env, { store, now: NOW }));
   };
-  c.portal = async (method, path, companyId, body) => {
+  c.portal = async (/** @type {string} */ method, /** @type {string} */ path, /** @type {string} */ companyId,
+    /** @type {any} */ body = undefined) => {
     _resetLimiter();
     const req = new Request(ORIGIN + '/api/portal' + path, {
       method, headers: headersFor(method, { 'x-company-id': companyId }),
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
     });
-    const res = await handlePortal(req, env, { store: portalStore, accounts: store, now: NOW });
+    const res = await handlePortal(req, env, /** @type {any} */ ({ store: portalStore, accounts: store, now: NOW }));
     return keep('portal ' + method + ' ' + path, res);
   };
-  c.sign = async (method, path, companyId, body) => {
+  c.sign = async (/** @type {string} */ method, /** @type {string} */ path, /** @type {string} */ companyId,
+    /** @type {any} */ body = undefined) => {
     const req = new Request(ORIGIN + '/api/sign' + path, {
       method, headers: headersFor(method, { 'x-company-id': companyId }),
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
