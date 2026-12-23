@@ -84,6 +84,7 @@ await post('/signup', { name: 'Member Person', email: 'member@example.test', pas
 who = 'owner';
 
 const store = await import('./store.js');
+const { forgetDraft } = await import('./formKit.js');
 const { accessFeature, restrictedPage, rolesSection } = await import('./accessPages.js');
 let drawn = 0;
 /** @type {string[]} */
@@ -132,6 +133,34 @@ submit('access-invite', { email: 'member@example.test', roleId });
 await settle(() => rolesSection().includes('/#/invite/'));
 const token = /#\/invite\/([^"]+)"/.exec(rolesSection())?.[1];
 check(stale === 1, 'the member list is marked for reading again after an invitation');
+// a refused invitation or assignment keeps what was entered
+const kept = (/** @type {string} */ form) => {
+  const html2 = new RegExp(`data-form="${form}"[\\s\\S]*?</form>`).exec(rolesSection())?.[0] || '';
+  return { html: html2, chosen: [...html2.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]) };
+};
+const refused = async (/** @type {string} */ form, /** @type {object} */ fields) => {
+  forgetDraft(form); // so that the wait below is for this refusal and not the last one
+  submit(form, fields);
+  await settle(() => /data-formerr>[^<]/.test(kept(form).html));
+  return kept(form);
+};
+const again = await refused('access-invite', { email: 'owner@example.test', roleId });
+check(again.html.includes('value="owner@example.test"'), 'a refused invitation keeps the email address');
+check(again.chosen.join() === roleId, 'and the role chosen');
+const given = await refused('access-assign', { userId: 'nobody', roleId });
+check(given.chosen.join() === roleId, 'a refused assignment keeps the role chosen');
+const owner = /<option value="([^"]+)">owner@example\.test/.exec(given.html)?.[1] || '';
+const own = await refused('access-assign', { userId: owner, roleId });
+check(owner && own.chosen.join() === `${owner},${roleId}`, 'and the member chosen');
+const realFetch = globalThis.fetch;
+globalThis.fetch = /** @type {any} */ (async (/** @type {string} */ path, /** @type {any} */ init) => {
+  if (path.endsWith('/access-invites')) throw new TypeError('the network is down');
+  return realFetch(path, init);
+});
+const offline = await refused('access-invite', { email: 'late@example.test', roleId });
+check(offline.html.includes('value="late@example.test"') && offline.chosen.join() === roleId,
+  'a request that fails keeps what was entered');
+globalThis.fetch = realFetch;
 await feature.actions?.['access-delete'](/** @type {any} */ ({ dataset: { id: roleId } }), /** @type {any} */ ({}));
 check(!toasts.includes('Role deleted.') && /in role|another one first/.test(rolesSection()),
   'a role with an invitation out is not deleted, and the page says why');

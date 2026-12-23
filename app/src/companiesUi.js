@@ -2,6 +2,7 @@
 // import from this browser), invitation acceptance, sessions and password on the Security page, the save
 // status bar (saving / offline / changed elsewhere) and view-only mode. main.js renders the HTML these return
 // and calls installCompanyHandlers() once.
+import { READ_ACTIONS } from './readActions.js';
 import { rolesSection, refreshRoles } from './accessPages.js';
 import * as store from './store.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
@@ -146,8 +147,10 @@ export function switcherHtml() {
 }
 
 // ---------- view-only mode ----------
-// Forms that only navigate or filter stay usable; everything else is disabled. The server refuses writes anyway.
-const NAV_FORMS = new Set(['ctsearch', 'secsearch', 'rp-search', 'roundinput', 'exitinput', 'fmvinput', 'scn-compare', 'sm-add', 'sm-terms']);
+// Forms that only navigate, filter or work something out without recording it stay usable; everything else is
+// disabled. The server refuses writes anyway.
+const NAV_FORMS = new Set(['ctsearch', 'secsearch', 'rp-search', 'roundinput', 'exitinput', 'fmvinput', 'scn-compare', 'sm-add', 'sm-terms',
+  'word-make', 'doc-minutes', 'rp-opts', 'slip-exits', 'comp-input', 'val-inputs']);
 export function applyReadOnly(root) {
   if (store.canWrite()) return;
   const content = root.querySelector('.content'); if (!content) return;
@@ -156,7 +159,7 @@ export function applyReadOnly(root) {
     if (NAV_FORMS.has(f.dataset.form)) continue;
     for (const el of f.querySelectorAll('input, select, textarea, button')) el.disabled = true;
   }
-  for (const b of content.querySelectorAll('button[data-act], button[data-portal-act], button[data-sign-act]')) if (!['expand', 'expandall', 'csv', 'export', 'notice-csv', 'sm-tab', 'sm-custom', 'menu'].includes(b.dataset.act)) b.disabled = true;
+  for (const b of content.querySelectorAll('button[data-act], button[data-portal-act], button[data-sign-act]')) if (!READ_ACTIONS.has(b.dataset.act)) b.disabled = true;
 }
 
 // ---------- save status bar ----------

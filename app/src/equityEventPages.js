@@ -145,9 +145,9 @@ function splitFields(/** @type {PageContext} */ ctx) {
   const state = stateAt(ctx, ctx.today());
   const options = /** @type {[string, string][]} */ ([['all', 'Every class'],
     ...ctx.data.classes.map((c) => [c.id, `${c.name} only`])]);
-  const terms = state.classes.map((c) => input(key, `auth_${c.id}`, `${ctx.esc(c.name)}: authorized after`, {
+  const terms = state.classes.map((c) => input(key, `auth_${c.id}`, `${c.name}: authorized after`, {
     type: 'number', attrs: 'min="0" step="1"', hint: c.authorized == null ? '' : `now ${ctx.num(c.authorized)}`,
-  }) + input(key, `par_${c.id}`, `${ctx.esc(c.name)}: par after`, {
+  }) + input(key, `par_${c.id}`, `${c.name}: par after`, {
     type: 'number', attrs: 'min="0" step="any"', hint: c.par == null ? '' : `now ${sharePrice(c.par)}`,
   })).join('');
   return `${select(key, 'classId', 'Which shares', options, { value: 'all' })}

@@ -43,7 +43,12 @@ something new from it, add it to the context in `main.js` and to the type.
 After an `await` (a confirmation dialog, a request), read `ctx.data` again: the company data may have been
 reloaded in the meantime, and a variable taken before the wait would point at the old copy.
 
-Escape every value you put into HTML with `ctx.esc`. Money goes through `src/money.js`.
+A form handler that saves at once returns anything but `false`, and the app redraws and says "Saved." or the
+feature's `saved` words. One that returns a promise redraws and reports for itself; it resolves to `true` only when it
+saved and wants that confirmation (`settleSubmit` in `src/registry.js`).
+
+Escape every value you put into HTML with `ctx.esc`; the labels, hints and options of the `formKit.js` fields are
+plain text and are escaped there. Money goes through `src/money.js`.
 
 `src/pages.test.js` checks that every `data-act` and `data-form` on screen has a handler. It reads the source,
 so keep one entry per line, name the functions `on...` for actions and `save...` or `submit...` for forms, and

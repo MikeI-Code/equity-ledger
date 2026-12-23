@@ -53,7 +53,7 @@ import { buildCatalog, resolveItems } from './packageSources.js';
 import { valuationReportHtml } from './valuationReport.js';
 import { checkGrantStrike, valuationAlerts, fmvTypeLabel } from './valuation.js';
 import { multiplyMoney, sumMoney } from './money.js';
-import { createRegistry, liveContext } from './registry.js';
+import { createRegistry, liveContext, settleSubmit } from './registry.js';
 import { appFeatures } from './features.js';
 import { grantCard } from './grantPages.js';
 import { personCard, RELATIONSHIPS } from './personPages.js';
@@ -1423,7 +1423,7 @@ function txDetail(t) {
     case 'settle': return `${t.shares == null ? 'All vested units' : num(t.shares) + ' units'} of ${esc(data.ledger.find(x => x.id === t.grantId)?.label)} into shares`;
     case 'forfeit': return `${t.shares == null ? 'All units' : num(t.shares) + ' units'} of ${esc(data.ledger.find(x => x.id === t.grantId)?.label)} given up${t.reason ? ' (' + esc(t.reason) + ')' : ''}`;
     case 'repurchase': return `${t.shares == null ? 'All unvested shares' : num(t.shares) + ' shares'} bought back from ${data.ledger.find(x => x.id === t.certId)?.holderId ? holderName(data.ledger.find(x => x.id === t.certId).holderId) : 'the holder'}${t.price != null ? ' at ' + price(t.price) : ''}`;
-    case 'vesting_amend': { const r = t.restricted || (t.vesting ? { months: t.vesting.months, cliffMonths: t.vesting.cliff } : {}); const ac = [t, t.restricted, t.vesting].find(b => b && (b.acceleration || b.accel) !== undefined); const sched = r.months ? `${r.months} months${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}${r.vestStart ? ` from ${esc(r.vestStart)}` : ''}` : ''; return `${esc(holderName(data.ledger.find(x => x.id === t.certId)?.holderId))}: ${[sched, ac ? esc(describeAcceleration({ ...(t.vesting || {}), ...(t.restricted || {}), ...t })) : ''].filter(Boolean).join('; ')}`; }
+    case 'vesting_amend': { const r = t.restricted || (t.vesting ? { months: t.vesting.months, cliffMonths: t.vesting.cliff } : {}); const ac = [t, t.restricted, t.vesting].find(b => b && (b.acceleration || b.accel) !== undefined); const sched = r.months ? `${r.months} months${r.cliffMonths ? `, ${r.cliffMonths}-month cliff` : ''}${r.vestStart ? ` from ${esc(r.vestStart)}` : ''}` : ''; return `${holderName(data.ledger.find(x => x.id === t.certId)?.holderId)}: ${[sched, ac ? esc(describeAcceleration({ ...(t.vesting || {}), ...(t.restricted || {}), ...t })) : ''].filter(Boolean).join('; ')}`; }
     case 'safe_amend': return `${esc(data.ledger.find(x => x.id === t.safeId)?.label)}: cap ${t.cap ? money(t.cap) : 'none'}, discount ${pct(t.discount || 0, 0)}${t.fromSafeId ? ` (terms of ${esc(data.ledger.find(x => x.id === t.fromSafeId)?.label)})` : ''}`;
     case 'safe': return `${t.kind === 'note' ? 'Note ' + pct(t.rate || 0, 1) + ' interest: ' : ''}${money(t.amount)} from ${holderName(t.holderId)}${t.cap ? ', cap ' + money(t.cap) : ''}`;
     case 'safe_convert': return `${esc(data.ledger.find(x => x.id === t.safeId)?.label)} → ${num(t.shares)} shares`;
@@ -2054,7 +2054,10 @@ app.addEventListener('submit', async (ev) => {
   const err = (m) => { const e = f.closest('.overlay')?.querySelector('[data-formerr]') || app.querySelector('#formerr'); if (e) { e.textContent = m; e.scrollIntoView({ block: 'nearest' }); } else alert(m); };
   if (kind === 'val-inputs') return; // the valuation inputs recalculate as they change
   const submit = features.form(kind);
-  if (submit) { if (submit({ fields: d, form: f, error: err, event: ev }) !== false) formSaved(kind); return; }
+  if (submit) {
+    await settleSubmit(submit({ fields: d, form: f, error: err, event: ev }), () => formSaved(kind), err);
+    return;
+  }
   if (handlePackagesForm(kind, d, f, pkgCtx(), err)) return;
   if (handleValuationForm(kind, d, f, valCtx(), err)) return;
   switch (kind) {

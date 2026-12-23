@@ -64,7 +64,7 @@ function keyTable() {
 }
 
 function form() {
-  const boxes = AREA_IDS.map((id) => checkbox(KEY, 'area', esc(AREAS[id].label), { value: id })).join('');
+  const boxes = AREA_IDS.map((id) => checkbox(KEY, 'area', AREAS[id].label, { value: id })).join('');
   return `<form class="grid-form" data-form="api-key">
     ${input(KEY, 'name', 'Name', { attrs: 'required maxlength="80"', hint: 'the system it is for' })}
     <fieldset><legend>May read</legend>${boxes}
