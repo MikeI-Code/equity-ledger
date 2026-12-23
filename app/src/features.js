@@ -2,6 +2,7 @@
 // Every feature module of the app. Add a feature by writing its module and listing it here; main.js stays as it is.
 // The order matters where one navigation entry is placed after another.
 
+import { complianceFeature } from './compliancePages.js';
 import { governanceFeature } from './governancePages.js';
 import { reportFeature } from './reportPages.js';
 import { scenarioFeature } from './scenarioPages.js';
@@ -12,5 +13,11 @@ import { statementsFeature } from './statementPages.js';
  * @returns {import('./registry.js').Feature[]}
  */
 export function appFeatures(context) {
-  return [statementsFeature(context), governanceFeature(context), scenarioFeature(context), reportFeature(context)];
+  return [
+    statementsFeature(context),
+    complianceFeature(context),
+    governanceFeature(context),
+    scenarioFeature(context),
+    reportFeature(context),
+  ];
 }

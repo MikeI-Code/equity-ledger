@@ -42,6 +42,7 @@ import { multiplyMoney, roundPrice, sumMoney } from './money.js';
 import { createRegistry, liveContext } from './registry.js';
 import { appFeatures } from './features.js';
 import { consentSetup } from './governancePages.js';
+import { comp } from './compliancePages.js';
 
 const app = document.getElementById('app');
 installUi();
@@ -96,7 +97,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, ...features.pages() };
+  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, valuation, settings, security, how, safemodel, documents, templates, template: templateView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, ...features.pages() };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -205,7 +206,7 @@ const NAV_GROUPS = [
   ['Equity', [['issue', 'Issue equity'], ['waiting', 'Equity in waiting'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Deal room']]],
   ['Modeling', [['safemodel', 'Model SAFEs'], ['sale', 'Sale & acceleration'], ['valuation', 'Valuation']]],
-  ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
+  ['Governance', [['decisions', 'Decisions'], ['board', 'Board of directors']]],
   ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['portal', 'Holder portal']]],
   ['Company', [['entity', 'Company profile'], ['settings', 'Share classes & plans'], ['setup', 'Company setup'], ['companies', 'Companies'], ['security', 'Security'], ['how', 'How it works']]],
 ];
@@ -1607,56 +1608,6 @@ function safemodel() {
   <p class="muted">Each SAFE converts at the lower of its cap price and the round price less its discount. The pool is topped up before the round so it reaches the target after it. Nothing here is saved; record a SAFE on the SAFEs page once it's signed.</p>`;
 }
 
-// Compliance & tax: 409A records, stock-based compensation expense, the ISO $100K rule,
-// Form 3921 data for ISO exercises, and a QSBS holding-period estimate.
-const comp = { volatility: 60, riskFree: 4, year: new Date().getFullYear() - 1, grossAssets: 0, cCorp: true, totalAssets: 0 };
-function compliance() {
-  const st = deriveState(data, ui.asOf);
-  const fmvs = [...(data.fmvs || [])].sort((a, b) => b.date.localeCompare(a.date));
-  const cur = fmvAt(data, ui.asOf);
-  const sbc = sbcExpense(data, st, { volatility: comp.volatility / 100, riskFree: comp.riskFree / 100 });
-  const iso = isoSplit(data, st);
-  const f3921 = form3921(data, comp.year);
-  const q = qsbsStatus(data, st, { grossAssets: comp.grossAssets, cCorp: comp.cCorp });
-  const status = !cur ? '<span class="tag warn">No 409A on record</span>' : cur.valid ? `<span class="tag issued">Current until ${cur.expires}</span>` : `<span class="tag bad">${cur.roundAfter ? 'Out of date: priced round on ' + cur.roundAfter : 'Expired ' + cur.expires}</span>`;
-  return `<div class="head"><h1>Compliance &amp; tax</h1>${asOfBar()}</div>
-  <section class="card"><h2>Common stock fair market value</h2>
-    <div class="kpis">${kpi('Current value per common share', cur ? price(cur.value) : '—')}${kpi('Valuation date', cur ? cur.date : '—')}${kpi('What it is', cur ? fmvTypeLabel(cur) : '—')}</div><p>${status}</p>
-    <p class="muted">Options must be granted at or above the fair market value in effect on the grant date, and the grant form blocks a lower price unless a reason is typed. A value is treated as current for 12 months (from the report date for an independent appraisal), or until a priced round closes. Only a value recorded as an independent appraisal is a 409A valuation; the <a href="#/valuation">Valuation workbench</a> prepares draft estimates, not 409A valuations.</p>
-    <form class="grid-form" data-form="fmv-add"><label>Valuation date<input name="date" type="date" value="${today()}" required></label><label>Value per common share<input name="value" type="number" min="0" step="0.0001" required></label><label>What kind of value is this?<select name="type" required><option value="">Choose…</option>${Object.entries(FMV_TYPES).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label><label>Appraiser <span class="muted">(independent appraisal)</span><input name="appraiser"></label><label>Report date <span class="muted">(independent appraisal)</span><input name="reportDate" type="date"></label><label>Note<input name="source" placeholder="e.g. board resolution of 2026-12-10"></label><button class="btn primary">Record value</button></form><p class="error" id="formerr"></p>
-    ${fmvs.length ? `<h2>Valuation history</h2><div class="scroll"><table><thead><tr><th>Date</th><th class="r">Value</th><th class="r">Change</th><th class="r">Last preferred price</th><th class="r">Common / preferred</th><th>What it is</th><th>Current until</th><th class="r">Grants priced on it</th><th></th></tr></thead><tbody>${fmvHistory(data, ui.asOf).reverse().map(f => `<tr><td>${f.date}${f.current ? ' <span class="tag issued">current</span>' : ''}</td><td class="r">${price(f.value)}</td><td class="r">${f.change == null ? '—' : `<span class="${f.change < 0 ? 'neg' : 'pos'}">${f.change >= 0 ? '+' : ''}${pct(f.change, 1)}</span>`}</td><td class="r">${f.prefPrice ? price(f.prefPrice) : '—'}</td><td class="r">${f.ratio == null ? '—' : pct(f.ratio, 1)}</td><td>${f.type === 'independent' ? `<span class="tag issued">409A independent appraisal</span><br><small class="muted">${esc(fmvDetail(f).replace(/; current for.*/, ''))}</small>` : esc(fmvTypeLabel(f))}${f.type ? '' : `<br><small class="muted">${esc(f.source || '')}</small>`}</td><td>${f.until}${f.endedBy ? ` <small class="muted">(${f.endedBy})</small>` : ''}</td><td class="r">${f.grants ? `${f.grants} (${num(f.grantShares)} options)${f.below ? ` <span class="tag bad">${f.below} below value</span>` : ''}${f.staleGrants ? ` <span class="tag warn">${f.staleGrants} while out of date</span>` : ''}` : '—'}</td><td><button class="btn ghost small" data-act="fmv-del" data-id="${f.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>
-    <p class="muted">Common / preferred compares the 409A value with the price investors last paid for preferred shares. Common is usually worth less because preferred has a liquidation preference and other rights; the ratio typically rises toward 100% as a company nears an exit.</p>` : ''}
-    <p class="muted">Need a fresh estimate? Use the <a href="#/valuation">Valuation workbench</a> to prepare a draft estimate and a data package for an independent appraiser.</p></section>
-  <section class="card"><h2>Stock-based compensation expense</h2>
-    <form class="grid-form" data-form="comp-input"><label>Expected volatility %<input name="volatility" type="number" min="1" max="200" value="${comp.volatility}"></label><label>Risk-free rate %<input name="riskFree" type="number" min="0" max="20" step="0.1" value="${comp.riskFree}"></label></form>
-    <p class="muted">Each grant is valued at grant with Black-Scholes (stock price = 409A value at grant, expected term = (vesting years + 10) / 2), then expensed evenly over its vesting months. Expense stops at termination and unvested expense is reversed.</p>
-    <div class="grid2"><div class="scroll"><table><thead><tr><th>Year</th><th class="r">Expense</th></tr></thead><tbody>${sbc.byYear.map(r => `<tr><td>${r.year}</td><td class="r">${money(r.amount, 0)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">No grants.</td></tr>'}</tbody></table></div>
-    <div class="scroll"><table><thead><tr><th>Grant</th><th class="r">Fair value / option</th><th class="r">Total fair value</th><th class="r">Expensed so far</th><th class="r">Still to expense</th></tr></thead><tbody>${sbc.grants.map(g => `<tr><td>${esc(g.label)} (${holderName(g.holderId)})${g.fmvMissing ? ' <span class="muted">· no 409A, used exercise price</span>' : ''}</td><td class="r">${price(g.perOption)}</td><td class="r">${money(g.fairValue, 0)}</td><td class="r">${money(g.recognised, 0)}</td><td class="r">${money(g.remaining, 0)}</td></tr>`).join('')}</tbody></table></div></div></section>
-  <section class="card scroll"><h2>ISO $100K rule</h2><p class="muted">Incentive stock options that first become exercisable for one person in one calendar year count as ISOs only up to $100,000 of value at grant, oldest grants first. The rest are treated as non-qualified options.</p>
-    <table><thead><tr><th>Grant</th><th class="r">Value per share at grant</th><th class="r">ISO shares</th><th class="r">Treated as NSO</th></tr></thead><tbody>${iso.map(r => `<tr><td>${esc(r.label)} (${holderName(r.holderId)})</td><td class="r">${price(r.valuePerShare)}</td><td class="r">${num(r.isoShares)}</td><td class="r">${num(r.nsoShares)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No ISO grants.</td></tr>'}</tbody></table></section>
-  <section class="card scroll"><h2>Form 3921 data</h2>
-    <form class="row" data-form="comp-input"><label class="asof">Tax year <input name="year" type="number" min="2000" max="2100" value="${comp.year}"></label></form>
-    <p class="muted">One record per ISO exercise in the year, with what the form asks for. Employees must receive theirs by January 31.</p>
-    <table><thead><tr><th>Employee</th><th>Grant</th><th>Grant date</th><th>Exercise date</th><th class="r">Exercise price</th><th class="r">409A value on exercise</th><th class="r">Shares</th></tr></thead><tbody>${f3921.map(r => `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.grantDate}</td><td>${r.exerciseDate}</td><td class="r">${price(r.exercisePrice)}</td><td class="r">${r.fmvOnExercise == null ? 'Missing' : price(r.fmvOnExercise)}</td><td class="r">${num(r.shares)}</td></tr>`).join('') || `<tr><td colspan="7" class="muted">No ISO exercises in ${comp.year}.</td></tr>`}</tbody></table></section>
-  <section class="card scroll"><h2>QSBS tax break (estimate)</h2>
-    <form class="grid-form" data-form="comp-input"><label>Company gross assets when shares were issued<input name="grossAssets" type="number" min="0" value="${comp.grossAssets}"></label><label class="check"><input type="checkbox" name="cCorp" ${comp.cCorp ? 'checked' : ''}> Company is a US C corporation</label></form>
-    <p class="muted">Shares bought directly from the company can exclude gains from tax after a holding period: for shares issued after July 4, 2025, 50% after 3 years, 75% after 4 and 100% after 5 (up to $15M or 10× cost); earlier shares need 5 years (up to $10M or 10× cost). The active-business test isn't checked here. This is an estimate, not tax advice.</p>
-    <table><thead><tr><th>Certificate</th><th>Holder</th><th>Issued</th><th class="r">Years held</th><th class="r">Gain excluded now</th><th>Full exclusion from</th><th class="r">Exclusion cap</th></tr></thead><tbody>${q.map(r => `<tr><td>${esc(r.label)}</td><td>${holderName(r.holderId)}</td><td>${r.date}</td><td class="r">${r.years.toFixed(1)}</td><td class="r">${r.companyOk ? pct(r.pctExcluded, 0) : 'Not eligible'}</td><td>${r.fullDate}</td><td class="r">${money(r.cap, 0)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No certificates.</td></tr>'}</tbody></table></section>
-  ${(() => {
-    const r7 = rule701(data, st, { totalAssets: comp.totalAssets }); const dft = delawareFranchiseTax(data, st, { grossAssets: comp.totalAssets });
-    return `<section class="card"><h2>Company figures for the checks below</h2><form class="grid-form" data-form="comp-input"><label>Total gross assets (latest balance sheet)<input name="totalAssets" type="number" min="0" value="${comp.totalAssets}"></label></form></section>
-    <section class="card"><h2>Rule 701 limit on employee equity</h2>
-    <p class="muted">Private companies can offer equity to employees, advisors and consultants without registering under Rule 701 if what is sold in any 12 months stays under the largest of $1 million, 15% of total assets, or 15% of the outstanding shares of the class. Options count at their total exercise price on the grant date. Above $10 million in 12 months, recipients must get financial statements and risk disclosures.</p>
-    <div class="kpis">${kpi(`Granted since ${r7.since}`, money(r7.sold))}${kpi('Dollar limit', money(r7.dollarLimit))}${kpi('Shares granted', num(r7.shares))}${kpi('15% of outstanding common', num(r7.shareLimit))}</div>
-    <p><span class="tag ${r7.withinLimit ? 'issued' : 'bad'}">${r7.withinLimit ? 'Within the Rule 701 limit' : 'Over the Rule 701 limit: talk to counsel'}</span> ${r7.disclosureNeeded ? '<span class="tag warn">Extra disclosure required (over $10M)</span>' : ''}</p></section>
-    <section class="card"><h2>Delaware franchise tax (estimate)</h2>
-    <p class="muted">Delaware's bill uses the authorized-shares method by default, which grows with every authorized share. Filing with the assumed-par-value method uses gross assets and issued shares instead and is usually far lower. Both are capped at $200,000; the annual report fee is $${dft.reportFee}. ${/delaware/i.test(data.company.state || '') ? '' : 'Your company is not marked as a Delaware corporation in settings.'}</p>
-    <div class="kpis">${kpi('Authorized shares', num(dft.authorized))}${kpi('Issued shares', num(dft.issued))}${kpi('Authorized-shares method', money(dft.byShares))}${kpi('Assumed-par-value method', dft.byPar == null ? 'Enter gross assets' : money(dft.byPar))}${kpi('Lower amount due', money(dft.due))}</div>
-    ${dft.assumedPar != null ? `<p class="muted">Assumed par = gross assets ÷ issued shares = ${price(dft.assumedPar)}; assumed par value capital ${money(dft.capital)} → $400 per $1 million or part.</p>` : ''}
-    <p class="muted">Due March 1 each year with the annual report. See <a href="#/deadlines">Deadlines</a>.</p></section>`;
-  })()}`;
-}
-
 // Documents: printable certificates, grant notices, board consents, SAFE summaries, Form 3921
 // statements and corporate records, all generated from the ledger; plus saved agreements.
 const docState = { minutesYear: new Date().getFullYear() };
@@ -1841,21 +1792,6 @@ function rightsView() {
     <p class="muted">Unsent reports also appear on <a href="#/deadlines">Deadlines</a>. Write and share the update itself on <a href="#/updates">Investor updates</a>.</p>` : `<p class="muted">${prefs.some(c => c.infoRights) ? 'No reports are due yet: the calendar starts when shares of a class with information rights are first issued.' : 'Turn on information rights for a preferred class to build the reporting calendar.'}</p>`}</section>`;
 }
 
-function deadlinesView() {
-  const st = deriveState(data, ui.asOf);
-  const list = [...deadlines(data, st, { from: ui.asOf, months: 12 }), ...valuationAlerts(data, st, { asOf: ui.asOf }).filter(a => a.kind.startsWith('material') && a.date).map(a => ({ date: a.date, title: 'Material event since the last recorded value', detail: a.text, link: 'valuation', kind: 'tax', overdue: a.date < ui.asOf }))].sort((x, y) => x.date.localeCompare(y.date));
-  const KIND = { filing: 'Filing', tax: 'Tax', finance: 'Financing', people: 'People', investor: 'Investors', task: 'Your task' };
-  const mine = [...(data.tasks || [])].sort((a, b) => a.date.localeCompare(b.date));
-  return `<div class="head"><h1>Deadlines</h1>${asOfBar()}</div>
-  <p class="muted">Worked out from your records for the 12 months after the "as of" date (and the 60 days before it): state annual reports and franchise tax, SEC Form D after each first sale, Form 3921 for ISO exercises, 409A renewals, note maturities, cliffs, exercise windows after someone leaves, and option expirations.</p>
-  <div class="kpis">${kpi('Overdue', list.filter(d => d.overdue).length)}${kpi('Next 30 days', list.filter(d => !d.overdue && d.date <= addMonths(ui.asOf, 1)).length)}${kpi('Next 12 months', list.filter(d => !d.overdue).length)}</div>
-  <section class="card scroll"><table><thead><tr><th>Due</th><th>Type</th><th>What</th><th></th></tr></thead><tbody>
-  ${list.map(d => `<tr class="${d.overdue ? '' : ''}"><td>${d.date}${d.overdue ? ' <span class="tag overdue">Overdue</span>' : ''}</td><td>${KIND[d.kind] || d.kind}</td><td><b>${esc(d.title)}</b><br><span class="muted">${esc(d.detail)}</span></td><td><a href="#/${d.link}">Open</a></td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nothing due in this window.</td></tr>'}
-  </tbody></table></section>
-  <section class="card"><h2>Your reminders</h2><form class="grid-form" data-form="task-add"><label>What<input name="title" required placeholder="e.g. Annual stockholder meeting"></label><label>Due<input name="date" type="date" value="${today()}" required></label><button class="btn primary">Add reminder</button></form>
-  ${mine.length ? `<ul class="issues">${mine.map(t => `<li>${t.date} · ${t.done ? `<s>${esc(t.title)}</s>` : esc(t.title)} <button class="btn small" data-act="task-done" data-id="${t.id}">${t.done ? 'Reopen' : 'Done'}</button> <button class="btn ghost small" data-act="task-del" data-id="${t.id}">Remove</button></li>`).join('')}</ul>` : ''}</section>`;
-}
-
 // The valuation workbench lives in valuationUi.js; this gives it the page's helpers.
 function valCtx() {
   return { data, user, asOf: ui.asOf, today, asOfBar, save, render: () => render(), toast, sure, openModal: (o) => openModal({ root: app, ...o }), closeOverlays, showHtml, downloadBytes };
@@ -2010,7 +1946,6 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'board-del') { if (await sure('Remove this seat?')) { data.board.seats = data.board.seats.filter(s => s.id !== b.dataset.id); save(); render(); } }
   else if (act === 'board-sync') { consentSetup(context, 'board').participants = [...new Set((data.board?.seats || []).map(s => s.directorId).filter(Boolean))]; save(); render(); }
   else if (act === 'info-unsend') { if (data.company.infoSent) { delete data.company.infoSent[b.dataset.id]; save(); render(); } }
-  else if (act === 'fmv-del') { if (await sure('Remove this 409A value?')) { data.fmvs = (data.fmvs || []).filter(f => f.id !== b.dataset.id); save(); render(); } }
   else if (act.startsWith('dr-')) {
     const s = drafts().find(x => x.id === b.dataset.id); if (!s) return;
     const touch = () => { s.updated = new Date().toISOString(); save(); render(); };
@@ -2021,13 +1956,11 @@ app.addEventListener('click', async (ev) => {
   }
   else if (act === 'sh-csv') downloadRows(...STAKEHOLDER_CSV());
   else if (act === 'ledger-csv') downloadRows(...LEDGER_CSV());
-  else if (act === 'f3921-csv') downloadRows(`form3921-${comp.year}.csv`, ['Employee', 'Employee address', 'Grant', 'Grant date', 'Exercise date', 'Exercise price', 'FMV on exercise', 'Shares'], form3921(data, comp.year).map(r => { const h = data.stakeholders.find(s => s.id === r.holderId); return [h?.name, h?.address, r.grantLabel, r.grantDate, r.exerciseDate, r.exercisePrice, r.fmvOnExercise ?? '', r.shares]; }));
   else if (act === 'sh-merge') mergeInto(b.dataset.keep, b.dataset.drop);
   else if (act === 'sh-invite') { const s = data.stakeholders.find(x => x.id === b.dataset.id); if (s) { s.invitedOn = today(); save(); render(); } }
   else if (act === 'sh-del') { if (!stakeholderRefs(data, b.dataset.id) && await sure('Delete this stakeholder?')) { data.stakeholders = data.stakeholders.filter(s => s.id !== b.dataset.id); save(); go('stakeholders'); } }
   else if (act === 'doc') openDoc(b.dataset.kind, b.dataset.id);
   else if (act === 'doc-del') { if (await sure('Delete this document?')) { data.documents = (data.documents || []).filter(d => d.id !== b.dataset.id); save(); render(); } }
-  else if (act === 'task-done') { const t = (data.tasks || []).find(x => x.id === b.dataset.id); if (t) { t.done = !t.done; save(); render(); } }
   else if (act === 'fill-doc') openFillFromDocument({ ai: user && data ? docCtx().ai : null, companyState: data?.company?.state || '' }, b.closest('form'), b.dataset.kind === 'agent' ? 'agent' : 'company');
   else if (act === 'copy-val') { navigator.clipboard?.writeText(b.dataset.v); toast('Copied to the clipboard.'); }
   else if (act === 'mfn-apply') {
@@ -2074,7 +2007,6 @@ app.addEventListener('click', async (ev) => {
     o.status = next; o[next + 'On'] = today(); save(); render();
   }
   else if (act === 'filing-del') { data.company.filings = (data.company.filings || []).filter(x => x.id !== b.dataset.id); save(); render(); }
-  else if (act === 'task-del') { data.tasks = (data.tasks || []).filter(x => x.id !== b.dataset.id); save(); render(); }
   else if (act === 'delview') { data.savedViews = (data.savedViews || []).filter(v => v.id !== b.dataset.id); save(); render(); }
   else if (act === 'setup-discard') { setupUi.parsed = null; render(); }
   else if (act === 'setup-apply') {
@@ -2115,11 +2047,6 @@ app.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-sm-holder]')) { ui.safeModel.holderId = ev.target.value; render(); }
   if (ev.target.matches('[data-sm-existing]')) { ui.safeModel.terms.includeSafes = ev.target.checked; render(); }
   if (ev.target.closest('form')?.dataset.form === 'sm-terms') { const d = Object.fromEntries(new FormData(ev.target.closest('form'))); Object.assign(ui.safeModel.terms, { investment: +d.investment, preMoney: +d.preMoney, targetPoolPct: +d.targetPoolPct }); ui.safeModel.custom = true; keepFocus(render); }
-  if (ev.target.closest('form')?.dataset.form === 'comp-input') {
-    const t = ev.target;
-    if (t.name === 'cCorp') comp.cCorp = t.checked; else if (t.name in comp) comp[t.name] = +t.value;
-    keepFocus(render);
-  }
   if (ev.target.matches('[data-vt-pick]')) {
     const t = vestingTemplates(data).find(x => x.id === ev.target.value); const f = ev.target.closest('form');
     if (t) { const a = applyVestingTemplate(t); f.querySelector('[name="months"]').value = a.months; f.querySelector('[name="cliffMonths"]').value = a.cliffMonths; f.querySelector('[name="every"]').value = a.every; f.querySelector('[name="acceleration"]').value = a.acceleration; }
@@ -2156,7 +2083,7 @@ function keepFocus(fn) {
 }
 
 // What the confirmation toast says after a form is saved; anything not listed says "Saved."
-const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', terminate: 'Termination recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', 'task-add': 'Reminder added.', 'fmv-add': 'Value recorded.', saveview: 'View saved.' };
+const SAVED = { issue: 'Shares issued.', grant: 'Award granted.', transfer: 'Transfer recorded.', exercise: 'Exercise recorded.', settle: 'Units settled.', forfeit: 'Award given up.', repurchase: 'Repurchase recorded.', 'vest-amend': 'Vesting terms recorded.', 'cert-terminate': 'Departure recorded.', safe: 'Recorded.', stakeholder: 'Stakeholder added.', 'setup-holder': 'Shareholder added.', poolinc: 'Reserve increased.', coc: 'Sale recorded.', terminate: 'Termination recorded.', 'dr-row': 'Row added.', 'dr-issue': 'Issued to the ledger.', room: 'Data room created.', 'fr-offer': 'SAFE created.', saveview: 'View saved.' };
 const QUIET_FORMS = new Set(['sm-add', 'setup-parse']);
 app.addEventListener('submit', async (ev) => {
   const f = ev.target; const kind = f.dataset.form; if (!kind) return;
@@ -2256,7 +2183,6 @@ app.addEventListener('submit', async (ev) => {
     case 'entity': Object.assign(data.company, { name: d.name.trim(), entityType: d.entityType, state: d.state.trim(), fileNumber: d.fileNumber.trim(), incorporated: d.incorporated, ein: d.ein.trim(), representative: d.representative.trim(), phone: d.phone.trim(), address: d.address.trim() }); save(); go('entity'); return;
     case 'agent': data.company.agent = { name: d.name.trim(), address: d.address.trim(), through: d.through || '' }; save(); go('entity'); return;
     case 'filing': { const fl = data.company.filings || (data.company.filings = []); const y = +d.year; const i = fl.findIndex(x => +x.year === y); const rec = { id: i >= 0 ? fl[i].id : uid('fil'), year: y, filedOn: d.filedOn, amount: +d.amount || 0 }; if (i >= 0) fl[i] = rec; else fl.push(rec); fl.sort((x, z) => x.year - z.year); save(); break; }
-    case 'task-add':(data.tasks || (data.tasks = [])).push({ id: uid('task'), title: d.title.trim(), date: d.date, done: false }); save(); break;
     case 'issue': {
       if (!d.holderId) return err('Choose a stakeholder.');
       const st = deriveState(data, '9999-12-31'); const cls = data.classes.find(c => c.id === d.classId);
@@ -2359,8 +2285,6 @@ app.addEventListener('submit', async (ev) => {
       addTx({ type: 'safe', kind: note ? 'note' : 'safe', date: d.date, holderId: d.holderId, amount: +d.amount, cap: +d.cap || 0, discount: (+d.discount || 0) / 100, rate: note ? (+d.rate || 0) / 100 : 0, maturity: note ? d.maturity || '' : '', label: prefix + n, proRata: !!d.proRata, mfn: !!d.mfn });
       break;
     }
-    case 'comp-input': return;
-    case 'fmv-add': try { recordFmv(data, { type: d.type, value: d.value, date: d.date, appraiser: d.appraiser, reportDate: d.reportDate, note: d.source, id: uid('fmv'), by: user.email, recordedAt: new Date().toISOString() }); } catch (e) { return err(e.message); } save(); break;
     case 'wait-save': {
       const p = { holderId: d.holderId, form: d.form === 'shares' ? 'shares' : 'options', shares: +d.shares, agreedOn: d.agreedOn, waitMonths: +d.waitMonths, months: +d.months, cliffMonths: +d.cliffMonths, every: 1, agreement: (d.agreement || '').trim(), note: (d.note || '').trim() };
       if (p.form === 'shares') p.classId = d.classId; else p.poolId = d.poolId;
