@@ -2,7 +2,7 @@
 // Pure functions only (no DOM), so they can be tested on their own.
 
 import { normalizeOcrText } from './ocrText.js';
-import { effectiveLedger, META_TYPES } from './corrections.js';
+import { effectiveLedger, mergedName, META_TYPES } from './corrections.js';
 export const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 10);
 
 export function monthsBetween(a, b) {
@@ -961,7 +961,9 @@ export function qsbsStatus(data, state, { grossAssets = 0, cCorp = true } = {}) 
 // ---------- Stakeholder management ----------
 // Which ledger entries name a stakeholder (as holder, buyer or SAFE holder).
 export function stakeholderRefs(data, id) {
-  return effectiveLedger(data).filter(t => t.holderId === id || t.toHolderId === id).length
+  // Voided entries still name their holder in the history, so they count; a merged record's entries have moved.
+  const entries = mergedName(data, id) ? effectiveLedger(data) : [...new Set([...effectiveLedger(data), ...data.ledger])];
+  return entries.filter(t => t.holderId === id || t.toHolderId === id).length
     + (data.drafts || []).reduce((a, s) => a + s.rows.filter(r => r.holderId === id).length, 0)
     + (data.promised || []).filter(p => p.holderId === id).length;
 }

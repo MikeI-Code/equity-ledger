@@ -11,13 +11,17 @@ static files (no API), it falls back to the old browser-only mode (localStorage)
 | --- | --- |
 | `app/api/_lib/accounts.js` | HTTP routes `handleAccount(Request, env)`, cookie, CSRF check. |
 | `app/api/_lib/accounts/service.js` | Sign-up/in, lockout, TOTP, sessions, companies, roles, invites, versions, audit. |
+| `app/api/_lib/accounts/ledgerWrites.js` | The only code that overwrites company data: checked save, restore, clear. |
+| `app/src/ledgerCheck.js`, `app/src/ledgerRules.js` | What a save may add to the ledger; shared by browser and server. |
+| `app/src/corrections.js`, `app/src/correctionsUi.js` | Correction and stakeholder merge entries: replay and screens. |
+| `app/src/rebase.js` | "Keep my version" after a conflict: my new entries on top of theirs. |
 | `app/api/_lib/accounts/store.js` | `MemoryAccountStore`, `JsonFileAccountStore` (dev), `PgAccountStore`. |
 | `app/api/_lib/accounts/mcp.js`, `app/api/_lib/mcp.js` | AI assistant access: tokens, pending imports, `POST /api/mcp`. See [MCP.md](MCP.md). |
 | `app/api/_lib/accounts/datakey.js` | AES-256-GCM encryption of company data, key loading and rotation. |
 | `app/api/account/[...path].js` | Vercel function. |
 | `app/server/migrations/002_accounts.sql`, `003_portal_company.sql` | Postgres schema. |
 | `app/src/store.js`, `app/src/companiesUi.js` | Client: server mode, company switcher, Companies page, save status bar. |
-| `app/src/accounts.test.js` | Tests (part of `npm test`). |
+| `app/src/accounts.test.js`, `app/src/ledger*.test.js`, `app/src/corrections.test.js` | Tests (part of `npm test`). |
 
 ## Environment variables
 
@@ -40,8 +44,10 @@ No session: `GET /config`, `POST /signup`, `POST /login` (-> `{needsCode, ticket
 Signed in: `GET /me`, `POST /password {current, password}`, `POST /2fa/start|enable|disable`,
 `GET /sessions`, `POST /sessions/:id/revoke`, `POST /invites/accept {token}`,
 `GET|POST /companies`, `PATCH|DELETE /companies/:id`, `GET /companies/:id/data`,
-`PUT /companies/:id/data` (header `If-Match: "<version>"`; 409 `version_conflict` with the server's `version`),
-`GET /companies/:id/versions`, `POST /companies/:id/versions/:v/restore`, `GET /companies/:id/audit`,
+`PUT /companies/:id/data` (header `If-Match: "<version>"`; 409 `version_conflict` with the server's `version`;
+422 `ledger_rejected` with `problems: [{code, message, entryId}]`),
+`GET /companies/:id/versions`, `POST /companies/:id/versions/:v/restore` (owner),
+`POST /companies/:id/clear {ifMatch}` (owner), `GET /companies/:id/audit`,
 `GET /companies/:id/members`, `POST /companies/:id/invites {email, role}`, `DELETE /companies/:id/invites/:inviteId`,
 `PATCH|DELETE /companies/:id/members/:userId`.
 
@@ -53,7 +59,7 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
 
 - **Isolation.** Every company route looks up the membership server-side; non-members get 404 (same as a missing id),
   so ids cannot be probed. Roles: viewer = read only; admin = edit data, rename, invite/manage admins and viewers;
-  owner = all, including delete and owner changes. The last owner cannot leave or be demoted.
+  owner = all, including restore, clear, delete and owner changes. The last owner cannot leave or be demoted.
 - **Passwords** scrypt (shared with the portal), 10+ characters. Unknown emails take the same time and answer.
   5 wrong passwords or codes lock the account for 15 minutes (stored, so it holds across processes); a per-IP limiter
   sits in front.
@@ -65,8 +71,21 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
 - **Encryption at rest**: company data is AES-256-GCM with a random 12-byte IV per write and the company id as AAD
   (a row copied to another company will not decrypt; tampering fails the tag). Names, emails and roles are not encrypted.
 - **Concurrency**: writes are compare-and-set on `version`; the client shows "changed elsewhere" with Reload / Keep mine.
+- **The ledger is enforced by the server.** A save may only append entries: a saved entry that is missing, changed
+  or moved refuses the whole save. New entries must be of a known type with real dates, whole share counts and
+  references that exist, and the save must not introduce an over-issue, over-grant, over-exercise or over-transfer.
+  The check compares before and after, so faults already in stored data do not lock anyone out. It runs on the version
+  that the compare-and-set then writes. Mistakes are fixed with a `correction` entry (replace or void, with a reason);
+  merging stakeholders adds a `holder_merge` entry. To add an entry type, add it to `ledgerRules.js` and teach
+  `deriveState` about it: a server that does not know a type refuses it, so deploy server and app together.
+- **Creating a company** from imported data checks only that entries are readable (known type, real date). Old files
+  with broken rules still import and show in the health checks.
+- **Restore and clear** are the only ways entries leave the current version. Both are owner-only, audited
+  (`data.restored` with the restored version, `data.cleared`), and cannot be requested through a normal save.
+- **Not verified by the server**: the `by` and `recorded` fields inside an entry come from the client. The audit log
+  records the signed-in user for each version.
 - **History and audit**: the last 20 versions are kept for restore. `audit_log` records who did what and when (sign-ins,
-  data version numbers, member changes) and never contains company data.
+  data version numbers, member changes, and refused saves as rule codes only) and never contains company data.
 
 ## Key rotation
 

@@ -38,6 +38,7 @@ assert(holding(voided, 'ada') === 100, 'a voided entry no longer counts');
 assert(voided.ledger.length === 4 && voided.ledger[1].shares === 200,
   'the original stays in the stored ledger');
 assert(isVoided(voided, 'b') && !isVoided(voided, 'a'), 'the voided entry is marked');
+assert(stakeholderRefs(add(base, fix('v', 'c', 'void')), 'bo') === 1, 'history keeps a voided holder from being deleted');
 assert(labels(voided) === 'a=CS-1,c=CS-3', 'voiding a certificate does not renumber the later ones');
 
 const changed = add(base, fix('r', 'b',
