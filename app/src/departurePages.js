@@ -5,8 +5,8 @@ import { deriveState, TERMINATION_REASONS } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { planDeparture, reverseDeparture } from './departure.js';
 import {
-  checkbox, forgetDrafts, formValues, input, previewedValues, previewThenRecord, problemBox, record, refuse, select,
-  text,
+  checkbox, forgetDrafts, formValues, input, once, previewedValues, previewThenRecord, problemBox, record, refuse,
+  select, text,
 } from './formKit.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
@@ -19,10 +19,14 @@ const reasonWords = (/** @type {string} */ reason) => (
 
 /** People who still serve for an award or for restricted shares. */
 function serving(/** @type {PageContext} */ ctx) {
-  const state = deriveState(ctx.data, '9999-12-31');
+  const state = deriveState(ctx.data, ctx.today());
+  // a departure dated ahead counts as recorded; what is still held is read today, as awards expire later
+  const ever = deriveState(ctx.data, '9999-12-31');
+  const gone = new Set([...ever.grants, ...ever.phantoms].filter((g) => g.terminatedOn).map((g) => g.id));
+  const left = new Set(ever.certs.filter((c) => c.restricted?.terminatedOn).map((c) => c.id));
   const ids = new Set([
-    ...[...state.grants, ...state.phantoms].filter((g) => !g.terminatedOn && g.outstanding > 0).map((g) => g.holderId),
-    ...state.certs.filter((c) => c.restricted && !c.restricted.terminatedOn).map((c) => c.holderId),
+    ...[...state.grants, ...state.phantoms].filter((g) => !gone.has(g.id) && g.outstanding > 0).map((g) => g.holderId),
+    ...state.certs.filter((c) => c.restricted && !left.has(c.id)).map((c) => c.holderId),
   ]);
   return ctx.data.stakeholders.filter((s) => ids.has(s.id));
 }
@@ -156,7 +160,7 @@ function saveReversal(/** @type {PageContext} */ ctx, /** @type {Submission} */ 
   const key = 'departure-reverse:' + id;
   const why = text(formValues(submission.form), 'why');
   if (!why) return refuse(ctx, submission, key, ['Say why the departure is being reversed.']);
-  void confirmReversal(ctx, submission, key, { id, why });
+  void once(key, () => confirmReversal(ctx, submission, key, { id, why }));
   return false;
 }
 

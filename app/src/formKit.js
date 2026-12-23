@@ -6,6 +6,26 @@
 /** @typedef {import('./registry.js').Submission} Submission */
 /** @typedef {Record<string, string | string[]>} Values */
 /** @typedef {{ values: Values, problems: string[], preview: string }} Draft */
+/** @typedef {(data: import('./types.js').CompanyData) => void} Undo */
+
+/** Forms whose save has not finished: pressing again must not record a second time. */
+const running = new Set();
+export const isBusy = (/** @type {string} */ key) => running.has(key);
+
+/**
+ * Runs a save unless one for the same form is still going.
+ * @param {string} key
+ * @param {() => Promise<unknown>} task
+ */
+export async function once(key, task) {
+  if (running.has(key)) return;
+  running.add(key);
+  try {
+    await task();
+  } finally {
+    running.delete(key);
+  }
+}
 
 /** @type {Map<string, Draft>} */
 const drafts = new Map();
@@ -125,7 +145,8 @@ export function refuse(ctx, submission, key, problems) {
  * Makes a change to the open company and saves it. When the save is turned down the change is taken back, so that
  * nothing unsaved stays on screen looking recorded.
  * @param {PageContext} ctx
- * @param {(data: import('./types.js').CompanyData) => () => void} change makes the change, returns how to undo it
+ * @param {(data: import('./types.js').CompanyData) => Undo} change makes the change, returns how to undo it. The
+ *   undo is given the company as it is by then: the app may have read its copy again while the server answered.
  * @returns {Promise<string[]>} why it was not saved; empty when it was
  */
 export async function commit(ctx, change) {
@@ -134,7 +155,7 @@ export async function commit(ctx, change) {
   await ctx.flush();
   const status = ctx.syncStatus();
   if (status.state !== 'refused' && status.state !== 'readonly') return [];
-  undo();
+  undo(ctx.data);
   ctx.save();
   const problems = /** @type {{ message: string }[]} */ (status.problems || []);
   return problems.length ? problems.map((p) => p.message) : [status.message];
@@ -146,10 +167,10 @@ export async function commit(ctx, change) {
  * @param {Record<string, unknown>[]} entries
  * @returns {Promise<string[]>} why they were not saved
  */
-export const commitEntries = (ctx, entries) => commit(ctx, (data) => {
-  data.ledger.push(.../** @type {any[]} */ (entries));
+export const commitEntries = (ctx, entries) => commit(ctx, (before) => {
+  before.ledger.push(.../** @type {any[]} */ (entries));
   const ids = new Set(entries.map((e) => e.id));
-  return () => {
+  return (data) => {
     for (let i = data.ledger.length - 1; i >= 0; i -= 1) {
       if (ids.has(data.ledger[i].id)) data.ledger.splice(i, 1);
     }
@@ -202,6 +223,7 @@ export function previewedValues(ctx, key) {
  * @returns {false}
  */
 export function previewThenRecord(ctx, submission, key, { build, question, done }) {
+  if (isBusy(key)) return false;
   const values = formValues(submission.form);
   const first = build(values);
   if (first.problems.length) return refuse(ctx, submission, key, first.problems);
@@ -210,12 +232,12 @@ export function previewThenRecord(ctx, submission, key, { build, question, done 
     ctx.render();
     return false;
   }
-  void (async () => {
+  void once(key, async () => {
     if (!await ctx.sure(question(values))) return;
     // built again: the company may have been reloaded while the question was open
     const { entries, problems } = build(values);
     if (problems.length) refuse(ctx, submission, key, problems);
     else await record(ctx, submission, key, entries, done);
-  })();
+  });
   return false;
 }

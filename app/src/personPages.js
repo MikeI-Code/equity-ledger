@@ -3,7 +3,8 @@
 import { uid } from './model.js';
 import { isExtra } from './fieldRules.js';
 import {
-  commit, draftOf, escapeHtml, forgetDraft, forgetDrafts, formValues, input, problemBox, refuse, select, text,
+  commit, draftOf, escapeHtml, forgetDraft, forgetDrafts, formValues, input, isBusy, once, problemBox, refuse, select,
+  text,
 } from './formKit.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
@@ -90,16 +91,17 @@ const put = (/** @type {any} */ data, /** @type {Row} */ person) => {
   const old = data.stakeholders[at];
   if (old) data.stakeholders[at] = person;
   else data.stakeholders.push(person);
-  return () => {
-    const now = data.stakeholders.findIndex((/** @type {Row} */ s) => s.id === person.id);
-    if (old) data.stakeholders[now] = old;
-    else data.stakeholders.splice(now, 1);
+  return (/** @type {any} */ current) => {
+    const now = current.stakeholders.findIndex((/** @type {Row} */ s) => s.id === person.id);
+    if (now >= 0 && old) current.stakeholders[now] = old;
+    else if (now >= 0) current.stakeholders.splice(now, 1);
   };
 };
 
 function savePerson(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
   const id = submission.form.dataset.id || '';
   const key = keyOf(id || 'new');
+  if (isBusy(key)) return false;
   const old = id ? ctx.data.stakeholders.find((s) => s.id === id) : { id: uid('sh') };
   if (!old) return false;
   const { person, problem } = personFrom(old, formValues(submission.form));
@@ -108,7 +110,8 @@ function savePerson(/** @type {PageContext} */ ctx, /** @type {Submission} */ su
   const saving = commit(ctx, (data) => put(data, person));
   forgetDraft(key);
   ctx.render();
-  void saving.then((refused) => {
+  void once(key, async () => {
+    const refused = await saving;
     if (refused.length) refuse(ctx, submission, key, refused);
     else ctx.toast(id ? 'Saved.' : 'Stakeholder added.');
   });

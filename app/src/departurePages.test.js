@@ -5,7 +5,7 @@ import { adminCompany, bootAdmin } from './testAdmin.js';
 import { deriveState } from './model.js';
 
 const before = adminCompany();
-const { app, show, html, ledger, accepted } = await bootAdmin(structuredClone(before));
+const { app, show, html, ledger, reset, accepted } = await bootAdmin(structuredClone(before));
 const outstanding = () => deriveState(app.data()).grants.find((g) => g.id === 'g1')?.outstanding;
 
 assert.match(show('departure'), /Person leaves/);
@@ -51,6 +51,14 @@ assert.equal(ledger().length, count + 2);
 assert.equal(ledger()[count + 1].action, 'void');
 assert.equal(outstanding(), kept, 'the award is back as it was');
 accepted(before);
+
+// options with an expiry date are still listed, and Manage equity leads to the forms of an award
+const dated = adminCompany();
+dated.ledger = dated.ledger.filter((/** @type {any} */ e) => e.id !== 'r1' && e.id !== 'pref');
+Object.assign(dated.ledger[1], { expiresOn: '2034-01-01' });
+reset(dated);
+assert.match(show('departure?holder=ada'), /data-form="departure"/);
+assert.match(show('manage'), /href="#\/grant\/g1">Net exercise<\/a>.*href="#\/grant\/g1">Cash out/s);
 
 console.log('pass  person leaves screen');
 process.exit(0);

@@ -6,7 +6,8 @@ import { effectiveLedger } from './corrections.js';
 import { checkSave } from './ledgerCheck.js';
 import { PLAN_AWARD_TYPES, planFieldProblem } from './fieldRules.js';
 import {
-  checkbox, commit, draftOf, forgetDraft, forgetDrafts, formValues, input, list, problemBox, refuse, select, text,
+  checkbox, commit, draftOf, forgetDraft, forgetDrafts, formValues, input, isBusy, list, once, problemBox, refuse,
+  select, text,
 } from './formKit.js';
 import { windowFields, windowFrom } from './windowFields.js';
 
@@ -73,22 +74,23 @@ const put = (/** @type {any} */ data, /** @type {Row} */ plan, /** @type {Row | 
   if (old) data.pools[at] = plan;
   else data.pools.push(plan);
   if (entry) data.ledger.push(entry);
-  return () => {
-    const now = data.pools.findIndex((/** @type {Row} */ p) => p.id === plan.id);
-    if (old) data.pools[now] = old;
-    else data.pools.splice(now, 1);
-    const added = data.ledger.findIndex((/** @type {Row} */ e) => e.id === entry?.id);
-    if (added >= 0) data.ledger.splice(added, 1);
+  return (/** @type {any} */ current) => {
+    const now = current.pools.findIndex((/** @type {Row} */ p) => p.id === plan.id);
+    if (now >= 0 && old) current.pools[now] = old;
+    else if (now >= 0) current.pools.splice(now, 1);
+    const added = current.ledger.findIndex((/** @type {Row} */ e) => e.id === entry?.id);
+    if (added >= 0) current.ledger.splice(added, 1);
   };
 };
 
 function savePlan(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
   const planId = submission.form.dataset.id || 'new';
   const key = keyOf(planId);
+  if (isBusy(key)) return false;
   const values = formValues(submission.form);
   const { plan, entry, problems } = planned(ctx, planId, values);
   if (problems.length || !plan) return refuse(ctx, submission, key, problems);
-  void (async () => {
+  void once(key, async () => {
     const refused = await commit(ctx, (data) => put(data, plan, entry));
     if (refused.length) {
       refuse(ctx, submission, key, refused);
@@ -98,7 +100,7 @@ function savePlan(/** @type {PageContext} */ ctx, /** @type {Submission} */ subm
     ctx.go('plan/' + plan.id);
     ctx.render();
     ctx.toast(entry ? 'Plan created.' : 'Plan saved.');
-  })();
+  });
   return false;
 }
 
@@ -154,7 +156,8 @@ function planView(/** @type {PageContext} */ ctx) {
   const kept = draftOf(keyOf(planId));
   return `<div class="head"><h1>${title}</h1></div>
     <p class="muted"><a href="#/settings">‹ Share classes &amp; plans</a>.
-    A new grant starts from these terms. Changing them does not change awards already made.</p>
+    New grants start from these terms. Awards already made keep their own; one without its own exercise window uses
+    the plan's if its holder leaves later.</p>
     ${found ? usage(ctx, plan) : ''}<section class="card">${planForm(ctx, plan, planId)}
     ${kept?.problems.length ? '<p class="muted">Nothing was saved.</p>' : ''}</section>`;
 }

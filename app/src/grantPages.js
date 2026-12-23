@@ -9,7 +9,7 @@ import { checkGrantStrike, fmvTypeLabel } from './valuation.js';
 import { CONDITION_KINDS } from './fieldRules.js';
 import { sharePrice } from './fmt.js';
 import {
-  checkbox, draftOf, escapeHtml, formValues, input, keepDraft, problemBox, record, refuse, select, text,
+  checkbox, draftOf, escapeHtml, formValues, input, isBusy, keepDraft, once, problemBox, record, refuse, select, text,
 } from './formKit.js';
 import { windowFields, windowFrom, windowValues } from './windowFields.js';
 import { AWARD_TYPE_WORDS } from './planPages.js';
@@ -268,9 +268,10 @@ function grantBuilt(/** @type {PageContext} */ ctx, /** @type {Values} */ values
 }
 
 function saveGrant(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
+  if (isBusy(KEY)) return false;
   const { entry, problems } = grantBuilt(ctx, formValues(submission.form));
   if (problems.length || !entry) return refuse(ctx, submission, KEY, problems);
-  void record(ctx, submission, KEY, [entry], 'Award granted.');
+  void once(KEY, () => record(ctx, submission, KEY, [entry], 'Award granted.'));
   return false;
 }
 

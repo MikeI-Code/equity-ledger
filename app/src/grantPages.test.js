@@ -2,6 +2,7 @@
 // node src/grantPages.test.js : the plan editor and the grant form that starts from a plan.
 import assert from 'node:assert/strict';
 import { adminCompany, bootAdmin } from './testAdmin.js';
+import { tx } from './testCompany.js';
 
 const before = adminCompany();
 const { app, show, html, ledger, reset, accepted } = await bootAdmin(structuredClone(before));
@@ -97,6 +98,15 @@ assert.match(page, /name="shares" type="number" value="77"/);
 assert.match(page, /name="window_default" type="text" value=""/);
 assert.match(page, /name="months" type="number" value="48"/);
 assert.doesNotMatch(page, /name="allowEarlyExercise" value="on" checked/);
+
+// whether lapsed options return to the plan cannot change once some have lapsed
+const lapsed = adminCompany();
+lapsed.ledger.push(tx('gone', 'terminate', '2025-06-01', { grantId: 'g1', reason: 'resignation' }));
+reset(lapsed);
+show('plan/plan');
+await app.submit({ form: 'plan-save', id: 'plan' }, { name: 'Plan', classId: 'common', recycle: '' });
+assert.equal(plan().recycle, undefined);
+assert.match(html(), /already lapsed/);
 
 console.log('pass  plan editor and grant form');
 process.exit(0);

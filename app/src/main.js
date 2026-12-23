@@ -51,7 +51,7 @@ import { grantCard } from './grantPages.js';
 import { personCard, RELATIONSHIPS } from './personPages.js';
 import { tagList, tagPanel } from './tagPages.js';
 import { personDetails } from './awardViews.js';
-import { awardForms, exerciseForm } from './awardPages.js';
+import { awardForms, awardLinks, exerciseForm } from './awardPages.js';
 import { consentSetup } from './governancePages.js';
 import { comp } from './compliancePages.js';
 
@@ -1247,7 +1247,7 @@ function manage() {
     body = `<form class="row searchbar" data-form="secsearch"><input type="hidden" name="tab" value="${esc(tab)}"><input name="q" type="search" placeholder="Filter by holder, ID, type or status" value="${esc(text)}" aria-label="Filter securities"><button class="btn">Filter</button>${text ? `<a class="btn ghost" href="${href(tab)}">Clear</a>` : ''}
       <details class="pop"><summary class="btn">Columns (${cols.length} of ${SEC_COLUMNS.length})</summary><div class="pop-body">${SEC_COLUMNS.map(([k, l]) => `<label class="check"><input type="checkbox" data-seccol="${k}" ${chosen.has(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}<button type="button" class="btn ghost small" data-act="sec-cols-reset">Reset columns</button></div></details></form>
     <section class="card scroll"><table><thead><tr>${cols.map(([k, l]) => `<th class="${SEC_NUM.includes(k) ? 'r' : ''}">${esc(l)}</th>`).join('')}<th>Actions</th></tr></thead><tbody>
-    ${list.map(r => `<tr>${cols.map(([k]) => `<td class="${SEC_NUM.includes(k) ? 'r' : ''}">${secCell(k, r)}</td>`).join('')}<td>${r.actions.map(a => `<button class="btn small ${a.key === 'cancelcert' || a.key === 'forfeit' ? 'danger' : ''}" data-act="${r.kind === 'cert' && ['transfer', 'cancelcert'].includes(a.key) ? a.key : 'sec-' + a.key}" data-id="${esc(r.id)}">${esc(a.label)}</button>`).join(' ')}</td></tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="muted">No securities match.</td></tr>`}</tbody></table></section>
+    ${list.map(r => `<tr>${cols.map(([k]) => `<td class="${SEC_NUM.includes(k) ? 'r' : ''}">${secCell(k, r)}</td>`).join('')}<td>${r.actions.map(a => `<button class="btn small ${a.key === 'cancelcert' || a.key === 'forfeit' ? 'danger' : ''}" data-act="${r.kind === 'cert' && ['transfer', 'cancelcert'].includes(a.key) ? a.key : 'sec-' + a.key}" data-id="${esc(r.id)}">${esc(a.label)}</button>`).join(' ')}${awardLinks(context, r)}</td></tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="muted">No securities match.</td></tr>`}</tbody></table></section>
     <p class="muted">Transfer and cancel work on share certificates. Repurchase buys back unvested restricted shares. Exercise and settle turn awards into shares (SARs pay out the gain). Cancel / give up returns awards to the plan. Every action is added to the <a href="#/ledger">ledger</a>; nothing is overwritten.</p>`;
   }
   return `<div class="head"><h1>Manage equity</h1>${asOfBar()}</div>

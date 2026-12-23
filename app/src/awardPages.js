@@ -8,8 +8,8 @@ import { netWithheld } from './awardEvents.js';
 import { multiplyMoney } from './money.js';
 import { sharePrice } from './fmt.js';
 import {
-  checkbox, forgetDrafts, formValues, input, previewedValues, previewThenRecord, problemBox, record, refuse, select,
-  text,
+  checkbox, forgetDrafts, formValues, input, isBusy, once, previewedValues, previewThenRecord, problemBox, record,
+  refuse, select, text,
 } from './formKit.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
@@ -148,6 +148,7 @@ export function exerciseForm(ctx, g) {
 function saveExercise(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
   const grantId = submission.form.dataset.id || '';
   const key = 'exercise:' + grantId;
+  if (isBusy(key)) return false;
   const values = formValues(submission.form);
   // a plain exercise is recorded at once; net and early exercises are shown first
   if (text(values, 'method') === 'net' || text(values, 'early')) {
@@ -158,7 +159,7 @@ function saveExercise(/** @type {PageContext} */ ctx, /** @type {Submission} */ 
   }
   const { entries, problems } = exerciseBuilt(ctx, grantId, values);
   if (problems.length) return refuse(ctx, submission, key, problems);
-  void record(ctx, submission, key, entries, 'Exercise recorded.');
+  void once(key, () => record(ctx, submission, key, entries, 'Exercise recorded.'));
   return false;
 }
 
@@ -242,6 +243,26 @@ function performanceSection(/** @type {PageContext} */ ctx, /** @type {Row} */ g
 export function awardForms(ctx, g) {
   const cash = g.awardType === 'SAR' ? '' : cashOutForm(ctx, g);
   return `${cash}${g.conditions?.length ? performanceSection(ctx, g) : ''}`;
+}
+
+/**
+ * Links from a row of Manage equity to what can be done with the award on its own page. They are links, not dialogs:
+ * a dialog would close when the preview is drawn.
+ * @param {PageContext} ctx
+ * @param {{ kind: string, id: string }} row
+ * @returns {string} HTML
+ */
+export function awardLinks(ctx, row) {
+  const g = row.kind === 'grant' ? awardOn(ctx, row.id, ctx.ui.asOf) : undefined;
+  if (!g || g.expired) return '';
+  const options = !['RSU', 'RSA', 'SAR', 'PHANTOM'].includes(g.awardType);
+  const names = [
+    options && g.exercisable > 0 ? 'Net exercise' : '',
+    earlyAllowed(ctx, g) && g.outstanding > g.exercisable ? 'Early exercise' : '',
+    g.awardType !== 'SAR' && g.exercisable > 0 ? 'Cash out' : '',
+    g.undecided > 0 ? 'Record result' : '',
+  ].filter(Boolean);
+  return names.map((name) => ` <a class="btn ghost small" href="#/grant/${ctx.esc(g.id)}">${name}</a>`).join('');
 }
 
 const simple = (/** @type {PageContext} */ ctx, /** @type {Submission} */ submission, /** @type {string} */ prefix,

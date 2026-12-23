@@ -4,7 +4,7 @@ import { uid } from './model.js';
 import { activeCorrections, isVoided } from './corrections.js';
 import { previewEntries } from './ledgerCheck.js';
 import {
-  escapeHtml, forgetDrafts, formValues, input, problemBox, record, refuse, text,
+  escapeHtml, forgetDrafts, formValues, input, isBusy, once, problemBox, record, refuse, text,
 } from './formKit.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
@@ -57,6 +57,7 @@ export function tagPanel(data, entry, canEdit) {
 function saveTags(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
   const id = submission.form.dataset.id || '';
   const key = 'tags:' + id;
+  if (isBusy(key)) return false;
   const values = formValues(submission.form);
   const now = asItStands(ctx.data, id);
   if (!now || !taggable(ctx.data, now)) return refuse(ctx, submission, key, ['That entry can no longer be tagged.']);
@@ -70,7 +71,7 @@ function saveTags(/** @type {PageContext} */ ctx, /** @type {Submission} */ subm
   };
   const problems = previewEntries(ctx.data, /** @type {any} */ ([correction]));
   if (problems.length) return refuse(ctx, submission, key, problems);
-  void record(ctx, submission, key, [correction], 'Tags saved.');
+  void once(key, () => record(ctx, submission, key, [correction], 'Tags saved.'));
   return false;
 }
 

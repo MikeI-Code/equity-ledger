@@ -1,7 +1,7 @@
 // @ts-check
 // Classes, plans and share values are not in the ledger, yet the ledger is read through them. Changing them must not
 // alter what was already issued: no new entry would explain the difference.
-import { deriveState } from './model.js';
+import { deriveState, todayLocal } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { isWindow } from './exerciseWindow.js';
 import { planFieldProblem, isExtra } from './fieldRules.js';
@@ -85,6 +85,20 @@ function changedWindow(/** @type {State} */ was, /** @type {State} */ now) {
   return was.grants.find((g) => g.terminatedOn && (g.windowClosesOn || '') !== closes.get(g.id));
 }
 
+/** A plan that has had options lapse cannot change where lapsed options go: its past balance would change. */
+function recycleProblems(/** @type {Data} */ previous, /** @type {Data} */ next) {
+  const recycles = (/** @type {Row | undefined} */ p) => p?.recycle !== false;
+  const changed = (previous.pools || []).filter((/** @type {Row} */ old) => {
+    const now = (next.pools || []).find((/** @type {Row} */ p) => p.id === old.id);
+    return now && recycles(old) !== recycles(now);
+  });
+  if (!changed.length) return [];
+  const today = deriveState(/** @type {CompanyData} */ (previous), todayLocal());
+  return changed.filter((/** @type {Row} */ p) => today.grants.some((g) => g.poolId === p.id && g.windowLapsed))
+    .map((/** @type {Row} */ p) => problem('history_rewritten', `${p.name}: options have already lapsed under this `
+      + 'plan, so whether lapsed options return to it cannot change. Adjust the reserve instead.'));
+}
+
 /** A plan's exercise window, when it has one, must be one the app can read. */
 function windowProblems(/** @type {Data} */ previous, /** @type {Data} */ next) {
   const before = new Map((previous.pools || []).map((/** @type {Row} */ p) => [p.id, p.exerciseWindow]));
@@ -144,5 +158,6 @@ export function outsideProblems(previous, next, state) {
   const fields = [...authorizedFieldProblems(previous, next), ...windowProblems(previous, next),
     ...detailProblems(previous, next)];
   if (!state) return fields;
-  return [...fields, ...frozenProblems(previous, next, state), ...rewriteProblems(previous, next, state)];
+  return [...fields, ...frozenProblems(previous, next, state), ...recycleProblems(previous, next),
+    ...rewriteProblems(previous, next, state)];
 }
