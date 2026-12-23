@@ -107,6 +107,7 @@ export class MemoryAccountStore {
   // MCP tokens (key = sha256 of the token) and pending imports (metadata + encrypted payload)
   async putMcpToken(t) { this.d.mcpTokens[t.key] = clone(t); this._changed(); }
   async getMcpToken(key) { return clone(this.d.mcpTokens[key] || null); }
+  async touchMcpToken(key, at) { const t = this.d.mcpTokens[key]; if (t) { t.lastUsedAt = at; this._changed(); } }
   async listMcpTokens(companyId) { return Object.values(this.d.mcpTokens).filter(t => t.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
   async putPending(p) { this.d.pending[p.id] = clone(p); this._changed(); }
   async getPending(companyId, id) { const p = this.d.pending[id]; return p && p.companyId === companyId ? clone(p) : null; }
@@ -302,6 +303,7 @@ export class PgAccountStore {
       ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data`, [t.key, t.id, t.companyId, t.userId, JSON.stringify(t), ts(t.expiresAt), ts(t.createdAt)]);
   }
   async getMcpToken(key) { const r = await this.q('SELECT data FROM mcp_tokens WHERE key=$1', [key]); return r.rows[0]?.data ?? null; }
+  async touchMcpToken(key, at) { await this.q(`UPDATE mcp_tokens SET data=jsonb_set(data,'{lastUsedAt}',to_jsonb($2::bigint)) WHERE key=$1`, [key, at]); }
   async listMcpTokens(companyId) { const r = await this.q('SELECT data FROM mcp_tokens WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => x.data); }
   _pending(x) { return x && { id: x.id, companyId: x.company_id, meta: x.data, ciphertext: b64(x.ciphertext), iv: b64(x.iv), tag: b64(x.tag), keyId: x.key_id, createdAt: ms(x.created_at) }; }
   async putPending(p) {

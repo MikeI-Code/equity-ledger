@@ -8,6 +8,7 @@ import { MemoryAccountStore } from '../api/_lib/accounts/store.js';
 import { handleAccount } from '../api/_lib/accounts.js';
 import { handleApi } from '../api/_lib/publicApi.js';
 import { handleMcp } from '../api/_lib/mcp.js';
+import { authenticateToken } from '../api/_lib/accounts/mcp.js';
 import { sha256 } from '../api/_lib/portal/crypto.js';
 import { company, tx, asserter } from './testCompany.js';
 import { accountClient, ORIGIN } from './testAccounts.js';
@@ -110,6 +111,30 @@ check(rpcRes.status === 401, 'an API key is not an assistant token');
 check((await owner.get(base + '/mcp-tokens')).body.tokens.length === 1, 'keys are not listed as assistant tokens');
 const keyId = full.body.record.id;
 check((await owner.del(`${base}/mcp-tokens/${keyId}`)).status === 404, 'nor revoked there');
+
+// a revocation that lands while a call is being checked stays: using a key writes only when it was last used
+const race = async (/** @type {() => Promise<any>} */ revoke, /** @type {() => Promise<unknown>} */ call) => {
+  const read = store.getCompany.bind(store);
+  store.getCompany = async (/** @type {string} */ id) => {
+    store.getCompany = read;
+    await revoke();
+    return read(id);
+  };
+  await call();
+  store.getCompany = read;
+};
+const racedKey = (await newKey({ name: 'raced', permissions: { people: ['view'] } })).body;
+await race(() => owner.del(`${base}/api-keys/${racedKey.record.id}`), () => read(racedKey.key, '/people'));
+const listedKeys = (await owner.get(base + '/api-keys')).body.keys;
+check(listedKeys.find((/** @type {any} */ k) => k.id === racedKey.record.id).status === 'revoked'
+  && (await read(racedKey.key, '/people')).status === 401, 'an API key stays revoked');
+const racedToken = (await owner.post(base + '/mcp-tokens', { name: 'raced-token' })).body;
+const useToken = () => authenticateToken(store, racedToken.token, Date.now());
+const tokenId = (await store.listMcpTokens(made.body.company.id)).find((t) => t.name === 'raced-token')?.id;
+await race(() => owner.del(`${base}/mcp-tokens/${tokenId}`), useToken);
+check((await useToken()).reason === 'revoked', 'an assistant token stays revoked');
+const used = (await store.listMcpTokens(made.body.company.id)).find((t) => t.name === 'raced-token');
+check(!!used?.lastUsedAt && !!used.revokedAt, 'and both facts are kept');
 
 // who may manage keys, and what ends one
 const viewer = await client.invite(owner, base, 'viewer@example.test', 'viewer');

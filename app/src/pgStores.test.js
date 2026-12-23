@@ -89,6 +89,15 @@ async function accountSuite(accounts, /** @type {string} */ on) {
   assert((await notices.get('co1', 'settings', 'company')).on.offer === false
     && (await notices.list('co1', 'settings')).length === 1, `${on}: a notice record`);
 
+  const token = { key: 'hash1', id: 'tok1', companyId: 'co1', userId: 'u1', name: 't', createdAt: at, revokedAt: null };
+  await accounts.putMcpToken(token);
+  await accounts.putMcpToken({ ...token, revokedAt: at + 1 });
+  await accounts.touchMcpToken('hash1', at + 2);
+  await accounts.touchMcpToken('nobody', at + 2);
+  const touched = await accounts.getMcpToken('hash1');
+  assert(touched.revokedAt === at + 1 && touched.lastUsedAt === at + 2 && await accounts.getMcpToken('nobody') === null,
+    `${on}: using a token changes only when it was last used`);
+
   await accounts.deleteCompany('co1');
   assert((await accounts.listRoles('co1')).length === 0 && (await accounts.listBeneficiaries('co1')).length === 0
     && await notices.get('co1', 'settings', 'company') === null, `${on}: deleting the company deletes its records`);

@@ -139,7 +139,8 @@ export async function authenticateKey(store, bearer, now) {
   }
   if (!key.lastUsedAt || now - key.lastUsedAt > 60000) {
     key.lastUsedAt = now;
-    await store.putMcpToken(key);
+    // the one field only: writing the whole record back would undo a revocation made since it was read
+    await store.touchMcpToken(key.key, now);
   }
   return { ok: true, key, user, role: member.role };
 }
