@@ -3,6 +3,7 @@
 // The order matters where one navigation entry is placed after another.
 
 import { governanceFeature } from './governancePages.js';
+import { scenarioFeature } from './scenarioPages.js';
 import { statementsFeature } from './statementPages.js';
 
 /**
@@ -10,5 +11,5 @@ import { statementsFeature } from './statementPages.js';
  * @returns {import('./registry.js').Feature[]}
  */
 export function appFeatures(context) {
-  return [statementsFeature(context), governanceFeature(context)];
+  return [statementsFeature(context), governanceFeature(context), scenarioFeature(context)];
 }

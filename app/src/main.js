@@ -96,7 +96,7 @@ function renderView() {
   data = normalizeData(loadData(user.email));
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
-  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, round, waterfall: waterfallView, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, reports: reportsView, report: reportView, scenarios: scenariosView, scenario: scenarioView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView, ...features.pages() };
+  const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, compliance, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, valuation, settings, security, how, safemodel, documents, templates, template: templateView, deadlines: deadlinesView, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, reports: reportsView, report: reportView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, 'report-builder': builderView, ...features.pages() };
   const view = views[page] || dashboard;
   app.innerHTML = shell(page, view(arg));
   applyReadOnly(app);
@@ -204,7 +204,7 @@ const NAV_GROUPS = [
   ['Ownership', [['captable', 'Ownership table'], ['stakeholders', 'Stakeholders'], ['employees', 'Team equity']]],
   ['Equity', [['issue', 'Issue equity'], ['waiting', 'Equity in waiting'], ['cofounder', 'Add a co-founder'], ['certificates', 'Share certificates'], ['grants', 'Grants & awards'], ['manage', 'Manage equity'], ['safes', 'SAFEs & notes'], ['ledger', 'Transaction ledger']]],
   ['Fundraising', [['raise', 'Raise funds'], ['fundraise', 'SAFE fundraise'], ['rounds', 'Funding history'], ['updates', 'Investor updates'], ['rights', 'Investor rights'], ['dataroom', 'Deal room']]],
-  ['Modeling', [['safemodel', 'Model SAFEs'], ['round', 'Model a round'], ['waterfall', 'Exit payout'], ['sale', 'Sale & acceleration'], ['scenarios', 'Scenarios'], ['valuation', 'Valuation']]],
+  ['Modeling', [['safemodel', 'Model SAFEs'], ['sale', 'Sale & acceleration'], ['valuation', 'Valuation']]],
   ['Governance', [['compliance', 'Compliance & tax'], ['deadlines', 'Deadlines'], ['decisions', 'Decisions'], ['board', 'Board of directors']]],
   ['Documents', [['documents', 'Documents'], ['packages', 'Packages'], ['templates', 'Agreement templates'], ['reports', 'Reports'], ['portal', 'Holder portal']]],
   ['Company', [['entity', 'Company profile'], ['settings', 'Share classes & plans'], ['setup', 'Company setup'], ['companies', 'Companies'], ['security', 'Security'], ['how', 'How it works']]],
@@ -222,7 +222,7 @@ for (const feature of appFeatures(context)) features.register(feature);
 const navGroups = features.navigation(NAV_GROUPS);
 const NAV = navGroups.flatMap(g => g[1]);
 // Detail pages light up the list page they belong to.
-const NAV_PARENT = { ...features.parents(), stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', report: 'reports', 'report-builder': 'reports', scenario: 'scenarios' };
+const NAV_PARENT = { ...features.parents(), stakeholder: 'stakeholders', grant: 'grants', draft: 'issue', template: 'templates', report: 'reports', 'report-builder': 'reports' };
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '?';
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
 function shell(page, body) {
@@ -639,53 +639,6 @@ function raiseView() {
     ${mx.count && bm.p50 ? `<table><thead><tr><th>SAFE</th><th>Investor</th><th class="r">Cap</th><th class="r">Discount</th><th>Against the market</th></tr></thead><tbody>${mx.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${holderName(r.holderId)}</td><td class="r">${r.cap ? money(r.cap) : 'None'}</td><td class="r">${r.discount ? pct(r.discount, 0) : '—'}</td><td>${r.position || 'no cap'}</td></tr>`).join('')}</tbody></table>` : ''}
   </section></div>
   <section class="card scroll"><div class="row between"><h2>Funding history</h2><a href="#/rounds">All details →</a></div>${(() => { const fr = fundingRounds(data); return fr.length ? roundsTable(fr) : '<p class="muted">No financings yet.</p>'; })()}</section>`;
-}
-
-// Scenarios: save named "what if" models (a sale, or a priced round), reopen them later
-// recomputed from the latest ledger, and compare several side by side.
-function scenariosView() {
-  const list = [...(data.scenarios || [])].sort((a, b) => (b.created || '').localeCompare(a.created || ''));
-  const type = query().get('type') === 'round' ? 'round' : 'waterfall';
-  const cmp = (query().get('compare') || '').split(',').filter(Boolean).map(id => list.find(s => s.id === id)).filter(Boolean);
-  const runs = cmp.map(s => ({ s, r: runScenario(data, s) }));
-  const ids = [...new Set(runs.flatMap(x => x.r.holders.map(h => h.holderId)))];
-  const summary = (s) => s.type === 'round' ? `${money(s.investment)} at ${money(s.preMoney)} pre-money, ${s.poolPct || 0}% pool` : `${money(s.exitValue)} sale${+s.debt ? `, ${money(s.debt)} debt` : ''}`;
-  return `<div class="head"><h1>Scenarios</h1></div>
-  <p class="muted">Save "what if" models to come back to. Each is worked out again from your latest records whenever you open it, so it stays current as you issue equity.</p>
-  <section class="card"><h2>New scenario</h2>
-  <nav class="tabs" aria-label="Scenario type"><a href="#/scenarios" class="${type === 'waterfall' ? 'on' : ''}">Sale of the company (exit payout)</a><a href="#/scenarios?type=round" class="${type === 'round' ? 'on' : ''}">Financing round</a></nav>
-  <form class="grid-form" data-form="scn-new" data-type="${type}"><label>Scenario name<input name="name" required value="${type === 'round' ? 'Series A' : 'Exit'} - ${today()}"></label>
-    ${type === 'round' ? `<label>New investment<input name="investment" type="number" min="1" value="5000000" required></label><label>Pre-money valuation<input name="preMoney" type="number" min="1" value="20000000" required></label><label>Unallocated pool after round %<input name="poolPct" type="number" min="0" max="50" step="0.1" value="10"></label><label class="check"><input type="checkbox" name="includeSafes" checked> Convert outstanding SAFEs and notes</label><label>Closing date<input name="date" type="date" value="${today()}" required></label>`
-      : `<label>Exit value (sale price)<input name="exitValue" type="number" min="0" value="50000000" required></label><label>Debt repaid first (not convertible)<input name="debt" type="number" min="0" value="0"></label><label>Projected exit date<input name="date" type="date" value="${today()}" required></label>`}
-    <button class="btn primary">Save and open</button></form></section>
-  <section class="card scroll"><h2>Saved scenarios</h2>${list.length ? `<form data-form="scn-compare"><table><thead><tr><th></th><th>Name</th><th>Type</th><th>Assumptions</th><th>Date</th><th></th></tr></thead><tbody>${list.map(s => `<tr><td><input type="checkbox" name="ids" value="${s.id}" aria-label="Compare ${esc(s.name)}" ${cmp.includes(s) ? 'checked' : ''}></td><td><a href="#/scenario/${s.id}">${esc(s.name)}</a></td><td>${s.type === 'round' ? 'Financing round' : 'Exit payout'}</td><td>${summary(s)}</td><td>${s.date}</td><td><button type="button" class="btn ghost small" data-act="scn-del" data-id="${s.id}">Delete</button></td></tr>`).join('')}</tbody></table><button class="btn small">Compare selected</button></form>` : emptyState('No scenarios saved', 'A scenario is a what-if kept apart from the ledger: a raise, a pool top-up, an exit. Create one above.')}</section>
-  ${runs.length ? `<section class="card scroll"><h2>Comparison</h2><table><thead><tr><th>Stakeholder</th>${runs.map(x => `<th class="r">${esc(x.s.name)}<br><small class="muted">${x.s.type === 'round' ? 'ownership after' : 'payout'}</small></th>`).join('')}</tr></thead><tbody>
-    ${ids.map(id => `<tr><td>${holderName(id)}</td>${runs.map(x => { const h = x.r.holders.find(y => y.holderId === id); return `<td class="r">${!h ? '—' : x.r.type === 'round' ? pct(h.after) : money(h.payout)}</td>`; }).join('')}</tr>`).join('')}
-    <tr><td><i>New investors / per common share</i></td>${runs.map(x => `<td class="r">${x.r.type === 'round' ? pct(x.r.newInvestorPct) : price(x.r.commonPer)}</td>`).join('')}</tr></tbody></table></section>` : ''}`;
-}
-function scenarioFields(type, d, f) {
-  const base = { name: (d.name || '').trim() || 'Scenario', date: d.date || today() };
-  return type === 'round'
-    ? { ...base, investment: +d.investment || 0, preMoney: +d.preMoney || 0, poolPct: +d.poolPct || 0, includeSafes: !!f.querySelector('[name="includeSafes"]')?.checked }
-    : { ...base, exitValue: +d.exitValue || 0, debt: +d.debt || 0 };
-}
-function scenarioView(id) {
-  const s = (data.scenarios || []).find(x => x.id === id); if (!s) return '<p>Scenario not found. <a href="#/scenarios">All scenarios</a></p>';
-  const r = runScenario(data, s);
-  const head = `<div class="head"><h1>${esc(s.name)}</h1><span class="tag">${s.type === 'round' ? 'Financing round' : 'Exit payout'}</span></div><p class="muted"><a href="#/scenarios">‹ All scenarios</a> · worked out from records dated up to ${r.date}</p>`;
-  const edit = s.type === 'round'
-    ? `<label>New investment<input name="investment" type="number" min="1" value="${s.investment}"></label><label>Pre-money valuation<input name="preMoney" type="number" min="1" value="${s.preMoney}"></label><label>Pool after round %<input name="poolPct" type="number" min="0" max="50" step="0.1" value="${s.poolPct || 0}"></label><label class="check"><input type="checkbox" name="includeSafes" ${s.includeSafes !== false ? 'checked' : ''}> Convert SAFEs and notes</label><label>Closing date<input name="date" type="date" value="${s.date}"></label>`
-    : `<label>Exit value<input name="exitValue" type="number" min="0" value="${s.exitValue}"></label><label>Debt repaid first<input name="debt" type="number" min="0" value="${s.debt || 0}"></label><label>Projected exit date<input name="date" type="date" value="${s.date}"></label>`;
-  const form = `<section class="card"><form class="grid-form" data-form="scn-edit" data-id="${s.id}"><label>Name<input name="name" value="${esc(s.name)}"></label>${edit}</form></section>`;
-  if (r.type === 'round') {
-    const R = r.round;
-    return head + form + `<div class="kpis">${kpi('Price per share', price(R.price))}${kpi('Post-money valuation', money(R.postMoney))}${kpi('New investor shares', num(R.newShares))}${kpi('New investors own', pct(r.newInvestorPct))}${kpi('Pool top-up', num(R.poolAdd))}${kpi('Pool after round', pct(r.poolPct))}</div>
-    <section class="card scroll"><h2>Ownership before and after</h2><table><thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">After</th><th class="r">Change</th><th class="r">Value at round price</th></tr></thead><tbody>${r.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td class="r">${pct(h.before)}</td><td class="r">${pct(h.after)}</td><td class="r">${pct(h.after - h.before)}</td><td class="r">${money(h.value)}</td></tr>`).join('')}</tbody></table>
-    <p><a href="#/round">Open the round modeller to record this round →</a></p></section>`;
-  }
-  return head + form + `<div class="kpis">${kpi('Exit value', money(r.exitValue))}${kpi('Debt repaid first', money(r.debt))}${kpi('Left for shareholders', money(r.net))}${kpi('Value per common share', price(r.commonPer))}${r.classPay.map(c => kpi(esc(c.cls.name), money(c.amount) + (c.converted ? ' (converts)' : ' (takes preference)'))).join('')}</div>
-  <section class="card scroll"><h2>Payout by stakeholder</h2><table><thead><tr><th>Stakeholder</th><th class="r">Payout</th><th class="r">Share of proceeds</th></tr></thead><tbody>${r.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td class="r">${money(h.payout)}</td><td class="r">${pct(h.share)}</td></tr>`).join('')}</tbody></table>
-  <p class="muted">Debt is paid first, then preferences by seniority, then the rest shared as converted. In-the-money options are assumed exercised. Outstanding SAFEs take the greater of their purchase amount or their as-converted share; notes are repaid with interest before any stock.</p></section>`;
 }
 
 // Reports: a library of ready-made reports by category. Customise picks the date, period and
@@ -1642,43 +1595,6 @@ function decisionsView() {
   ${splitView('decisions', list)}`;
 }
 
-function round() {
-  const st = deriveState(data, ui.asOf); const ct = capTable(data, st);
-  const f = ui.roundForm;
-  const r = modelRound(data, st, { preMoney: +f.preMoney, investment: +f.investment, targetPoolPct: f.targetPoolPct / 100, includeSafes: f.includeSafes });
-  const before = ct.rows.map(x => ({ id: x.holderId, fd: x.fd }));
-  const after = Object.fromEntries(before.map(x => [x.id, x.fd]));
-  for (const s of r.safes) after[s.safe.holderId] = (after[s.safe.holderId] || 0) + s.shares;
-  const pr = proRataRights(data, st, r);
-  const take = f.proRataTake && pr.rows.length;
-  if (take) for (const x of pr.rows) after[x.holderId] = (after[x.holderId] || 0) + x.maxShares;
-  const leadShares = take ? pr.leadShares : r.newShares;
-  const rows = Object.keys(after).map(id => ({ id, b: before.find(x => x.id === id)?.fd || 0, a: after[id] }));
-  return `<div class="head"><h1>Model a priced round</h1></div>
-  <section class="card"><form class="grid-form" data-form="roundinput">
-    <label>Pre-money valuation<input name="preMoney" type="number" value="${f.preMoney}"></label>
-    <label>New investment<input name="investment" type="number" value="${f.investment}"></label>
-    <label>Unallocated pool after round %<input name="targetPoolPct" type="number" step="0.1" value="${f.targetPoolPct}"></label>
-    <label class="check"><input name="includeSafes" type="checkbox" ${f.includeSafes ? 'checked' : ''}> Convert outstanding SAFEs</label>
-    <label class="check"><input name="proRataTake" type="checkbox" ${f.proRataTake ? 'checked' : ''}> Pro-rata holders take their full allocation</label>
-    <label>New class name<input name="className" value="${esc(f.className)}"></label>
-    <label>Lead investor name<input name="investor" value="${esc(f.investor)}"></label>
-  </form></section>
-  <div class="kpis">${kpi('Price per share', price(r.price))}${kpi('Post-money valuation', money(r.postMoney))}${kpi('New investor shares', num(r.newShares))}${kpi('Pool top-up', num(r.poolAdd))}${kpi('SAFE conversion shares', num(r.safes.reduce((a, s) => a + s.shares, 0)))}${kpi('Post-round fully diluted', num(r.post))}</div>
-  ${r.safes.length ? `<section class="card"><h2>SAFE &amp; note conversions</h2><table><thead><tr><th>Instrument</th><th class="r">Principal</th><th class="r">Converting amount</th><th class="r">Conversion price</th><th class="r">Shares</th></tr></thead><tbody>${r.safes.map(s => `<tr><td>${esc(s.safe.label)} (${holderName(s.safe.holderId)})</td><td class="r">${money(s.safe.amount)}</td><td class="r">${money(s.amount)}</td><td class="r">${price(s.price)}</td><td class="r">${num(s.shares)}</td></tr>`).join('')}</tbody></table></section>` : ''}
-  ${pr.rows.length ? `<section class="card scroll"><h2>Pro-rata rights</h2><table><thead><tr><th>Investor</th><th>From</th><th class="r">Owned before new money</th><th class="r">Pro-rata %</th><th class="r">Can buy (shares)</th><th class="r">Can invest</th></tr></thead><tbody>
-  ${pr.rows.map(x => `<tr><td>${holderName(x.holderId)}</td><td>${esc(x.labels.join(', '))}</td><td class="r">${num(x.owned)}</td><td class="r">${pct(x.pct)}</td><td class="r">${num(x.maxShares)}</td><td class="r">${money(x.maxAmount)}</td></tr>`).join('')}</tbody>
-  <tfoot><tr><td colspan="4">Reserved for pro-rata</td><td class="r">${num(pr.totalShares)}</td><td class="r">${money(pr.totalAmount)}</td></tr><tr><td colspan="4">Left for ${esc(f.investor)}</td><td class="r">${num(pr.leadShares)}</td><td class="r">${money(pr.leadAmount)}</td></tr></tfoot></table>
-  <p class="muted">A pro-rata right lets an investor keep their stake by buying part of this round: their share of the company just before the new money, times the new shares. It comes out of the round, so the round size stays the same. ${take ? 'The table below assumes every holder takes it.' : 'Tick "Pro-rata holders take their full allocation" to see the effect below.'}</p></section>` : ''}
-  <section class="card scroll"><h2>Ownership before and after</h2><table><thead><tr><th>Stakeholder</th><th class="r">Before</th><th class="r">Before %</th><th class="r">After</th><th class="r">After %</th><th class="r">Change</th></tr></thead><tbody>
-  ${rows.map(x => `<tr><td>${holderName(x.id)}</td><td class="r">${num(x.b)}</td><td class="r">${pct(x.b / ct.fullyDiluted)}</td><td class="r">${num(x.a)}</td><td class="r">${pct(x.a / r.post)}</td><td class="r">${pct(x.a / r.post - x.b / ct.fullyDiluted)}</td></tr>`).join('')}
-  <tr><td>${esc(f.investor)} (new)</td><td class="r">0</td><td class="r">0.00%</td><td class="r">${num(leadShares)}</td><td class="r">${pct(leadShares / r.post)}</td><td class="r">${pct(leadShares / r.post)}</td></tr>
-  <tr><td><i>Available pool</i></td><td class="r">${num(ct.poolAvailable)}</td><td class="r">${pct(ct.poolAvailable / ct.fullyDiluted)}</td><td class="r">${num(ct.poolAvailable + r.poolAdd)}</td><td class="r">${pct((ct.poolAvailable + r.poolAdd) / r.post)}</td><td class="r">${pct((ct.poolAvailable + r.poolAdd) / r.post - ct.poolAvailable / ct.fullyDiluted)}</td></tr>
-  </tbody></table></section>
-  ${protectiveNote(st, ['newRound', 'senior', 'charter', ...(r.poolAdd > 0 ? ['pool'] : [])])}
-  <section class="card"><p>Applying records the new share class, the investor's shares, SAFE conversions and the pool increase in the ledger, dated today.</p><button class="btn primary" data-act="applyround">Close this round</button></section>`;
-}
-
 // Financing history: each priced round (one preferred class) and each SAFE, with the
 // fully diluted count and post-money value right after the round closed.
 function financing() {
@@ -1754,19 +1670,6 @@ function safemodel() {
     <tr><td><i>Option pool available</i></td><td class="r">${num(ct.poolAvailable)}</td><td class="r">${pct(ct.poolAvailable / ct.fullyDiluted)}</td><td class="r">${num(ct.poolAvailable + r.poolAdd)}</td><td class="r">${pct((ct.poolAvailable + r.poolAdd) / r.post)}</td><td></td></tr>
     </tbody></table></section>` : `<section class="card"><table><thead><tr><th>Class</th><th class="r">Shares after round</th><th class="r">%</th></tr></thead><tbody>${proFormaByClass(data, st, r, 'Next preferred').map(x => `<tr><td>${esc(x.name)}</td><td class="r">${num(x.shares)}</td><td class="r">${pct(x.pct)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td class="r">${num(r.post)}</td><td class="r">100%</td></tr></tfoot></table></section>`}
   <p class="muted">Each SAFE converts at the lower of its cap price and the round price less its discount. The pool is topped up before the round so it reaches the target after it. Nothing here is saved; record a SAFE on the SAFEs page once it's signed.</p>`;
-}
-
-function waterfallView() {
-  const st = deriveState(data, ui.asOf);
-  const w = waterfall(data, st, +ui.exit);
-  return `<div class="head"><h1>Exit payout</h1>${asOfBar()}</div>
-  ${protectiveNote(st, ['sale'])}
-  <section class="card"><form class="grid-form" data-form="exitinput"><label>Exit value (sale price of the company)<input name="exit" type="number" value="${ui.exit}"></label>
-  <input type="range" name="exitRange" min="0" max="500000000" step="1000000" value="${ui.exit}" aria-label="Exit value slider"></form></section>
-  <div class="kpis">${kpi('Value per common share', price(w.commonPer))}${kpi('Paid to common & options', money(w.commonPay))}${w.classPay.map(c => kpi(esc(c.cls.name), money(c.amount) + (c.converted ? ' (converts)' : ' (takes preference)'))).join('')}${w.safePay.map(x => kpi(esc(x.safe.label || 'SAFE'), money(x.amount) + (x.converted ? ' (converts)' : x.safe.kind === 'note' ? ' (repaid)' : ' (cash-out)'))).join('')}</div>
-  <section class="card scroll"><h2>Payout by stakeholder</h2><table><thead><tr><th>Stakeholder</th><th>From</th><th class="r">Payout</th><th class="r">Share of exit</th></tr></thead><tbody>
-  ${w.holders.map(h => `<tr><td>${holderName(h.holderId)}</td><td>${h.parts.map(p => esc(p.kind)).join(', ')}</td><td class="r">${money(h.total)}</td><td class="r">${pct(h.total / (+ui.exit || 1))}</td></tr>`).join('')}</tbody></table>
-  <p class="muted">Assumes every outstanding option is exercised if its exercise price is below the common value (${w.optionsInMoney} in the money), exercise cash is added to the proceeds. Each outstanding SAFE takes the greater of its purchase amount (ranking with preferred) or its as-converted share at its cap; notes are repaid with interest before any stock, or convert if that pays more.</p></section>`;
 }
 
 // Compliance & tax: 409A records, stock-based compensation expense, the ISO $100K rule,
@@ -2171,7 +2074,6 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'transfer') transferDialog(b.dataset.id);
   else if (act.startsWith('sec-')) secAction(act.slice(4), b.dataset.id);
   else if (act === 'vt-del') { data.vestingTemplates = vestingTemplates(data).filter(t => t.id !== b.dataset.id); save(); render(); }
-  else if (act === 'applyround') applyRound();
   else if (act === 'export') download('company.json', JSON.stringify(exportableData(data), null, 2), 'application/json');
   else if (act === 'export-sensitive') { if (await sure('This file will include the company tax ID (EIN). Keep it somewhere private. Continue?')) download('company-with-tax-id.json', JSON.stringify(exportableData(data, { includeSensitive: true }), null, 2), 'application/json'); }
   else if (act === 'reset') { if (await sure(serverMode() ? 'Clear all data in this company? (Earlier versions stay available on the Companies page.)' : 'Delete all company data for this account?')) { clearData(user.email); render(); } }
@@ -2286,7 +2188,6 @@ app.addEventListener('click', async (ev) => {
   }
   else if (act === 'upd-del') { if (await sure('Delete this update?')) { data.updates = (data.updates || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
   else if (act === 'cls-vote') { const k = data.classes.find(x => x.id === b.dataset.id); if (k) { k.voting = k.voting === false ? undefined : false; save(); render(); } }
-  else if (act === 'scn-del') { if (await sure('Delete this scenario?')) { data.scenarios = (data.scenarios || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
   else if (act === 'rp-gen') generateReport(b.dataset.id, b.dataset.custom);
   else if (act === 'rp-print') printReport(b.dataset.id);
   else if (act === 'sale-clear') { salePrev.terminations = []; render(); }
@@ -2321,10 +2222,6 @@ app.addEventListener('change', (ev) => {
     const chosen = [...app.querySelectorAll('[data-capcol]')].filter(x => x.checked).map(x => x.dataset.capcol);
     location.hash = withQuery(route()[0], { cols: (chosen.length ? chosen : DEFAULT_CAP_COLS).join(',') });
   }
-  if (ev.target.closest('form')?.dataset.form === 'scn-edit') {
-    const f = ev.target.closest('form'); const s = (data.scenarios || []).find(x => x.id === f.dataset.id);
-    if (s) { const d = Object.fromEntries(new FormData(f)); Object.assign(s, scenarioFields(s.type, d, f)); save(); keepFocus(render); }
-  }
   if (ev.target.matches('[data-rpcol]')) { const o = reportOpts(ev.target.dataset.id); o.columns = [...app.querySelectorAll('[data-rpcol]')].filter(x => x.checked).map(x => x.dataset.rpcol); render(); app.querySelector('details.pop')?.setAttribute('open', ''); }
   if (ev.target.closest('form')?.dataset.form === 'rp-opts') { const f = ev.target.closest('form'); const d = Object.fromEntries(new FormData(f)); Object.assign(reportOpts(f.dataset.id), { asOf: d.asOf || today(), from: d.from || '', to: d.to || '', months: +d.months || 12 }); keepFocus(render); }
   if (ev.target.matches('[data-dashw]')) {
@@ -2341,12 +2238,7 @@ app.addEventListener('change', (ev) => {
     file.text().then(t => { const d = JSON.parse(t); if (!d.ledger || !d.classes) return alert('Not a company file.'); data = d; save(); render(); });
   }
   const f = ev.target.closest('form');
-  if (f?.dataset.form === 'roundinput') { const d = new FormData(f); Object.assign(ui.roundForm, Object.fromEntries(d)); ui.roundForm.includeSafes = d.has('includeSafes'); ui.roundForm.proRataTake = d.has('proRataTake'); keepFocus(render); }
-  if (f?.dataset.form === 'exitinput') { ui.exit = +ev.target.value; keepFocus(render); }
   if (f?.dataset.form === 'val-inputs') { valuationFormChange(valCtx(), f); keepFocus(render); }
-});
-app.addEventListener('input', (ev) => {
-  if (ev.target.name === 'exitRange') { ui.exit = +ev.target.value; keepFocus(render); }
 });
 function keepFocus(fn) {
   const a = document.activeElement; const name = a?.name; const isRange = a?.type === 'range';
@@ -2419,9 +2311,6 @@ app.addEventListener('submit', async (ev) => {
     case 'saveview': { const q = query(); q.set('cols', capCols().join(',')); (data.savedViews || (data.savedViews = [])).push({ id: uid('view'), page: route()[0], name: d.name.trim(), query: q.toString() }); save(); break; }
     case 'raise-in': return;
     case 'rp-opts': return;
-    case 'scn-edit': return;
-    case 'scn-new': { const s = { id: uid('scn'), type: f.dataset.type, created: new Date().toISOString(), ...scenarioFields(f.dataset.type, d, f) }; (data.scenarios || (data.scenarios = [])).push(s); save(); go('scenario/' + s.id); return; }
-    case 'scn-compare': { const ids = new FormData(f).getAll('ids'); location.hash = withQuery('scenarios', { compare: ids.join(',') }); return; }
     case 'rp-search': location.hash = withQuery('reports', { search: d.search.trim() }); return;
     case 'rp-save': { const o = reportOpts(f.dataset.id); const c = { id: uid('rep'), base: f.dataset.id, name: d.name.trim(), opts: { from: o.from, to: o.to, months: o.months, columns: [...o.columns] } }; (data.customReports || (data.customReports = [])).push(c); save(); go('reports?tab=custom'); return; }
     case 'bench': data.benchmarks = { source: d.source.trim(), p25: +d.p25 || 0, p50: +d.p50 || 0, p75: +d.p75 || 0 }; save(); break;
@@ -2622,30 +2511,6 @@ function transferDialog(certId) {
   const c = deriveState(data, '9999-12-31').certs.find(x => x.id === certId);
   if (!c) return;
   showDialog(`<section class="card"><h2>Transfer from ${esc(c.label)}</h2><form class="grid-form" data-form="transfer" data-id="${c.id}"><p class="muted">${holderName(c.holderId)} holds ${num(c.shares)} shares on this certificate. Moving part of them issues a balance certificate for the rest.</p><label>To<select name="toHolderId" required>${holderOptions()}</select></label><label>Shares (max ${num(c.shares)})<input name="shares" type="number" min="1" max="${c.shares}" value="${c.shares}"></label><label>Date<input name="date" type="date" value="${today()}"></label><button class="btn primary">Transfer</button></form></section>`);
-}
-
-async function applyRound() {
-  const st = deriveState(data, ui.asOf); const f = ui.roundForm;
-  const r = modelRound(data, st, { preMoney: +f.preMoney, investment: +f.investment, targetPoolPct: f.targetPoolPct / 100, includeSafes: f.includeSafes });
-  if (!await sure(`Close the round at ${price(r.price)} per share?`)) return;
-  const sen = Math.max(0, ...data.classes.map(c => c.seniority || 0)) + 1;
-  const shares = r.newShares + r.safes.reduce((a, s) => a + s.shares, 0);
-  const cls = { id: uid('cls'), name: f.className, kind: 'preferred', authorized: shares, issuePrice: roundPrice(r.price), liqPref: 1, participating: false, participationCap: 0, seniority: sen, conversionRatio: 1 };
-  data.classes.push(cls);
-  let inv = data.stakeholders.find(s => s.name === f.investor);
-  if (!inv) { inv = { id: uid('sh'), name: f.investor, type: 'entity', relationship: 'investor', email: '' }; data.stakeholders.push(inv); }
-  const date = today();
-  if (r.poolAdd > 0) addTx({ type: 'pool', date, poolId: data.pools[0].id, shares: r.poolAdd, note: f.className + ' pool top-up' });
-  for (const s of r.safes) {
-    addTx({ type: 'issue', date, holderId: s.safe.holderId, classId: cls.id, shares: s.shares, price: roundPrice(s.price), source: 'SAFE conversion' });
-    addTx({ type: 'safe_convert', date, safeId: s.safe.id, shares: s.shares });
-  }
-  const pr = proRataRights(data, st, r);
-  const take = f.proRataTake && pr.rows.length;
-  if (take) for (const x of pr.rows) if (x.maxShares > 0) addTx({ type: 'issue', date, holderId: x.holderId, classId: cls.id, shares: x.maxShares, price: roundPrice(r.price), note: f.className + ' (pro-rata)' });
-  addTx({ type: 'issue', date, holderId: inv.id, classId: cls.id, shares: take ? pr.leadShares : r.newShares, price: roundPrice(r.price), note: f.className });
-  ui.asOf = today();
-  go('captable');
 }
 
 // The three spreadsheets under Documents, as text: also what a package puts in its zip.
