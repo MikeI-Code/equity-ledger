@@ -79,6 +79,21 @@ async function move(/** @type {{ store: any }} */ ctx, /** @type {Row} */ row, /
   return next;
 }
 
+/** Who decided, as the audit log takes it: a user id, or nobody when the shared admin token was used. */
+export const actor = (/** @type {string} */ by) => (
+  by === 'admin token' ? { userId: null, via: by } : { userId: by, via: undefined }
+);
+
+/** Writes a decision to the company's audit log. Ids only: what was paid and by whom stays on the request. */
+async function audit(/** @type {RequestContext} */ ctx, /** @type {string} */ by, /** @type {string} */ action,
+  /** @type {Row} */ row) {
+  const { userId, via } = actor(by);
+  await ctx.company?.accounts.addAudit({
+    companyId: ctx.companyId, userId, action: `request.${action}`, at: ctx.now,
+    detail: { requestId: row.id, ...(via ? { via } : {}) },
+  });
+}
+
 // ---------- what a holder may ask for ----------
 /** The holder's own award, merged records included. */
 function ownAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ state, /** @type {string} */ holderId,
@@ -359,18 +374,20 @@ function chosenDeadline(/** @type {RequestContext} */ ctx, /** @type {Row} */ g,
  * @param {RequestContext} ctx
  * @param {string} id
  * @param {{ decision?: unknown, note?: unknown, payBy?: unknown }} body
+ * @param {string} by
  * @returns {Promise<Row>}
  */
-export async function decide(ctx, id, { decision, note, payBy }) {
+export async function decide(ctx, id, { decision, note, payBy }, by) {
   if (decision !== 'approved' && decision !== 'declined') throw bad('decision must be approved or declined.');
   const row = await tracked(ctx, id);
   const already = decision === 'approved' ? ['approved', 'awaiting_payment'] : ['declined'];
   if (already.includes(row.status)) return row;
   if (row.status !== 'pending') throw conflict(`This request was already ${row.status}.`, 'not_pending');
   const cash = requestKind(row) === 'cashout';
-  const decided = { decidedAt: ctx.now, decisionNote: clip(note, 500) };
+  const decided = { decidedAt: ctx.now, decidedBy: by, decisionNote: clip(note, 500) };
   if (decision === 'declined') {
     const next = await move(ctx, row, { ...decided, status: 'declined' });
+    await audit(ctx, by, 'declined', next);
     await (cash ? tell(ctx, 'cashout.decided', next, { status: 'declined' }) : tell(ctx, 'exercise.declined', next));
     return next;
   }
@@ -381,6 +398,7 @@ export async function decide(ctx, id, { decision, note, payBy }) {
     ...decided, status: due ? 'awaiting_payment' : 'approved',
     ...(due ? { payBy: chosenDeadline(ctx, g, payBy) } : {}),
   });
+  await audit(ctx, by, 'approved', next);
   if (cash) await tell(ctx, 'cashout.decided', next, { status: 'approved' });
   else await tell(ctx, 'exercise.approved', next);
   if (due) await tell(ctx, 'exercise.payment_due', next, { payBy: next.payBy });
@@ -446,6 +464,7 @@ export async function confirmPayment(ctx, id, body, by) {
       at: ctx.now },
     netToPool: exerciseSettings(ctx.data).netToPool,
   });
+  await audit(ctx, by, 'payment_confirmed', next);
   return { request: next, entry: ledgerEntry(next) };
 }
 
@@ -469,20 +488,30 @@ export async function complete(ctx, id) {
  * @param {RequestContext} ctx
  * @param {string} id
  * @param {{ payBy?: unknown, note?: unknown }} body
+ * @param {string} by
  */
-export async function reopen(ctx, id, body) {
+export async function reopen(ctx, id, body, by) {
   const row = await tracked(ctx, id);
   if (row.status === 'completed') throw conflict('This is recorded on the ledger.', 'recorded');
   if (row.status !== 'payment_reported' && !(row.status === 'approved' && row.confirmed)) {
     throw conflict('Nothing to undo on this request.', 'not_allowed');
   }
-  if (row.status === 'approved' || (row.confirmed && row.payment)) return move(ctx, row, { confirmed: null });
+  /** What is taken off the row stays in its history. */
+  const undone = (/** @type {Row} */ what) => [...(row.undone || []), { by, at: ctx.now, ...what }];
+  const changed = async (/** @type {Row} */ changes) => {
+    const next = await move(ctx, row, changes);
+    await audit(ctx, by, 'confirmation_undone', next);
+    return next;
+  };
+  if (row.status === 'approved' || (row.confirmed && row.payment)) {
+    return changed({ confirmed: null, undone: undone({ confirmed: row.confirmed }) });
+  }
   // today's award, so that the new day never falls after its window
   const g = ownAward(ctx, stateOn(ctx, todayOf(ctx)), row.holderId, row.grantId);
   if (!g) throw conflict('That award is no longer on the ledger. Cancel the request.', 'no_award');
-  const next = await move(ctx, row, {
+  const next = await changed({
     status: 'awaiting_payment', confirmed: null, payment: null, payBy: chosenDeadline(ctx, g, body.payBy),
-    decisionNote: clip(body.note, 500),
+    decisionNote: clip(body.note, 500), undone: undone({ confirmed: row.confirmed, payment: row.payment }),
   });
   await tell(ctx, 'exercise.payment_due', next, { payBy: next.payBy });
   return next;
@@ -493,14 +522,16 @@ export async function reopen(ctx, id, body) {
  * @param {RequestContext} ctx
  * @param {string} id
  * @param {{ note?: unknown }} body
+ * @param {string} by
  */
-export async function adminCancel(ctx, id, body) {
+export async function adminCancel(ctx, id, body, by) {
   const row = await tracked(ctx, id);
   if (row.status === 'cancelled') return row;
   if (row.confirmed) throw conflict('The payment is confirmed. Undo that first.', 'confirmed');
   const next = await move(ctx, row, {
-    status: 'cancelled', decidedAt: ctx.now, reason: 'company', decisionNote: clip(body.note, 500),
+    status: 'cancelled', decidedAt: ctx.now, decidedBy: by, reason: 'company', decisionNote: clip(body.note, 500),
   });
+  await audit(ctx, by, 'cancelled', next);
   await tellCancelled(ctx, next, 'company');
   return next;
 }

@@ -67,7 +67,7 @@ export async function adminRequestRoute(server, path, method, body, by) {
   const context = await required(server);
   if (action === 'confirm') return confirmPayment(context, id, body, by);
   const run = action === 'complete' ? complete : action === 'reopen' ? reopen : adminCancel;
-  return { request: await run(context, id, body) };
+  return { request: await run(context, id, body, by) };
 }
 
 /** Whether a stored request went through the checked flow. */
@@ -80,9 +80,10 @@ const isTracked = async (/** @type {Server} */ server, /** @type {string} */ id)
  * @param {Server} server
  * @param {string} id
  * @param {Row} body
+ * @param {string} by who is asking
  */
-export async function decideTracked(server, id, body) {
-  return await isTracked(server, id) ? decide(await required(server), id, body) : null;
+export async function decideTracked(server, id, body, by) {
+  return await isTracked(server, id) ? decide(await required(server), id, body, by) : null;
 }
 
 /**

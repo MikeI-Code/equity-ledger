@@ -21,6 +21,7 @@ import { portalAdminFor } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
 import * as up from './portal/uploads.js';
 import * as tenders from './portal/tenders.js';
+import { actor } from './portal/requests.js';
 import { adminOfferRoute, answerForHolder, offersForHolder } from './portal/offerRoutes.js';
 import {
   adminRequestRoute, decideTracked, exerciseForHolder, holderRequestRoute, refreshRequests,
@@ -105,6 +106,8 @@ const twoStepRequired = (env) => /^(1|on|true|yes)$/i.test(String(env.PORTAL_REQ
 
 // Uploads belong to a company and are encrypted with its key, so they need the accounts backend.
 // -> {accounts, keys, companyId, companyName} for the signed-in person, or null when this server has none.
+/** Who an admin route is being used by: the signed-in person, or the shared admin token. */
+const adminName = (scope) => scope.userId || 'admin token';
 async function uploadContext(env, accountsGiven, session) {
   try {
     const accounts = accountsGiven || await createAccountStore(env);
@@ -186,7 +189,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         return json(200, { requests: await svc.listRequests(store, { status: url.searchParams.get('status') || undefined }, scope) });
       }
       if (path.startsWith('/admin/requests/')) {
-        const out = await adminRequestRoute(await requestServer(), path, m, data, scope.userId || 'admin token');
+        const out = await adminRequestRoute(await requestServer(), path, m, data, adminName(scope));
         return out ? json(200, out) : err(404, 'not_found', 'No such route.');
       }
       if (path.startsWith('/admin/offers')) {
@@ -238,10 +241,14 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (dm && m === 'POST') {
         const id = decodeURIComponent(dm[1]);
         // the checked flow sends its own events; the simple one is announced here
-        let request = await decideTracked(await requestServer(), id, data);
+        let request = await decideTracked(await requestServer(), id, data, adminName(scope));
         if (!request) {
           request = await svc.decideRequest(store, id, data, now, scope);
           await exerciseEvent(env, now, `exercise.${request.status}`, scope.companyId, request, request.holderId);
+          const company = await uploadContext(env, accounts, { companyId: scope.companyId });
+          const { userId, via } = actor(adminName(scope));
+          await company?.accounts.addAudit({ companyId: company.companyId, userId, at: now,
+            action: `request.${request.status}`, detail: { requestId: request.id, ...(via ? { via } : {}) } });
         }
         await tell(notify, async (n) => {
           if (request.kind === 'cashout') return;
