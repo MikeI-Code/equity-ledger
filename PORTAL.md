@@ -71,6 +71,9 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 2. **Invite** a stakeholder who has an email and something to hold. You get a one-time link; send it to them.
    The holder's snapshot is published at the same time.
 3. Whenever you record something new, press **Publish latest numbers** so holders see it.
+   The holder's scale uses the snapshot's `asConverted` (their shares counted as the common they convert into) and
+   `fullyDiluted`. A snapshot published before these were added shows the percentages but no scale or share total
+   for someone who owns shares, until you publish again.
 4. **Exercise requests** appear in a table. Approve writes a normal `exercise` ledger entry (so the shares are
    issued exactly as if you had entered it yourself) and republishes that holder. Decline asks for a reason.
    Check payment before approving; the portal does not collect money.

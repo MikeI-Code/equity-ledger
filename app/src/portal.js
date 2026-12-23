@@ -80,12 +80,15 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
   ];
 
   const shares = row ? row.shares : 0, options = row ? row.options : 0;
+  // preferred counts as the common it converts into, which is what the percentages are worked out on
+  const asConverted = row ? row.fd - row.options : 0;
   tasks.sort((a, b) => a.date.localeCompare(b.date));
   return {
     version: SNAPSHOT_VERSION, asOf,
     company: { name: data.company?.name || '' },
     holder: { id: holder.id, name: holder.name, email: holder.email || '', relationship: holder.relationship || '' },
-    ownership: { shares, options, pctOutstanding: row ? row.pctOutstanding : 0, pctFullyDiluted: row ? row.pctFD : 0, fmv, fmvDate: f ? f.date : null, sharesValueAtFmv: multiplyMoney(shares, fmv) },
+    ownership: { shares, options, pctOutstanding: row ? row.pctOutstanding : 0, pctFullyDiluted: row ? row.pctFD : 0, fmv, fmvDate: f ? f.date : null, sharesValueAtFmv: multiplyMoney(shares, fmv),
+      asConverted, fullyDiluted: cap.fullyDiluted },
     certificates, awards, safes, elections83b: elections, signatures, documents, tasks,
   };
 }

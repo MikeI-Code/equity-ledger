@@ -30,18 +30,37 @@ function awardHtml(a, requests) {
     ${a.type === 'PHANTOM' ? '<p class="muted">Phantom units are paid in cash. They are not shares.</p>' : ''}${a.offer?.status === 'offered' ? `<p class="note">This award has not been accepted yet${a.offer.expiresOn ? `. The offer closes ${esc(a.offer.expiresOn)}` : ''}.</p>` : ''}${sched}${ex}</div>`;
 }
 
+// The holder's own place on the scale: what they own, what they have been granted, and everyone else.
+// A snapshot published before it carried the total cannot give one for shares of a class that may convert at other
+// than one for one, so it shows no scale; awards alone are one for one.
+function scaleHtml(s) {
+  const o = s.ownership;
+  const total = o.fullyDiluted ?? (!o.shares && o.pctFullyDiluted > 0 ? o.options / o.pctFullyDiluted : 0);
+  if (!total || !(o.pctFullyDiluted > 0)) return '';
+  const held = o.asConverted ?? o.shares;
+  const own = held === o.shares ? 'Shares you own' : 'Your shares, counted as common';
+  const rest = Math.max(0, total - held - o.options);
+  const idle = { pct: pct(o.pctFullyDiluted), name: 'Yours, fully diluted',
+    val: `${num(held + o.options)} of ${num(total)} shares`, detail: `as of ${s.asOf}` };
+  const segments = [
+    { id: 'me', name: s.holder.name, value: held + o.options, parts: [{ k: 'common', v: held, name: own },
+      { k: 'opt', v: o.options, name: 'Granted to you, not yet exercised' }] },
+    { id: 'rest', name: 'Everyone else', value: rest,
+      parts: [{ k: 'pool', v: rest, name: 'All other holders and the unissued pool' }] },
+  ];
+  const converted = held === o.shares ? '' : `<p class="muted">Your shares, counted as common: ${num(held)}. `
+    + 'Some preferred shares convert into more or fewer than one common share.</p>';
+  return `<section class="hero">${gauge({ total, title: 'Your place on the scale', idle, segments })}
+    <div class="gauge-foot">${vizKey(['common', 'opt'])}</div>${converted}</section>`;
+}
+
 export function dashboardHtml(view) {
   const s = view.snapshot;
   if (!s) return '<section class="card"><h2>Nothing to show yet</h2><p class="muted">The company has not published your holdings yet. Check back soon.</p></section>';
   const o = s.ownership;
   const reqs = view.requests || [];
   const withAward = s.awards.length;
-  // The holder's own place on the scale: what they own, what they have been granted, and everyone else.
-  const fd = o.pctFullyDiluted > 0 ? (o.shares + o.options) / o.pctFullyDiluted : 0;
-  const mine = fd ? `<section class="hero">${gauge({ total: fd, title: 'Your place on the scale', idle: { pct: pct(o.pctFullyDiluted), name: 'Yours, fully diluted', val: `${num(o.shares + o.options)} of ${num(fd)} shares`, detail: `as of ${s.asOf}` },
-    segments: [{ id: 'me', name: s.holder.name, value: o.shares + o.options, parts: [{ k: 'common', v: o.shares, name: 'Shares you own' }, { k: 'opt', v: o.options, name: 'Granted to you, not yet exercised' }] },
-      { id: 'rest', name: 'Everyone else', value: Math.max(0, fd - o.shares - o.options), parts: [{ k: 'pool', v: Math.max(0, fd - o.shares - o.options), name: 'All other holders and the unissued pool' }] }] })}
-    <div class="gauge-foot">${vizKey(['common', 'opt'])}</div></section>` : '';
+  const mine = scaleHtml(s);
   return `${tasksHtml(s.tasks)}${mine}
   <section><div class="kpis">${kpi('Shares you own', num(o.shares))}${kpi('Options and other awards', num(o.options))}${kpi('Ownership (issued shares)', pct(o.pctOutstanding))}${kpi('Ownership (fully diluted)', pct(o.pctFullyDiluted))}${o.fmv ? kpi('Shares at latest 409A value', money(o.sharesValueAtFmv, 0)) : ''}</div>
   <p class="muted">As of ${esc(s.asOf)} (published ${esc(when(view.publishedAt))}). ${o.fmv ? `Latest 409A value ${money(o.fmv)} per share (${esc(o.fmvDate)}). It is an estimate for tax purposes, not a price you can sell at.` : ''}</p></section>
