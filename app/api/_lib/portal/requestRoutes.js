@@ -5,7 +5,9 @@
 import { createAccountStore } from '../accounts/store.js';
 import { loadKeys } from '../accounts/datakey.js';
 import { offerContext } from './offerRoutes.js';
+import { withCompanyLock } from '../companyLock.js';
 import { createStore } from './store.js';
+import { withoutNotices } from './outbox.js';
 import {
   adminCancel, complete, confirmPayment, createRequest, decide, holderCancel, holderExercise,
   quoteRequest, reopen,
@@ -15,7 +17,7 @@ import { PortalError } from './service.js';
 
 /** A row as its holder is answered: without who decided it, or the confirmations and reports that were set aside. */
 const forHolder = (/** @type {Row} */ row) => Object.fromEntries(
-  Object.entries(row).filter(([key]) => key !== 'undone' && key !== 'decidedBy'));
+  Object.entries(row).filter(([key]) => !['undone', 'decidedBy', 'outbox'].includes(key)));
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('./offerRoutes.js').Server} Server */
@@ -25,6 +27,11 @@ export async function requestContext(/** @type {Server} */ server) {
   const context = await offerContext(server);
   return context && server.company ? { ...context, company: server.company } : null;
 }
+
+/** Every change to the company's rows: one at a time, and never while its records are being saved. */
+const locked = (/** @type {Server} */ server, /** @type {() => Promise<any>} */ change) => (
+  withCompanyLock(server.store, server.company?.companyId, change)
+);
 
 async function required(/** @type {Server} */ server) {
   const context = await requestContext(server);
@@ -41,8 +48,10 @@ async function required(/** @type {Server} */ server) {
  */
 export async function exerciseForHolder(server, session) {
   try {
-    const context = await requestContext(server);
-    return context ? await holderExercise(context, session) : {};
+    return await locked(server, async () => {
+      const context = await requestContext(server);
+      return context ? holderExercise(context, session) : {};
+    });
   } catch (e) {
     // the rest of the holder's page does not depend on this
     console.error('[portal] exercise details unavailable:', e instanceof Error ? e.message : e);
@@ -52,8 +61,10 @@ export async function exerciseForHolder(server, session) {
 
 /** Completes what is now in the saved records and cancels what is past its deadline, before the admin's list. */
 export async function refreshRequests(/** @type {Server} */ server) {
-  const context = await requestContext(server);
-  if (context) await sweepRequests(context);
+  await locked(server, async () => {
+    const context = await requestContext(server);
+    if (context) await sweepRequests(context);
+  });
 }
 
 /**
@@ -69,10 +80,15 @@ export async function adminRequestRoute(server, path, method, body, by) {
   const match = path.match(/^\/admin\/requests\/([A-Za-z0-9_-]{1,80})\/(confirm|complete|reopen|cancel)$/);
   if (!match || method !== 'POST') return null;
   const [, id, action] = match;
-  const context = await required(server);
-  if (action === 'confirm') return confirmPayment(context, id, body, by);
-  const run = action === 'complete' ? complete : action === 'reopen' ? reopen : adminCancel;
-  return { request: await run(context, id, body, by) };
+  return locked(server, async () => {
+    const context = await required(server);
+    if (action === 'confirm') {
+      const { request, entry } = await confirmPayment(context, id, body, by);
+      return { request: withoutNotices(request), entry };
+    }
+    const run = action === 'complete' ? complete : action === 'reopen' ? reopen : adminCancel;
+    return { request: withoutNotices(await run(context, id, body, by)) };
+  });
 }
 
 /** Whether a stored request went through the checked flow. */
@@ -88,7 +104,8 @@ const isTracked = async (/** @type {Server} */ server, /** @type {string} */ id)
  * @param {string} by who is asking
  */
 export async function decideTracked(server, id, body, by) {
-  return await isTracked(server, id) ? decide(await required(server), id, body, by) : null;
+  if (!await isTracked(server, id)) return null;
+  return locked(server, async () => withoutNotices(await decide(await required(server), id, body, by)));
 }
 
 /**
@@ -102,15 +119,22 @@ export async function decideTracked(server, id, body, by) {
 export async function holderRequestRoute(server, session, path, body) {
   if (path === '/requests/quote') return { quote: await quoteRequest(await required(server), session, body) };
   if (path === '/requests') {
-    const context = await requestContext(server);
-    if (context) return { request: forHolder(await createRequest(context, session, body)) };
-    if (body.kind === 'cashout') await required(server);
-    return null;
+    return locked(server, async () => {
+      const context = await requestContext(server);
+      if (context) {
+        const { row, repeated } = await createRequest(context, session, body);
+        return { request: forHolder(row), repeated };
+      }
+      if (body.kind === 'cashout') await required(server);
+      return null;
+    });
   }
   const match = path.match(/^\/requests\/([A-Za-z0-9_.:-]{1,80})\/(cancel|payment)$/);
   if (!match || !await isTracked(server, match[1])) return null;
   const run = match[2] === 'cancel' ? holderCancel : reportPayment;
-  return { request: forHolder(await run(await required(server), session, match[1], body)) };
+  return locked(server, async () => (
+    { request: forHolder(await run(await required(server), session, match[1], body)) }
+  ));
 }
 
 /**

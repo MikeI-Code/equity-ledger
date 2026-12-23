@@ -33,13 +33,14 @@ export const isWaiting = (/** @type {Row} */ offer) => offer.status === 'offered
  * The entry that offers an award, moves its last day or attaches its grant notice.
  * @param {string} by
  * @param {string} today
- * @param {{ grantId: string, expiresOn: string, envelopeId?: string }} offer
+ * @param {{ grantId: string, expiresOn: string, envelopeId?: string, templates?: Record<string, string> }} offer
+ *   templates: the template versions the award was sent with; left out when only the last day moves
  * @returns {Row}
  */
-export function offerEntry(by, today, { grantId, expiresOn, envelopeId }) {
+export function offerEntry(by, today, { grantId, expiresOn, envelopeId, templates }) {
   return {
     id: uid('tx'), recorded: new Date().toISOString(), by, type: 'offer', date: today, grantId, status: 'offered',
-    expiresOn, ...(envelopeId ? { envelopeId } : {}),
+    expiresOn, ...(envelopeId ? { envelopeId } : {}), ...(templates ? { templates } : {}),
   };
 }
 

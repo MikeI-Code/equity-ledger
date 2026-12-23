@@ -7,6 +7,7 @@ import { readWordFile } from '../accounts/wordFiles.js';
 
 /** @typedef {{ accounts: any, keys: any, companyId: string }} Company */
 /** @typedef {{ recordId: string, today: string, inputs?: import('../../../src/wordFields.js').Inputs }} Request */
+/** @typedef {{ template: { name: string }, version: { id: string } } | null} Found */
 /**
  * @typedef {object} CompanyDocument
  * @property {string} purpose
@@ -23,10 +24,11 @@ export const NOT_READY = 'The company\'s document could not be prepared. Ask the
  * @param {Record<string, any>} data the company's records
  * @param {string} purpose
  * @param {Request} request
- * @returns {Promise<CompanyDocument | null>} null when the company marked no template for the purpose
+ * @param {Found} [found] the template version to use; by default the one in use now
+ * @returns {Promise<CompanyDocument | null>} null when there is no template for the purpose
  */
-export async function companyDocument(company, data, purpose, request) {
-  const found = company && templateForPurpose(/** @type {any} */ (data), purpose);
+export async function companyDocument(company, data, purpose, request,
+  found = templateForPurpose(/** @type {any} */ (data), purpose)) {
   if (!company || !found) return null;
   const base = { purpose, title: found.template.name, versionId: found.version.id };
   try {
@@ -46,12 +48,13 @@ export async function companyDocument(company, data, purpose, request) {
  * @param {Record<string, any>} data
  * @param {string[]} purposes
  * @param {Request} request
+ * @param {(purpose: string) => Found} [pick] which version of each; by default the ones in use now
  * @returns {Promise<CompanyDocument[]>} one for each purpose that has a template
  */
-export async function companyDocuments(company, data, purposes, request) {
+export async function companyDocuments(company, data, purposes, request, pick = undefined) {
   const made = [];
   for (const purpose of purposes) {
-    const doc = await companyDocument(company, data, purpose, request);
+    const doc = await companyDocument(company, data, purpose, request, pick?.(purpose));
     if (doc) made.push(doc);
   }
   return made;

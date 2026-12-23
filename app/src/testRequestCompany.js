@@ -55,6 +55,21 @@ export async function requestServer(data) {
     if (res.status === 200) data.ledger.splice(0, data.ledger.length, ...next.ledger);
     return res;
   };
+  /** An owner's call on the company, signed in afresh. */
+  const asOwner = async (/** @type {string} */ path, /** @type {object} */ body) => {
+    const { cookie } = await client.person().post('/login', { email: OWNER, password: 'a-long-password' });
+    return client.person(cookie).post(`/companies/${COMPANY}${path}`, body);
+  };
+  const clear = async () => asOwner('/clear', { ifMatch: (await saved()).version });
+  const restore = async (/** @type {number} */ version) => (
+    asOwner(`/versions/${version}/restore`, { ifMatch: (await saved()).version }));
+  /** Empties the company, then saves a whole history into it. */
+  const clearAndImport = async (/** @type {Row} */ next) => {
+    await clear();
+    const { cookie } = await client.person().post('/login', { email: OWNER, password: 'a-long-password' });
+    const { version } = await server.accounts.getData(COMPANY);
+    return client.person(cookie).put(`/companies/${COMPANY}/data`, { data: next, version, importHistory: true }, {});
+  };
   const post = (/** @type {string} */ path, /** @type {object} */ body, /** @type {string} */ cookie) => (
     server.call(path, { method: 'POST', cookie, body: /** @type {any} */ (body) }));
   const admin = (/** @type {string} */ path, /** @type {object} */ body = {}) => (
@@ -69,5 +84,5 @@ export async function requestServer(data) {
     return String(sent.json.request.id);
   };
   const row = async (/** @type {string} */ id) => /** @type {Row} */ (await server.store.get('requests', id));
-  return { ...server, data, saved, put, post, admin, decide, act, ask, row };
+  return { ...server, data, saved, put, restore, clear, clearAndImport, post, admin, decide, act, ask, row };
 }

@@ -10,7 +10,7 @@ import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { multiplyMoney } from '../../../src/money.js';
 import { windowShut } from '../../../src/exerciseWindow.js';
 import { canMove, requestKind } from './requestStates.js';
-import { emitEvent } from '../events.js';
+import { tellNotices, withNotices, withoutNotices } from './outbox.js';
 import { outdatedPage } from './identity.js';
 
 export class PortalError extends Error {
@@ -74,10 +74,11 @@ export async function revokeHolder(store, holderId, scope) {
     const v = r.value;
     if (requestKind(v) === 'offer' || !unpaid(v)) continue;
     // only the row that was read: a payment reported in the meantime is kept
-    const next = { ...v, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked', ...(v.tracked ? { rev: (v.rev || 0) + 1, reason: 'access' } : {}) };
-    if (!(await store.replaceIf('requests', r.key, v, next, { holderId }))) continue;
+    const cancelled = { ...v, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked', ...(v.tracked ? { rev: (v.rev || 0) + 1, reason: 'access' } : {}) };
     const kind = requestKind(v) === 'cashout' ? 'cashout.decided' : 'exercise.cancelled';
-    await emitEvent({}, { kind, companyId: v.companyId || scope?.companyId || '', holderId, subject: v.id, data: { grantId: v.grantId, status: 'cancelled' } });
+    const next = withNotices(cancelled, [{ kind, companyId: v.companyId || scope?.companyId || '', holderId, subject: v.id, data: { grantId: v.grantId, status: 'cancelled' }, at: cancelled.decidedAt }]);
+    if (!(await store.replaceIf('requests', r.key, v, next, { holderId }))) continue;
+    await tellNotices({ store }, next);
   }
   return { revoked: n > 0 };
 }
@@ -121,18 +122,21 @@ export async function inspectInvite(store, token, now = Date.now()) {
 }
 // Sets the password (a new invite for an existing holder is also how a forgotten password is reset;
 // two-step sign-in stays on). Returns a new session.
-export async function acceptInvite(store, { token, password }, now = Date.now()) {
+// samePerson(invite) answers with every record id that is the invited person today (merged records included).
+export async function acceptInvite(store, { token, password }, now = Date.now(), { samePerson } = {}) {
   checkPassword(password);
   const inv = await findInvite(store, token, now);
   const other = await store.get('accounts', inv.email);
-  if (other && other.holderId !== inv.holderId) throw new PortalError(409, 'email_in_use', 'This email is already used by another person here. Ask the company to remove the older access first.');
+  const merged = other && other.holderId !== inv.holderId && (other.companyId || '') === (inv.companyId || '')
+    && !!(await samePerson?.(inv))?.has(other.holderId);
+  if (other && other.holderId !== inv.holderId && !merged) throw new PortalError(409, 'email_in_use', 'This email is already used by another person here. Ask the company to remove the older access first.');
   // an older account for the same holder under a different email is replaced
   for (const r of await store.list('accounts', { holderId: inv.holderId })) if (r.key !== inv.email) await store.del('accounts', r.key);
   const prev = other || {};
   const acct = { holderId: inv.holderId, ...(inv.companyId ? { companyId: inv.companyId } : {}), ...(inv.guest ? { guest: true } : {}), email: inv.email, name: inv.name, passwordHash: await hashPassword(password), totpSecret: prev.totpSecret || null, recovery: prev.recovery || [], ...(prev.emailCodes ? { emailCodes: true } : {}), lastCode: null, failed: 0, lockedUntil: 0, createdAt: prev.createdAt || now, acceptedAt: now };
   await store.put('accounts', inv.email, acct, { holderId: inv.holderId });
   await store.put('invites', sha256(token), { ...inv, usedAt: now }, { holderId: inv.holderId, expiresAt: inv.expiresAt });
-  for (const r of await store.list('sessions', { holderId: inv.holderId })) await store.del('sessions', r.key); // a reset signs out old sessions
+  for (const id of merged ? [inv.holderId, other.holderId] : [inv.holderId]) for (const r of await store.list('sessions', { holderId: id })) if (id === inv.holderId || r.value.email === inv.email) await store.del('sessions', r.key); // a reset signs out old sessions
   // with two-step on, the link and a new password are not enough: the holder signs in with a code as usual
   if (acct.totpSecret || acct.emailCodes) return { needsCode: true, email: acct.email };
   return startSession(store, acct, now);
@@ -290,11 +294,15 @@ export async function createExerciseRequest(store, session, { grantId, shares, n
   if (!Number.isInteger(shares) || shares < 1) throw bad('Enter a whole number of units to exercise.');
   const mine = (await store.list('requests', { holderId: session.holderId })).map(r => r.value)
     .filter(r => requestKind(r) === 'exercise');
+  const text = String(note || '').slice(0, 500);
+  // the same thing sent again while it still waits (a second press of the button) is that request
+  const again = mine.find(r => r.status === 'pending' && r.grantId === grantId && r.shares === shares && r.note === text);
+  if (again) return { ...publicRequest(again), repeated: true };
   // units already asked for and not yet reflected in the published numbers
   const held = mine.filter(r => r.grantId === grantId && (r.status === 'pending' || (r.status === 'approved' && r.decidedAt > rec.publishedAt))).reduce((a, r) => a + r.shares, 0);
   const room = Math.max(0, award.exercisable - held);
   if (shares > room) throw bad(room ? `You can request up to ${room} units now.` : 'There is nothing left to request on this award.');
-  const r = { id: newId('xr'), holderId: session.holderId, ...(rec.companyId ? { companyId: rec.companyId } : {}), holderName: rec.snapshot.holder.name, grantId, grantLabel: award.label, awardType: award.type, shares, strike: award.strike, cost: multiplyMoney(shares, award.strike), note: String(note || '').slice(0, 500), status: 'pending', createdAt: now, decidedAt: null, decisionNote: '', ledgerEntryId: null };
+  const r = { id: newId('xr'), holderId: session.holderId, ...(rec.companyId ? { companyId: rec.companyId } : {}), holderName: rec.snapshot.holder.name, grantId, grantLabel: award.label, awardType: award.type, shares, strike: award.strike, cost: multiplyMoney(shares, award.strike), note: text, status: 'pending', createdAt: now, decidedAt: null, decisionNote: '', ledgerEntryId: null };
   await store.put('requests', r.id, r, { holderId: session.holderId });
   return publicRequest(r);
 }
@@ -304,14 +312,14 @@ export async function cancelExerciseRequest(store, session, id, now = Date.now()
   const own = session.holderIds || [session.holderId];
   if (!r || !own.includes(r.holderId) || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
   if (r.status !== 'pending' || !canMove(r.status, 'cancelled')) throw new PortalError(409, 'not_pending', 'Only a pending request can be cancelled.');
-  r.status = 'cancelled'; r.decidedAt = now;
-  await store.put('requests', r.id, r, { holderId: r.holderId });
-  return publicRequest(r);
+  const next = { ...r, status: 'cancelled', decidedAt: now };
+  if (!(await store.replaceIf('requests', r.id, r, next, { holderId: r.holderId }))) throw new PortalError(409, 'not_pending', 'This request changed meanwhile.');
+  return publicRequest(next);
 }
 
 // admin side
 export async function listRequests(store, { status } = {}, scope) {
-  return (await store.list('requests')).map(r => r.value).filter(r => ['exercise', 'cashout'].includes(requestKind(r)) && inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt);
+  return (await store.list('requests')).map(r => r.value).filter(r => ['exercise', 'cashout'].includes(requestKind(r)) && inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt).map(withoutNotices);
 }
 export async function decideRequest(store, id, { decision, note, ledgerEntryId }, now = Date.now(), scope) {
   if (!['approved', 'declined'].includes(decision)) throw bad('decision must be approved or declined.');

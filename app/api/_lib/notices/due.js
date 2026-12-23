@@ -1,7 +1,9 @@
 // @ts-check
 // What is due today, worked out from the company data alone: vesting, offers and exercise windows. Nothing from
 // before the day a kind was switched on is returned, so switching one on never mails out history.
-import { deriveState, vestingSchedule, todayLocal } from '../../../src/model.js';
+import {
+  deriveState, vestingSchedule, vestedShares, restrictedVested, addDays, todayLocal,
+} from '../../../src/model.js';
 import { effectiveLedger } from '../../../src/corrections.js';
 import { offerStatus } from '../../../src/awardEvents.js';
 import { daysUntil } from '../../../src/schedule.js';
@@ -15,11 +17,20 @@ const CATCH_UP_DAYS = 7;
  * @typedef {{ data: Row, state: Row, today: string, settings: import('./kinds.js').Settings }} Scan
  */
 
-/** Whether `date` has come, is recent and is not before the kind was switched on. */
-function fresh(/** @type {Scan} */ scan, /** @type {string} */ kind, /** @type {string} */ date) {
-  const since = scan.settings.since[kind] || scan.today;
-  return !!date && date >= since && date <= scan.today && daysUntil(date, scan.today) <= CATCH_UP_DAYS;
+/**
+ * Whether `date` has come, is recent and is not before the kind was switched on.
+ * @param {import('./kinds.js').Settings} settings
+ * @param {string} kind
+ * @param {string} date
+ * @param {string} today
+ */
+export function isFresh(settings, kind, date, today) {
+  const since = settings.since[kind] || today;
+  return !!date && date >= since && date <= today && daysUntil(date, today) <= CATCH_UP_DAYS;
 }
+const fresh = (/** @type {Scan} */ scan, /** @type {string} */ kind, /** @type {string} */ date) => (
+  isFresh(scan.settings, kind, date, scan.today)
+);
 
 /** The smallest of the chosen days that has been reached, or 0 when none has. */
 const stageFor = (/** @type {number[]} */ days, /** @type {number} */ left) => days.find((d) => left <= d) || 0;
@@ -28,7 +39,12 @@ const stageFor = (/** @type {number[]} */ days, /** @type {number} */ left) => d
 function vestingHoldings(/** @type {Row} */ state) {
   const awards = [...state.grants, ...state.phantoms]
     .filter((g) => ['', 'accepted'].includes(offerStatus(g.offer, state.asOf)) && !g.expired)
-    .map((g) => ({ id: g.id, holderId: g.holderId, until: g.terminatedOn, rows: vestingSchedule(g) }));
+    .map((g) => ({
+      id: g.id, holderId: g.holderId, until: g.terminatedOn, rows: vestingSchedule(g),
+      // units given up before they vested, or missed on performance, come off the end of the schedule
+      vested: (/** @type {string} */ date) => Math.min(vestedShares(g, date, state.changesOfControl),
+        g.shares - (g.forfeitedUnvested || 0) - (g.performanceMissed || 0)),
+    }));
   // restricted stock that is still waiting for its holder's answer does not vest for them yet
   const waiting = new Set(state.rsaAwards.filter((/** @type {Row} */ a) => (
     !['', 'accepted'].includes(offerStatus(a.offer, state.asOf)))).map((/** @type {Row} */ a) => a.id));
@@ -36,6 +52,7 @@ function vestingHoldings(/** @type {Row} */ state) {
     .map((/** @type {Row} */ c) => ({
       id: c.id, holderId: c.holderId, until: c.terminatedOn,
       rows: vestingSchedule(/** @type {any} */ ({ ...c.restricted, shares: c.shares })),
+      vested: (/** @type {string} */ date) => restrictedVested(c, date, state.changesOfControl),
     }));
   return [...awards, ...restricted];
 }
@@ -43,7 +60,9 @@ function vestingHoldings(/** @type {Row} */ state) {
 /** @returns {Item[]} */
 function vestingItems(/** @type {Scan} */ scan) {
   return vestingHoldings(scan.state).flatMap((h) => h.rows
-    .filter((/** @type {Row} */ r) => r.shares > 0 && fresh(scan, 'vesting', r.date) && !(h.until && r.date > h.until))
+    .filter((/** @type {Row} */ r) => r.shares > 0 && fresh(scan, 'vesting', r.date) && !(h.until && r.date > h.until)
+      // the schedule as granted still has the date; say nothing when nothing more vests on it
+      && h.vested(r.date) > h.vested(addDays(r.date, -1)))
     .map((/** @type {Row} */ r) => ({ mail: 'vesting', holderId: h.holderId, subject: h.id, stage: r.date })));
 }
 

@@ -5,18 +5,18 @@
 // payments only: nothing here moves money.
 import { deriveState, fmvAt, todayLocal } from '../../../src/model.js';
 import { termsChangedSince } from '../../../src/offerTerms.js';
-import { keptHolder, sameHolder } from '../../../src/corrections.js';
+import { sameHolder } from '../../../src/corrections.js';
 import {
   EXERCISE_TYPES, cashOutBar, earlyRule, election83bDue, exerciseSettings, payoutPerUnit, paymentDeadline,
   taxEstimate, unitsHeld,
 } from '../../../src/exerciseTerms.js';
 import { netWithheld } from '../../../src/awardEvents.js';
 import { multiplyMoney } from '../../../src/money.js';
-import { emitEvent } from '../events.js';
 import { companyDocument } from './companyDocuments.js';
 import { newId, randomToken, sha256 } from './crypto.js';
+import { tellNotices, withNotices } from './outbox.js';
 import { canMove, requestKind } from './requestStates.js';
-import { PortalError, inScope, withAccount } from './service.js';
+import { PortalError, inScope } from './service.js';
 
 /** @typedef {Record<string, any>} Row */
 
@@ -36,7 +36,7 @@ const conflict = (/** @type {string} */ message, /** @type {string} */ code) => 
 const notFound = () => new PortalError(404, 'not_found', 'Request not found.');
 const clip = (/** @type {unknown} */ value, /** @type {number} */ size) => String(value ?? '').trim().slice(0, size);
 export const todayOf = (/** @type {{ now: number }} */ ctx) => todayLocal(new Date(ctx.now));
-const stateOn = (/** @type {RequestContext} */ ctx, /** @type {string} */ date) => /** @type {Row} */ (
+const stateOn = (/** @type {Pick<RequestContext, 'data'>} */ ctx, /** @type {string} */ date) => /** @type {Row} */ (
   deriveState(/** @type {any} */ (ctx.data), date)
 );
 const planOf = (/** @type {RequestContext} */ ctx, /** @type {Row} */ g) => (
@@ -60,27 +60,32 @@ async function holderRows(/** @type {RequestContext} */ ctx, /** @type {string} 
     .filter((r) => ['exercise', 'cashout'].includes(requestKind(r)));
 }
 
-/** Tells whoever delivers messages. The data holds ids, dates and counts only. */
-const tell = (/** @type {RequestContext} */ ctx, /** @type {any} */ kind, /** @type {Row} */ row,
-  /** @type {Record<string, any>} */ data = {}) => emitEvent(ctx.events || {}, {
+/** A notice about a request, to be written with the change it tells of. The data holds ids, dates and counts only. */
+const notice = (/** @type {RequestContext} */ ctx, /** @type {any} */ kind, /** @type {Row} */ row,
+  /** @type {Record<string, any>} */ data = {}) => ({
   kind, companyId: ctx.companyId, holderId: row.holderId, subject: row.id,
-  data: { grantId: row.grantId, shares: row.shares, ...data },
+  data: { grantId: row.grantId, shares: row.shares, ...data }, at: ctx.now,
 });
-const tellCancelled = (/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {string} */ reason) => (
-  requestKind(row) === 'cashout' ? tell(ctx, 'cashout.decided', row, { status: 'cancelled' })
-    : tell(ctx, 'exercise.cancelled', row, { reason })
+const cancelledNotice = (/** @type {RequestContext} */ ctx, /** @type {Row} */ row,
+  /** @type {string} */ reason) => (
+  requestKind(row) === 'cashout' ? notice(ctx, 'cashout.decided', row, { status: 'cancelled' })
+    : notice(ctx, 'exercise.cancelled', row, { reason })
 );
 
-/** Changes a row only if nobody else has since it was read. */
-async function move(/** @type {{ store: any }} */ ctx, /** @type {Row} */ row, /** @type {Row} */ changes) {
+/**
+ * Changes a row only if nobody else has since it was read, writing what there is to tell in the same write, and then
+ * tells it.
+ */
+async function move(/** @type {{ store: any, events?: Record<string, any> }} */ ctx, /** @type {Row} */ row,
+  /** @type {Row} */ changes, /** @type {import('./outbox.js').Pending[]} */ notices = []) {
   if (changes.status && changes.status !== row.status && !canMove(row.status, changes.status)) {
     throw conflict(`This request is ${row.status.replace('_', ' ')}.`, 'not_allowed');
   }
-  const next = /** @type {Row} */ ({ ...row, ...changes, rev: (row.rev || 0) + 1 });
+  const next = withNotices({ ...row, ...changes, rev: (row.rev || 0) + 1 }, notices);
   if (!await ctx.store.replaceIf('requests', row.id, row, next, { holderId: row.holderId })) {
     throw conflict('This request changed meanwhile. Reload and try again.', 'changed');
   }
-  return next;
+  return tellNotices(ctx, next);
 }
 
 /** Who decided, as the audit log takes it: a user id, or nobody when the shared admin token was used. */
@@ -100,8 +105,8 @@ async function audit(/** @type {RequestContext} */ ctx, /** @type {string} */ by
 
 // ---------- what a holder may ask for ----------
 /** The holder's own award, merged records included. */
-function ownAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ state, /** @type {string} */ holderId,
-  /** @type {string} */ grantId) {
+function ownAward(/** @type {Pick<RequestContext, 'data'>} */ ctx, /** @type {Row} */ state,
+  /** @type {string} */ holderId, /** @type {string} */ grantId) {
   const ids = sameHolder(ctx.data, holderId);
   return /** @type {Row[]} */ ([...state.grants, ...state.phantoms]).find((g) => g.id === grantId
     && ids.has(g.holderId));
@@ -218,34 +223,37 @@ export async function quoteRequest(ctx, session, ask) {
  * @param {RequestContext} ctx
  * @param {Row} session
  * @param {Row} ask the quote's choices, the typed name and the hash of the terms read
- * @returns {Promise<Row>} the row
+ * @returns {Promise<{ row: Row, repeated: boolean }>} repeated: this was asked already and is still waiting
  */
-export function createRequest(ctx, session, ask) {
-  return withAccount('request:' + keptHolder(ctx.data, session.holderId), async () => {
-    const { g, terms, termsHash, estimate } = await priced(ctx, session, ask);
-    if (ask.termsHash !== termsHash) {
-      throw conflict('The terms have changed. Read them again before you sign.', 'terms_changed');
-    }
-    const unready = /** @type {Row} */ (terms).agreement?.problem;
-    if (unready) throw conflict(unready, 'document_not_ready');
-    const name = clip(ask.name, 200);
-    if (!name) throw bad('Type your full name to sign.');
-    const cash = terms.kind === 'cashout';
-    const prefix = cash ? 'cr' : 'xr';
-    const row = {
-      id: newId(prefix), kind: terms.kind, tracked: true, rev: 0, status: 'pending', companyId: ctx.companyId,
-      holderId: session.holderId, holderName: terms.holder, grantId: g.id, grantLabel: terms.grantNumber,
-      awardType: terms.awardType, shares: terms.units, strike: g.strike || 0,
-      cost: 'amount' in terms ? terms.amount : terms.amountDue, method: 'method' in terms ? terms.method : 'cash',
-      early: 'early' in terms && !!terms.early, estimate,
-      reference: (cash ? 'CO-' : 'EX-') + randomToken(8).replace(/[^A-Za-z0-9]/g, 'X').slice(0, 8).toUpperCase(),
-      signed: { name, email: session.email, at: new Date(ctx.now).toISOString(), terms, termsHash },
-      note: clip(ask.note, 500), createdAt: ctx.now, decidedAt: null, decisionNote: '', ledgerEntryId: null,
-    };
-    await ctx.store.put('requests', row.id, row, { holderId: row.holderId });
-    await tell(ctx, cash ? 'cashout.requested' : 'exercise.requested', row);
-    return row;
-  });
+export async function createRequest(ctx, session, ask) {
+  // a second press of the button: it would ask the holder to pay twice. Looked for before the units are counted,
+  // since the first may have taken the last of them.
+  const waiting = (await holderRows(ctx, session.holderId)).find((r) => r.companyId === ctx.companyId
+    && r.status === 'pending' && r.grantId === ask.grantId && r.signed?.termsHash === ask.termsHash);
+  if (waiting) return { row: waiting, repeated: true };
+  const { g, terms, termsHash, estimate } = await priced(ctx, session, ask);
+  if (ask.termsHash !== termsHash) {
+    throw conflict('The terms have changed. Read them again before you sign.', 'terms_changed');
+  }
+  const unready = /** @type {Row} */ (terms).agreement?.problem;
+  if (unready) throw conflict(unready, 'document_not_ready');
+  const name = clip(ask.name, 200);
+  if (!name) throw bad('Type your full name to sign.');
+  const cash = terms.kind === 'cashout';
+  const prefix = cash ? 'cr' : 'xr';
+  const row = {
+    id: newId(prefix), kind: terms.kind, tracked: true, rev: 0, status: 'pending', companyId: ctx.companyId,
+    holderId: session.holderId, holderName: terms.holder, grantId: g.id, grantLabel: terms.grantNumber,
+    awardType: terms.awardType, shares: terms.units, strike: g.strike || 0,
+    cost: 'amount' in terms ? terms.amount : terms.amountDue, method: 'method' in terms ? terms.method : 'cash',
+    early: 'early' in terms && !!terms.early, estimate,
+    reference: (cash ? 'CO-' : 'EX-') + randomToken(8).replace(/[^A-Za-z0-9]/g, 'X').slice(0, 8).toUpperCase(),
+    signed: { name, email: session.email, at: new Date(ctx.now).toISOString(), terms, termsHash },
+    note: clip(ask.note, 500), createdAt: ctx.now, decidedAt: null, decisionNote: '', ledgerEntryId: null,
+  };
+  const asked = withNotices(row, [notice(ctx, cash ? 'cashout.requested' : 'exercise.requested', row)]);
+  await ctx.store.put('requests', row.id, asked, { holderId: row.holderId });
+  return { row: await tellNotices(ctx, asked), repeated: false };
 }
 
 // ---------- the ledger ----------
@@ -264,13 +272,13 @@ async function settle(/** @type {RequestContext} */ ctx, /** @type {Row} */ row)
   // the ledger decides: an entry that reaches the records late still counts, even if the confirmation was undone
   if (!row.tracked || row.status === 'pending' || !canMove(row.status, 'completed') || !isSaved(ctx, row)) return row;
   const saved = /** @type {Row[]} */ (ctx.data.ledger).find((e) => e.id === requestEntryId(row));
-  const done = await move(ctx, row, {
+  const electionDue = row.early ? election83bDue(String(saved?.date)) : '';
+  const told = requestKind(row) === 'cashout' ? notice(ctx, 'cashout.decided', row, { status: 'completed' })
+    : notice(ctx, 'exercise.completed', row, electionDue ? { electionDue } : {});
+  return move(ctx, row, {
     status: 'completed', completedAt: ctx.now, ledgerEntryId: requestEntryId(row),
-    ...(row.early ? { electionDue: election83bDue(String(saved?.date)) } : {}),
-  });
-  if (requestKind(done) === 'cashout') await tell(ctx, 'cashout.decided', done, { status: 'completed' });
-  else await tell(ctx, 'exercise.completed', done, done.electionDue ? { electionDue: done.electionDue } : {});
-  return done;
+    ...(electionDue ? { electionDue } : {}),
+  }, [told]);
 }
 
 const overdue = (/** @type {RequestContext} */ ctx, /** @type {Row} */ row) => (
@@ -280,9 +288,8 @@ const overdue = (/** @type {RequestContext} */ ctx, /** @type {Row} */ row) => (
 /** Cancels a request the holder can no longer be asked to pay. */
 async function lapse(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {string} */ reason,
   /** @type {string} */ decisionNote) {
-  const next = await move(ctx, row, { status: 'cancelled', decidedAt: ctx.now, reason, decisionNote });
-  await tellCancelled(ctx, next, reason);
-  return next;
+  return move(ctx, row, { status: 'cancelled', decidedAt: ctx.now, reason, decisionNote },
+    [cancelledNotice(ctx, row, reason)]);
 }
 
 /** Cancels a request whose payment deadline has passed without the holder reporting a payment. */
@@ -320,14 +327,14 @@ async function keepDeadline(/** @type {RequestContext} */ ctx, /** @type {Row} *
   const chosen = row.chosenPayBy || row.payBy;
   const payBy = paymentDeadline(chosen, 0, ...closing);
   if (payBy === row.payBy) return row;
-  const next = await move(ctx, row, { payBy, chosenPayBy: chosen });
-  if (payBy >= todayOf(ctx)) await tell(ctx, 'exercise.payment_due', next, { payBy });
-  return next;
+  const due = payBy >= todayOf(ctx) ? [notice(ctx, 'exercise.payment_due', row, { payBy })] : [];
+  return move(ctx, row, { payBy, chosenPayBy: chosen }, due);
 }
 
 /** A row brought up to date: completed if its entry is saved, cancelled if it can no longer be paid. */
 const fresh = async (/** @type {RequestContext} */ ctx, /** @type {Row} */ row) => (
-  expire(ctx, await keepDeadline(ctx, await settle(ctx, row)))
+  // what an earlier change could not tell is told first
+  expire(ctx, await keepDeadline(ctx, await settle(ctx, await tellNotices(ctx, row))))
 );
 
 /**
@@ -357,12 +364,12 @@ async function tracked(/** @type {RequestContext} */ ctx, /** @type {string} */ 
 
 // ---------- the admin's decisions ----------
 /** Refuses when what the holder signed is no longer what the records give on that day. */
-function checkStillTrue(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {Row} */ g,
+function checkStillTrue(/** @type {Pick<RequestContext, 'data'>} */ ctx, /** @type {Row} */ row, /** @type {Row} */ g,
   /** @type {string} */ date, /** @type {string | undefined} */ through) {
   const signed = row.signed.terms;
   // a split, repricing or correction changes what a unit is, even where the price happens to read the same
   const changed = termsChangedSince(ctx.data, row.grantId, row.createdAt, through)
-    || (g.strike || 0) !== row.strike || g.label !== row.grantLabel
+    || (g.strike || 0) !== row.strike || (g.label || '') !== (row.grantLabel || '')
     || (row.method === 'net' && fmvAt(/** @type {any} */ (ctx.data), date)?.value !== signed.valuePerShare);
   if (changed) {
     throw conflict('The terms changed after the holder signed. Decline or cancel, and ask them to send it again.',
@@ -374,8 +381,8 @@ function checkStillTrue(/** @type {RequestContext} */ ctx, /** @type {Row} */ ro
  * The award of a request as it stood on a day: still there, open and unchanged. The day is today for an approval, and
  * the day the money arrived for a confirmation, so a payment made in time still counts when it is confirmed late.
  */
-function checkedAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {string} */ date,
-  /** @type {string | undefined} */ through = undefined) {
+export function checkedAward(/** @type {Pick<RequestContext, 'data'>} */ ctx, /** @type {Row} */ row,
+  /** @type {string} */ date, /** @type {string | undefined} */ through = undefined) {
   const g = ownAward(ctx, stateOn(ctx, date), row.holderId, row.grantId);
   if (!g) throw conflict('That award is no longer on the ledger.', 'no_award');
   if (requestKind(row) === 'exercise' && g.windowClosesOn && date > g.windowClosesOn) {
@@ -429,22 +436,23 @@ export async function decide(ctx, id, { decision, note, payBy }, by) {
   const cash = requestKind(row) === 'cashout';
   const decided = { decidedAt: ctx.now, decidedBy: by, decisionNote: clip(note, 500) };
   if (decision === 'declined') {
-    const next = await move(ctx, row, { ...decided, status: 'declined' });
+    const next = await move(ctx, row, { ...decided, status: 'declined' }, [cash
+      ? notice(ctx, 'cashout.decided', row, { status: 'declined' }) : notice(ctx, 'exercise.declined', row)]);
     await audit(ctx, by, 'declined', next);
-    await (cash ? tell(ctx, 'cashout.decided', next, { status: 'declined' }) : tell(ctx, 'exercise.declined', next));
     return next;
   }
   const g = checkedAward(ctx, row, todayOf(ctx));
   await checkRoom(ctx, row, g);
   const due = !cash && row.cost > 0;
+  const last = due ? chosenDeadline(ctx, row, payBy) : '';
+  const notices = [cash ? notice(ctx, 'cashout.decided', row, { status: 'approved' })
+    : notice(ctx, 'exercise.approved', row)];
+  if (due) notices.push(notice(ctx, 'exercise.payment_due', row, { payBy: last }));
   const next = await move(ctx, row, {
     ...decided, status: due ? 'awaiting_payment' : 'approved',
-    ...(due ? { payBy: chosenDeadline(ctx, row, payBy), chosenPayBy: undefined } : {}),
-  });
+    ...(due ? { payBy: last, chosenPayBy: undefined } : {}),
+  }, notices);
   await audit(ctx, by, 'approved', next);
-  if (cash) await tell(ctx, 'cashout.decided', next, { status: 'approved' });
-  else await tell(ctx, 'exercise.approved', next);
-  if (due) await tell(ctx, 'exercise.payment_due', next, { payBy: next.payBy });
   return next;
 }
 
@@ -546,8 +554,9 @@ export async function reopen(ctx, id, body, by) {
   }
   /** What is taken off the row stays in its history. */
   const undone = (/** @type {Row} */ what) => [...(row.undone || []), { by, at: ctx.now, ...what }];
-  const changed = async (/** @type {Row} */ changes) => {
-    const next = await move(ctx, row, changes);
+  const changed = async (/** @type {Row} */ changes,
+    /** @type {import('./outbox.js').Pending[]} */ notices = []) => {
+    const next = await move(ctx, row, changes, notices);
     await audit(ctx, by, 'confirmation_undone', next);
     return next;
   };
@@ -555,13 +564,11 @@ export async function reopen(ctx, id, body, by) {
     return changed({ confirmed: null, undone: undone({ confirmed: row.confirmed }) });
   }
   if (!closingDays(ctx, row)) throw conflict('That award is no longer on the ledger. Cancel the request.', 'no_award');
-  const next = await changed({
-    status: 'awaiting_payment', confirmed: null, payment: null, payBy: chosenDeadline(ctx, row, body.payBy),
-    chosenPayBy: undefined,
+  const payBy = chosenDeadline(ctx, row, body.payBy);
+  return changed({
+    status: 'awaiting_payment', confirmed: null, payment: null, payBy, chosenPayBy: undefined,
     decisionNote: clip(body.note, 500), undone: undone({ confirmed: row.confirmed, payment: row.payment }),
-  });
-  await tell(ctx, 'exercise.payment_due', next, { payBy: next.payBy });
-  return next;
+  }, [notice(ctx, 'exercise.payment_due', row, { payBy })]);
 }
 
 /**
@@ -577,9 +584,8 @@ export async function adminCancel(ctx, id, body, by) {
   if (row.confirmed) throw conflict('The payment is confirmed. Undo that first.', 'confirmed');
   const next = await move(ctx, row, {
     status: 'cancelled', decidedAt: ctx.now, decidedBy: by, reason: 'company', decisionNote: clip(body.note, 500),
-  });
+  }, [cancelledNotice(ctx, row, 'company')]);
   await audit(ctx, by, 'cancelled', next);
-  await tellCancelled(ctx, next, 'company');
   return next;
 }
 
@@ -604,9 +610,8 @@ export async function holderCancel(ctx, session, id) {
   if (!before.includes(row.status) || row.confirmed) {
     throw conflict('This request can no longer be cancelled here. Ask the company.', 'not_allowed');
   }
-  const next = await move(ctx, row, { status: 'cancelled', decidedAt: ctx.now, reason: 'holder' });
-  await tellCancelled(ctx, next, 'holder');
-  return next;
+  return move(ctx, row, { status: 'cancelled', decidedAt: ctx.now, reason: 'holder' },
+    [cancelledNotice(ctx, row, 'holder')]);
 }
 
 /** A receipt must be a file this holder sent in. */
@@ -641,11 +646,9 @@ export async function reportPayment(ctx, session, id, body) {
     throw bad(`Give the day you paid, between ${asked} and today.`);
   }
   const uploadId = await ownReceipt(ctx, session, body.uploadId);
-  const next = await move(ctx, row, {
+  return move(ctx, row, {
     status: 'payment_reported', payment: { reference, paidOn, uploadId, reportedAt: ctx.now },
-  });
-  await tell(ctx, 'exercise.payment_reported', next, { paidOn });
-  return next;
+  }, [notice(ctx, 'exercise.payment_reported', row, { paidOn })]);
 }
 
 /** Largest number of units each request form may offer, per award. */

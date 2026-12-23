@@ -4,7 +4,7 @@
 import { vestingSchedule, deriveState } from './model.js';
 import { grantNoticeDoc } from './docs.js';
 import { sendForSignature } from './signing.js';
-import { makeDocument, templateForPurpose } from './wordDocs.js';
+import { makeDocument, templateForPurpose, templatesInUse } from './wordDocs.js';
 import { wordStore } from './wordStore.js';
 import { portalCall, publishSnapshots } from './portalAdmin.js';
 import { NOTICE_TYPES } from './offerTerms.js';
@@ -227,6 +227,7 @@ async function offerAward(/** @type {PageContext} */ ctx, /** @type {Submission}
   if (!await ctx.sure(`Offer ${award.label} to ${nameOf(ctx, award.holderId)}?`, {
     text: `It counts as accepted now. Once offered, it is cancelled if it is not accepted by ${expiresOn}.`,
   })) return false;
+  const templates = templatesInUse(ctx.data);
   let envelopeId = '';
   if (noticeNeeded(award)) {
     try {
@@ -236,7 +237,7 @@ async function offerAward(/** @type {PageContext} */ ctx, /** @type {Submission}
       return refuse(ctx, submission, 'offer-new', [`Not offered. The grant notice was not sent: ${why}`]);
     }
   }
-  const problems = await commitEntries(ctx, [{ ...first, ...(envelopeId ? { envelopeId } : {}) }]);
+  const problems = await commitEntries(ctx, [{ ...first, templates, ...(envelopeId ? { envelopeId } : {}) }]);
   if (problems.length) return refuse(ctx, submission, 'offer-new', problems);
   forgetDraft('offer-new');
   await publish(ctx, [award.holderId]);
@@ -338,8 +339,10 @@ async function resendNotice(/** @type {PageContext} */ ctx, /** @type {string} *
   const offer = offerOverview(ctx.data, ctx.today()).offers.find((o) => o.id === grantId);
   if (!offer || !isWaiting(offer)) return;
   try {
+    const templates = templatesInUse(ctx.data);
     const envelopeId = await sendNotice(ctx, grantId);
-    const entry = offerEntry(ctx.user.email, ctx.today(), { grantId, expiresOn: offer.expiresOn, envelopeId });
+    const entry = offerEntry(ctx.user.email, ctx.today(),
+      { grantId, expiresOn: offer.expiresOn, envelopeId, templates });
     const problems = await commitEntries(ctx, [entry]);
     if (problems.length) return ctx.alert(problems.join('\n'));
     await publish(ctx, [offer.holderId]);

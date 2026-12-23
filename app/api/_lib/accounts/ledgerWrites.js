@@ -17,6 +17,7 @@ import { applyOperation } from './accessOps.js';
 import { stampFormat } from './dataFormat.js';
 import { OPERATIONS } from '../../../src/accessModel.js';
 import { portalSaveProblems } from '../portal/saveGuard.js';
+import { withCompanyLock } from '../companyLock.js';
 
 /** @typedef {import('./store.js').MemoryAccountStore} Store */
 /** @typedef {import('../../../src/types.js').RawData} Data */
@@ -82,6 +83,14 @@ async function write({ store, keys, auth, companyId, now }, expected, data, acti
   return { version: record.version, updatedAt: now };
 }
 
+/** Writes the refusal to the audit log and throws it. */
+async function refuse(/** @type {Target} */ { store, auth, companyId, now }, /** @type {number} */ expected,
+  /** @type {{code: string, message: string, entryId: string}[]} */ problems) {
+  const detail = { version: expected, ...refusalDetail(problems) };
+  await audit(store, { companyId, userId: auth.user.id, action: 'data.refused', detail }, now);
+  throw refused(problems);
+}
+
 /**
  * Save the company's data over the version the caller edited.
  * @param {Store} store account store
@@ -94,25 +103,45 @@ async function write({ store, keys, auth, companyId, now }, expected, data, acti
  * @returns {Promise<{version: number, updatedAt: number}>}
  */
 export async function putCompanyData(store, keys, auth, companyId, change, now = Date.now(), portal = undefined) {
-  const { data, ifMatch } = change;
   await requireRole(store, auth.user.id, companyId, WRITE);
-  const expected = expectedVersion(ifMatch);
-  checkData(data);
+  const expected = expectedVersion(change.ifMatch);
+  checkData(change.data);
+  const target = { store, keys, auth, companyId, now };
+  return withCompanyLock(store, companyId, () => checkedPut(target, expected, change, portal));
+}
+
+/**
+ * The check and the write of a save, with the company locked so that nothing changes in the portal in between.
+ * @type {(target: Target, expected: number, change: {data: Data|null, importHistory?: boolean},
+ *   portal?: () => Promise<any>) => Promise<{version: number, updatedAt: number}>}
+ */
+async function checkedPut(target, expected, change, portal) {
+  const { store, keys, auth, companyId, now } = target;
+  const { data } = change;
   const record = await currentRecord(store, companyId, expected);
   const previous = decryptJson(keys, companyId, record);
   const broken = checkSave(previous, data);
   const imported = change.importHistory === true && !previous?.ledger?.length;
   let problems = broken;
   if (!problems.length && !imported) problems = attributionProblems(previous, data, auth.user.email, now);
-  if (!problems.length && !imported) problems = await portalSaveProblems(portal, companyId, previous, data);
-  if (problems.length) {
-    const detail = { version: expected, ...refusalDetail(problems) };
-    await audit(store, { companyId, userId: auth.user.id, action: 'data.refused', detail }, now);
-    throw refused(problems);
-  }
-  const target = { store, keys, auth, companyId, now };
+  // an imported history names requests and answers too, so it is held to them like any save
+  if (!problems.length) problems = await portalSaveProblems(portal, companyId, previous, data);
+  if (problems.length) await refuse(target, expected, problems);
   if (!imported) return write(target, expected, data, 'data.updated');
   return write(target, expected, data, 'data.history_imported', { entries: data?.ledger?.length || 0 });
+}
+
+/**
+ * The saved records, or null when a newer release wrote them: restoring an older version is the way back from that.
+ * @returns {Data | null}
+ */
+function readable(/** @type {any} */ keys, /** @type {string} */ companyId, /** @type {any} */ record) {
+  try {
+    return decryptJson(keys, companyId, record);
+  } catch (e) {
+    if (/** @type {{ code?: string }} */ (e).code === 'data_too_new') return null;
+    throw e;
+  }
 }
 
 /**
@@ -126,14 +155,21 @@ export async function putCompanyData(store, keys, auth, companyId, change, now =
  * @param {number} [now]
  * @returns {Promise<{version: number, updatedAt: number}>}
  */
-export async function restoreVersion(store, keys, auth, companyId, version, ifMatch, now = Date.now()) {
+export async function restoreVersion(store, keys, auth, companyId, version, ifMatch, now = Date.now(),
+  portal = undefined) {
   await requireRole(store, auth.user.id, companyId, OWNER);
   const old = await store.getVersion(companyId, Number(version));
   if (!old) throw new AccountError(404, 'not_found', 'That version is no longer kept.');
-  const current = await store.getData(companyId);
-  const expected = expectedVersion(ifMatch ?? current?.version);
-  const data = decryptJson(keys, companyId, old);
-  return write({ store, keys, auth, companyId, now }, expected, data, 'data.restored', { restored: Number(version) });
+  const target = { store, keys, auth, companyId, now };
+  return withCompanyLock(store, companyId, async () => {
+    const current = await store.getData(companyId);
+    const expected = expectedVersion(ifMatch ?? current?.version);
+    const data = decryptJson(keys, companyId, old);
+    const previous = current && readable(keys, companyId, current);
+    const problems = await portalSaveProblems(portal, companyId, previous, data);
+    if (problems.length) await refuse(target, expected, problems);
+    return write(target, expected, data, 'data.restored', { restored: Number(version) });
+  });
 }
 
 /**
@@ -149,7 +185,8 @@ export async function restoreVersion(store, keys, auth, companyId, version, ifMa
 export async function clearCompanyData(store, keys, auth, companyId, ifMatch, now = Date.now()) {
   await requireRole(store, auth.user.id, companyId, OWNER);
   const expected = expectedVersion(ifMatch);
-  return write({ store, keys, auth, companyId, now }, expected, null, 'data.cleared');
+  const target = { store, keys, auth, companyId, now };
+  return withCompanyLock(store, companyId, () => write(target, expected, null, 'data.cleared'));
 }
 
 /**
@@ -169,6 +206,15 @@ export async function putRoleChange(store, keys, auth, companyId, change, now = 
   if (access.role !== CUSTOM || !access.def || !Object.hasOwn(OPERATIONS, op)) throw noAccess();
   if (!can(access, ...OPERATIONS[op])) throw noAccess();
   const expected = expectedVersion(change.ifMatch);
+  const target = { store, keys, auth, companyId, now };
+  return withCompanyLock(store, companyId, () => checkedRoleChange(target, { access, op, expected }, change, portal));
+}
+
+/** The check and the write of a role change, with the company locked. */
+async function checkedRoleChange(/** @type {Target} */ target, /** @type {Record<string, any>} */ asked,
+  /** @type {{args: unknown}} */ change, /** @type {(() => Promise<any>) | undefined} */ portal) {
+  const { store, keys, auth, companyId, now } = target;
+  const { access, op, expected } = asked;
   const record = await store.getData(companyId);
   // the current version is all a refused caller learns: not when it was saved
   if (!record || record.version !== expected) throw conflict(record && { version: record.version });
@@ -188,7 +234,6 @@ export async function putRoleChange(store, keys, auth, companyId, change, now = 
     throw new AccountError(422, 'ledger_rejected',
       'Not saved: this change breaks a ledger rule. Ask an owner or admin to look at it.');
   }
-  const target = { store, keys, auth, companyId, now };
   const saved = await write(target, expected, result.data, 'data.role_change', about);
   return { ...saved, id: result.ids[0] || '' };
 }

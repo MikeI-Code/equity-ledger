@@ -167,8 +167,12 @@ Register `<first APP_ORIGIN>/api/account/sso/callback` as the redirect address a
   outside production).
 - Single sign-on never creates an account or gives access. The person must already have accepted an invitation and
   belong to a company.
-- The first sign-in links the account by an email address the provider marks as verified. After that the provider's
-  issuer and subject are what count. There is no screen to undo a link: remove the member instead.
+- The first sign-in does not sign anyone in. It finds the account by an email address the provider marks as verified,
+  then asks for that account's password (and two-step code) in the same browser, within 10 minutes; that sign-in makes
+  the link. An address alone is not enough: nothing here shows that whoever made an account can read its address, so
+  someone could have made it with another person's. After the link the provider's issuer and subject are what count.
+  There is no screen to undo a link: remove the member instead.
+- Links made before this rule stay. If an account may have been made by the wrong person, remove that member.
 - Lockout applies, and someone with two-step sign-in is still asked for their code.
 - Password sign-in stays available. Removing someone at the provider does not remove them here.
 

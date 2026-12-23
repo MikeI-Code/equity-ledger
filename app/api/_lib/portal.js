@@ -30,6 +30,7 @@ import { delivers, emitEvent } from './events.js';
 import { withCapTableLevel } from './portal/capTableView.js';
 import { beneficiaryRoute, forgetLevel, holderAdminRoute } from './portal/holderRoutes.js';
 import { holderNotices, saveHolderChoices, companySettings } from './notices/holder.js';
+import { withCompanyLock } from './companyLock.js';
 import { holderIdentity } from './portal/identity.js';
 import { onePersonRows, removeAccess } from './portal/mergedAccess.js';
 
@@ -137,6 +138,13 @@ async function asPerson(env, company, session) {
   }
 }
 
+/** Every record that is the invited person today; undefined when the company's records cannot be read. */
+async function invitedPerson(env, accounts, invite) {
+  const company = await uploadContext(env, accounts, { companyId: invite.companyId || '' });
+  const { holderIds } = await asPerson(env, company, { holderId: invite.holderId });
+  return holderIds && new Set(holderIds);
+}
+
 /** Announcements, statements and email choices; the page still loads when they cannot be read. */
 async function noticesForHolder(company, session) {
   if (session.guest) return {};
@@ -186,7 +194,8 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       }
       if (path === '/revoke' && m === 'POST') {
         const company = await uploadContext(env, accounts, { companyId: scope.companyId });
-        return json(200, await removeAccess({ store, company, env, scope, now }, String(data.holderId || '')));
+        return json(200, await withCompanyLock(store, company?.companyId || scope.companyId,
+          () => removeAccess({ store, company, env, scope, now }, String(data.holderId || ''))));
       }
       if (path === '/admin/status' && m === 'GET') {
         const company = await uploadContext(env, accounts, { companyId: scope.companyId });
@@ -254,7 +263,8 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         // the checked flow sends its own events; the simple one is announced here
         let request = await decideTracked(await requestServer(), id, data, adminName(scope));
         if (!request) {
-          request = await svc.decideRequest(store, id, data, now, scope);
+          request = await withCompanyLock(store, scope.companyId,
+            () => svc.decideRequest(store, id, data, now, scope));
           await exerciseEvent(env, now, `exercise.${request.status}`, scope.companyId, request, request.holderId);
           const company = await uploadContext(env, accounts, { companyId: scope.companyId });
           const { userId, via } = actor(adminName(scope));
@@ -279,7 +289,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (AUTH_PATHS.has(path) && m === 'POST') {
       if (limited('auth:' + ip, 30, 600000)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
       if (path === '/invite/inspect') return json(200, await svc.inspectInvite(store, data.token, now));
-      if (path === '/invite/accept') { const s = await svc.acceptInvite(store, data, now); if (s.needsCode) return json(200, { needsCode: true, email: s.email }); return json(200, { ok: true }, setSession(s, env)); }
+      if (path === '/invite/accept') { const s = await svc.acceptInvite(store, data, now, { samePerson: (inv) => invitedPerson(env, accounts, inv) }); if (s.needsCode) return json(200, { needsCode: true, email: s.email }); return json(200, { ok: true }, setSession(s, env)); }
       if (path === '/password/forgot') {
         const portal = origins(env)[0], email = svc.normEmail(data.email);
         if (!mail || !portal) return err(503, 'email_unavailable', 'Password links cannot be emailed here. Ask the company to send you a new invitation.');
@@ -371,14 +381,15 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const server = { env, store, company: await uploadContext(env, accounts, session), signing, now };
       const out = await holderRequestRoute(server, session, decodeURIComponent(path), data);
       if (out) {
-        // the emails speak of exercising, so a cash-out sends none
-        if (path === '/requests' && out.request.kind !== 'cashout') {
+        const { repeated, ...answer } = out;
+        // the emails speak of exercising, so a cash-out sends none; nor does a request sent a second time
+        if (path === '/requests' && !repeated && out.request.kind !== 'cashout') {
           await tell(notify, async (n) => {
             const { accounts: acc, companyId: id, companyName: name } = server.company;
             if ((await companySettings(acc, id)).on.exercise_asked) n.exerciseAsked(acc, { id, name }, { id: session.holderId, name: session.name || session.email });
           });
         }
-        return json(200, out);
+        return json(200, answer);
       }
     }
     const te = path.match(/^\/tenders\/([A-Za-z0-9_-]{1,80})\/election$/);
@@ -390,7 +401,10 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       return json(200, await tenders.elect(ctx, store, session, { offerId: te[1], shares: data.shares }, now));
     }
     if (path === '/requests' && m === 'POST') {
-      const request = await svc.createExerciseRequest(store, await person(), data, now);
+      const who = await person();
+      const { repeated, ...request } = await withCompanyLock(store, session.companyId,
+        () => svc.createExerciseRequest(store, who, data, now));
+      if (repeated) return json(200, { request });
       await exerciseEvent(env, now, 'exercise.requested', session.companyId, request, session.holderId);
       await tell(notify, async (n) => {
         const ctx = await uploadContext(env, accounts, session);
@@ -400,7 +414,9 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     }
     const cm = path.match(/^\/requests\/([^/]+)\/cancel$/);
     if (cm && m === 'POST') {
-      const request = await svc.cancelExerciseRequest(store, await person(), decodeURIComponent(cm[1]), now);
+      const who = await person();
+      const request = await withCompanyLock(store, session.companyId,
+        () => svc.cancelExerciseRequest(store, who, decodeURIComponent(cm[1]), now));
       await exerciseEvent(env, now, 'exercise.cancelled', session.companyId, request, session.holderId);
       return json(200, { request });
     }

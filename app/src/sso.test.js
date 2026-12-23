@@ -113,7 +113,31 @@ check((await visit('/sso/start', '', { ...env, OIDC_ISSUER: '' })).status === 40
 const config = await handleAccount(new Request(ORIGIN + '/api/account/config'), env, { store });
 check(/** @type {any} */ (await config.json()).sso.label, 'the sign-in page is told it is on');
 
+/** A password sign-in in the browser that holds `cookie`; true when it gave a session. */
+async function withPassword(/** @type {string} */ email, /** @type {string} */ cookie) {
+  const res = await handleAccount(new Request(ORIGIN + '/api/account/login', {
+    method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ email, password: 'a-long-password' }),
+  }), env, { store });
+  return res.status === 200 && !!res.headers.get('set-cookie')?.startsWith('account_session=');
+}
+const linkedTo = async (/** @type {string} */ email) => (await store.getUserByEmail(email))?.sso?.sub;
+
 const ada = { sub: 'sub-owner', email: 'Owner@example.test', email_verified: true };
+// nothing has ever shown that the person who made an account can read its address: someone else may have made it
+// with this address before its owner first came. So the first single sign-on proves the account with its password.
+const unproven = (await signIn(ada)).done;
+check(refused(unproven, 'sso-link'), 'an account is not linked by its address alone: ' + unproven.location);
+check(!await linkedTo('owner@example.test'), 'nothing is linked yet');
+check(/HttpOnly/.test(unproven.cookie) && /Path=\/api\/account/.test(unproven.cookie), 'the pending link is kept');
+const pending = unproven.cookie.split(';')[0];
+await client.signUp('other@example.test');
+check(await withPassword('other@example.test', pending) && !await linkedTo('other@example.test')
+  && !await linkedTo('owner@example.test'), 'signing in to another account links neither');
+check(await withPassword('owner@example.test', 'sso_link=forged') && !await linkedTo('owner@example.test'),
+  'a forged pending link does nothing');
+check(await withPassword('owner@example.test', pending), 'the password of the account itself');
+check(await linkedTo('owner@example.test') === 'sub-owner', 'links it');
 const first = await signIn(ada);
 check(signedIn(first.done), 'the owner signs in: ' + first.done.location);
 const q = first.to.searchParams;
@@ -140,7 +164,7 @@ check(refused((await signIn({ sub: 'n', email: 'nobody@example.test', email_veri
   'an unknown person is refused');
 check(refused((await signIn({ sub: 'l', email: 'loner@example.test', email_verified: true })).done, 'sso-no-access'),
   'an account with no company is refused');
-check(await store.countUsers() === userCount, 'no account was created');
+check(await store.countUsers() === userCount + 1, 'no account was created by single sign-on');
 check(refused((await signIn({ sub: 'u', email: 'owner@example.test', email_verified: 'true' })).done,
   'sso-unverified'), 'an unverified address is refused');
 
