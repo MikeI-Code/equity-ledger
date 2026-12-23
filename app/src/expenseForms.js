@@ -16,6 +16,9 @@ export const reportOf = (/** @type {PageContext} */ ctx, /** @type {string | und
   reports(ctx).find((r) => r.id === id)
 );
 
+/** The draft of one form of one report: a refused entry must never fill another report's form. */
+export const draftKey = (/** @type {string} */ form, /** @type {string} */ reportId) => `${form}:${reportId}`;
+
 /** The rates a report may carry, with the lowest and highest accepted, in percent. */
 export const RATES = /** @type {const} */ ({
   forfeitureRate: ['Expected forfeitures a year %', 0, 100],
@@ -99,8 +102,9 @@ export function saveSettings(/** @type {PageContext} */ ctx, /** @type {Submissi
   const report = reportOf(ctx, submission.form.dataset.id);
   if (!report) return false;
   const { settings, problems } = settingsFrom(formValues(submission.form), report);
-  if (problems.length) return refuse(ctx, submission, 'ex-settings', problems);
-  return keep(ctx, submission, 'ex-settings', { ...report, ...settings }, 'Settings saved.');
+  const key = draftKey('ex-settings', report.id);
+  if (problems.length) return refuse(ctx, submission, key, problems);
+  return keep(ctx, submission, key, { ...report, ...settings }, 'Settings saved.');
 }
 
 /** The assumption fields that are numbers: label, lowest, highest, and whether it may be left empty. */
@@ -135,8 +139,9 @@ export function saveAssumptions(/** @type {PageContext} */ ctx, /** @type {Submi
     }
     assumptions[id] = /** @type {any} */ (made);
   }
-  if (problems.length) return refuse(ctx, submission, 'ex-assumptions', problems);
-  return keep(ctx, submission, 'ex-assumptions', { ...report, assumptions }, 'Assumptions stored with the report.');
+  const key = draftKey('ex-assumptions', report.id);
+  if (problems.length) return refuse(ctx, submission, key, problems);
+  return keep(ctx, submission, key, { ...report, assumptions }, 'Assumptions stored with the report.');
 }
 
 /** Records how probable a performance condition was judged on a date. */
@@ -149,14 +154,15 @@ export function saveAssessment(/** @type {PageContext} */ ctx, /** @type {Submis
   if (!key) problems.push('Choose a condition.');
   if (!DAY.test(date)) problems.push('Give the date of the assessment.');
   const pct = numberIn(text(values, 'pct'), 'Expected payout %', 0, 100, problems);
-  if (problems.length) return refuse(ctx, submission, 'ex-probability', problems);
+  const form = draftKey('ex-probability', report.id);
+  if (problems.length) return refuse(ctx, submission, form, problems);
   const others = (report.probability?.[key] || []).filter((a) => a.date !== date);
   const probability = {
     ...report.probability,
     [key]: [...others, { date, probable: list(values, 'probable').length > 0, pct }]
       .sort((a, b) => a.date.localeCompare(b.date)),
   };
-  return keep(ctx, submission, 'ex-probability', { ...report, probability }, 'Assessment recorded.');
+  return keep(ctx, submission, form, { ...report, probability }, 'Assessment recorded.');
 }
 
 /** Records whether units given up were cancelled or forfeited. */
@@ -167,7 +173,8 @@ export function saveTreatments(/** @type {PageContext} */ ctx, /** @type {Submis
   const treatments = Object.fromEntries(Object.keys(values).filter((k) => k.startsWith('treat:')).map((k) => (
     [k.slice(6), text(values, k) === 'forfeiture' ? 'forfeiture' : 'cancellation']
   )));
-  return keep(ctx, submission, 'ex-treatment', /** @type {Report} */ ({ ...report, treatments }), 'Saved.');
+  const key = draftKey('ex-treatment', report.id);
+  return keep(ctx, submission, key, /** @type {Report} */ ({ ...report, treatments }), 'Saved.');
 }
 
 /** Locks the periods up to the chosen end, after asking. */
@@ -176,12 +183,13 @@ export async function submitLock(/** @type {PageContext} */ ctx, /** @type {Subm
   if (!report) return false;
   const through = text(formValues(submission.form), 'through');
   const made = lockThrough(ctx.data, report, through, { by: ctx.user.email, on: ctx.today() });
-  if ('problem' in made) return refuse(ctx, submission, 'ex-lock', [made.problem]);
+  const key = draftKey('ex-lock', report.id);
+  if ('problem' in made) return refuse(ctx, submission, key, [made.problem]);
   const unreviewed = buildReport(ctx.data, report).items
     .filter((m) => !m.missing && !m.assumption.reviewed).length;
   const warning = unreviewed ? ` ${unreviewed} awards have assumptions nobody has marked as reviewed.` : '';
   if (!await ctx.sure(`Lock every period up to ${through}? A lock cannot be undone.${warning}`)) return false;
-  return keep(ctx, submission, 'ex-lock', made.report, `Locked through ${through}.`);
+  return keep(ctx, submission, key, made.report, `Locked through ${through}.`);
 }
 
 /** Deletes a report that has no locked period. */
