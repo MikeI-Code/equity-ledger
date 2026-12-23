@@ -33,12 +33,20 @@ const ada = async (/** @type {Awaited<ReturnType<typeof requestServer>>} */ t) =
   assert.equal(back.undone[0].confirmed.reference, 'BANK-9', 'who confirmed the money is kept');
   assert.equal(back.undone[0].confirmed.by, 'admin token');
   assert.equal(back.undone[1].payment.reference, 'WIRE-1', 'and the report that was set aside');
+  const paid = await t.post(`/requests/${id}/payment`, { reference: 'WIRE-2' }, cookie);
+  const withdrawn = await t.ask(cookie, { grantId: 'g1', shares: 5 });
+  const cancelled = await t.post(`/requests/${withdrawn}/cancel`, {}, cookie);
+  for (const answer of [paid, cancelled]) {
+    assert(!/BANK-9|admin token|undone|decidedBy/.test(JSON.stringify(answer.json)), 'none of it reaches the holder');
+  }
+  await t.act(id, 'reopen');
   await t.act(id, 'cancel');
   const other = await t.ask(cookie, { grantId: 'g1', shares: 10 });
   await t.decide(other, { decision: 'declined' });
   const log = await actions();
   assert.deepEqual(log.map((/** @type {any} */ a) => a.action), ['request.approved', 'request.payment_confirmed',
-    'request.confirmation_undone', 'request.confirmation_undone', 'request.cancelled', 'request.declined']);
+    'request.confirmation_undone', 'request.confirmation_undone', 'request.confirmation_undone', 'request.cancelled',
+    'request.declined']);
   assert.deepEqual(log[0].detail, { requestId: id, via: 'admin token' });
   assert(!JSON.stringify(log).includes('BANK-9') && !JSON.stringify(log).includes('WIRE-1'), 'ids only');
   assert.equal((await t.row(other)).decidedBy, 'admin token');
@@ -188,6 +196,16 @@ const waiting = async (/** @type {Awaited<ReturnType<typeof requestServer>>} */ 
   assert((await t.accounts.listAudit(COMPANY, 100)).some((/** @type {any} */ a) => a.action === 'offer.answer_rejected'
     && a.detail.grantId === 'g1'));
   assert.equal((await t.put(another)).status, 200, 'rejected, its units are free');
+}
+{
+  // an entry another admin was still holding when the answer was rejected
+  const t = await answered();
+  const [answer] = await waiting(t);
+  const held = answerEntry('owner@example.test', answer);
+  await t.admin('/admin/offers/g1/reject');
+  const refused = await t.put(held);
+  assert.equal(refused.status, 422, 'a rejected answer is not recorded');
+  assert.match(refused.body.error.message, /rejected/);
 }
 
 // the answers card offers the choice

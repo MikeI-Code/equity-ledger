@@ -5,6 +5,7 @@
 import { child, children, descendants, textOf } from './officeXml.js';
 import { BODY_PART, readPart } from './docxRead.js';
 import { numberer } from './docxNumbering.js';
+import { MAX_MADE, tooLargeToMake } from './officeZip.js';
 
 /** @typedef {import('./officeXml.js').XmlElement} XmlElement */
 /** @typedef {import('./docxRead.js').Docx} Docx */
@@ -72,6 +73,8 @@ function styles(root) {
   const known = new Map();
   /** @type {(id: string | undefined, depth?: number) => Style} */
   const resolve = (id, depth = 0) => {
+    // reached through another style, a long chain is cut off early, so only a style asked for itself is kept
+    if (depth) return read(id, depth);
     let style = known.get(id);
     if (!style) {
       style = read(id, depth);
@@ -89,8 +92,21 @@ const skip = (/** @type {Context} */ ctx, /** @type {XmlElement} */ element) => 
   for (const t of descendants(element, 'w:t')) ctx.seen.add(t);
 };
 
+/**
+ * The text boxes of a drawing, not those inside another box: writing the outer one reaches them. Taking both would
+ * write a box again for every box around it, twice as often with each level.
+ * @type {(element: XmlElement, found?: XmlElement[]) => XmlElement[]}
+ */
+const textBoxes = (element, found = []) => {
+  for (const node of children(element)) {
+    if (node.name === 'w:txbxContent') found.push(node);
+    else textBoxes(node, found);
+  }
+  return found;
+};
+
 function drawing(/** @type {Context} */ ctx, /** @type {XmlElement} */ element) {
-  const boxes = descendants(element, 'w:txbxContent');
+  const boxes = textBoxes(element);
   if (boxes.length) {
     ctx.boxes.push(...boxes);
     ctx.warnings.add('Text boxes are placed after the paragraph they belong to.');
@@ -289,7 +305,8 @@ function blocksOf(ctx, element) {
   for (const node of children(element)) {
     if (node.name === 'w:p') {
       blocks.push(paragraph(ctx, node));
-      for (const box of ctx.boxes.splice(0)) blocks.push(...blocksOf(ctx, box));
+      // one at a time: spreading a very long list into one call runs out of stack
+      for (const box of ctx.boxes.splice(0)) for (const block of blocksOf(ctx, box)) blocks.push(block);
     } else if (node.name === 'w:tbl') {
       blocks.push({ kind: 'raw', html: table(ctx, node), pageBreak: false });
     } else if (node.name === 'w:sdt' || node.name === 'w:sdtContent' || node.name === 'w:customXml') {
@@ -359,10 +376,13 @@ export function docxToHtml(docx) {
   // a footnote referred to many times is written out each time, but worked out once
   /** @type {Map<string, string>} */
   const written = new Map();
+  let noted = 0;
   const noteText = (/** @type {string} */ id) => {
     const note = ctx.footnotes.get(id);
     const text = written.get(id) ?? (note ? blocksOf(ctx, note).map((b) => b.html).join(' ') : '');
     written.set(id, text);
+    noted += text.length;
+    if (noted > MAX_MADE) throw tooLargeToMake();
     return text;
   };
   if (ctx.notes.length > MAX_NOTES) ctx.blockers.add(`At most ${MAX_NOTES} footnotes can be carried over.`);

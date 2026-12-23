@@ -20,6 +20,13 @@ export const OFFICE_LIMITS = {
   maxTotalBytes: 50 * 1024 * 1024,
 };
 
+/**
+ * The most that filling a template may make, counted as characters of text: a value or a footnote that is used many
+ * times, or a table row repeated for a long schedule, multiplies what a small file holds.
+ */
+export const MAX_MADE = 8 * 1024 * 1024;
+export const tooLargeToMake = () => new OfficeError('The document made from this template would be too large.');
+
 /** @typedef {Map<string, Uint8Array>} ZipFiles entry name to bytes, in the order the file has them */
 
 /**

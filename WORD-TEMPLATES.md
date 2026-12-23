@@ -58,3 +58,7 @@ upload, members read), or in this browser in single-user mode. Server limits: 5 
 `officeZip.js`, `officeXml.js`, `docxRead.js`, `docxFill.js`, `docxHtml.js`, `xlsx.js` and `csv.js` are the shared
 Office file library. Uploaded files are untrusted: sizes and entry counts are limited, document type declarations are
 refused and no path inside a ZIP is used as a file path.
+
+A file is also refused when it is far beyond what a real document holds: 8 MB of XML in one part or 16 MB in all
+(unpacked), a tag over 1 MB, more than 5,000 fields, or a filled document (values, repeated table rows, footnotes)
+over about 8 million characters. List numbers past 780 (letters) or 3999 (roman) cannot be reproduced.

@@ -3,7 +3,7 @@
 // across several runs (spelling marks, changes of formatting), so each paragraph is searched as one string and the
 // value takes the formatting of the run where its field starts. A table row holding a vesting field is repeated
 // once for each row of the vesting schedule.
-import { writeOfficeZip, OfficeError } from './officeZip.js';
+import { writeOfficeZip, OfficeError, MAX_MADE, tooLargeToMake } from './officeZip.js';
 import { children, serializeXml } from './officeXml.js';
 
 /** @typedef {import('./officeXml.js').XmlElement} XmlElement */
@@ -125,6 +125,16 @@ function breakLines(/** @type {XmlElement} */ element) {
   }
 }
 
+/** @typedef {{ left: number }} Budget what may still be made, in characters of text */
+/** @type {(budget: Budget, size: number) => void} */
+const spend = (budget, size) => {
+  budget.left -= size;
+  if (budget.left < 0) throw tooLargeToMake();
+};
+/** @type {(element: XmlElement) => number} what an element costs to copy: its text, and something for itself */
+const sizeOf = (element) => element.children.reduce(
+  (/** @type {number} */ sum, node) => sum + (typeof node === 'string' ? node.length : sizeOf(node)), 20);
+
 /** @typedef {{ from: number, to: number, value: string }} Place where a field stands in the paragraph's text */
 
 /**
@@ -145,12 +155,13 @@ function filledText(text, start, places, first) {
   return out + text.slice(used);
 }
 
-function fillParagraph(/** @type {XmlElement} */ p, /** @type {Values} */ values) {
+function fillParagraph(/** @type {XmlElement} */ p, /** @type {Values} */ values, /** @type {Budget} */ budget) {
   const atoms = atomsOf(p);
   const whole = atoms.map((a) => a.text).join('');
   const places = [...whole.matchAll(FIELD)].map((match) => {
     const name = nameOf(match);
     if (!Object.hasOwn(values, name) || values[name] === '') throw new OfficeError(`There is no value for ${name}.`);
+    spend(budget, values[name].length);
     return { from: match.index, to: match.index + match[0].length, value: values[name] };
   });
   if (!places.length) return false;
@@ -179,11 +190,12 @@ function stripIdentifiers(/** @type {XmlElement} */ element) {
 }
 
 function repeatRows(/** @type {XmlElement} */ element, /** @type {Set<XmlElement>} */ rows,
-  /** @type {Values} */ values, /** @type {Values[]} */ schedule, /** @type {Set<XmlElement>} */ done) {
+  /** @type {Values} */ values, /** @type {Values[]} */ schedule, /** @type {Set<XmlElement>} */ done,
+  /** @type {Budget} */ budget) {
   element.children = element.children.flatMap(/** @returns {import('./officeXml.js').XmlNode[]} */ (node) => {
     if (typeof node === 'string') return [node];
     if (!rows.has(node)) {
-      repeatRows(node, rows, values, schedule, done);
+      repeatRows(node, rows, values, schedule, done, budget);
       return [node];
     }
     if (!schedule.length) throw new OfficeError('This award has no vesting schedule to put in the table.');
@@ -191,7 +203,7 @@ function repeatRows(/** @type {XmlElement} */ element, /** @type {Set<XmlElement
       const copy = structuredClone(node);
       stripIdentifiers(copy);
       for (const p of paragraphs(copy)) {
-        fillParagraph(p, { ...values, ...line });
+        fillParagraph(p, { ...values, ...line }, budget);
         done.add(p); // an inserted value is never searched for fields again
       }
       return copy;
@@ -209,16 +221,19 @@ function repeatRows(/** @type {XmlElement} */ element, /** @type {Set<XmlElement
 export function fillDocx(docx, values, schedule = []) {
   /** @type {Set<string>} */
   const changed = new Set();
+  const budget = { left: MAX_MADE };
   for (const [name, root] of docx.parts) {
     /** @type {Set<XmlElement>} */
     const done = new Set();
     const rows = repeatingRows(root);
     if (rows.size) {
-      repeatRows(root, rows, values, schedule, done);
+      // counted before anything is copied
+      for (const row of rows) spend(budget, sizeOf(row) * schedule.length);
+      repeatRows(root, rows, values, schedule, done, budget);
       changed.add(name);
     }
     for (const p of paragraphs(root)) {
-      if (!done.has(p) && fillParagraph(p, values)) changed.add(name);
+      if (!done.has(p) && fillParagraph(p, values, budget)) changed.add(name);
     }
     if (changed.has(name)) breakLines(root);
   }

@@ -1,6 +1,6 @@
 // @ts-check
 // What the portal knows that the company's records do not, checked when the records are saved:
-//  - an exercise or cash-out whose request was called off must not be written after all
+//  - an exercise, cash-out or offer answer that was called off must not be written after all
 //  - an offer accepted in time holds its units until the answer is recorded or rejected, so they are not given away
 // ledgerWrites.js asks this after the ledger's own rules have passed. No HTTP here.
 import { checkSave } from '../../../src/ledgerCheck.js';
@@ -15,7 +15,7 @@ import { requestKind } from './requestStates.js';
 /** @typedef {() => Promise<any>} PortalStore gives the portal store of this server */
 
 /** Entries that can record a request or take units out of a plan. */
-const CONCERNS = new Set(['exercise', 'cash_out', 'grant', 'issue', 'pool', 'correction']);
+const CONCERNS = new Set(['exercise', 'cash_out', 'grant', 'issue', 'pool', 'correction', 'offer']);
 const HELD_CODES = ['over_pool', 'over_reserved'];
 const CALLED_OFF = ['cancelled', 'declined', 'expired'];
 
@@ -48,6 +48,23 @@ function closedRequestProblems(rows, added) {
     const row = requests.find((r) => r.id === entry.requestId || requestEntryId(r) === entry.id);
     const message = row ? closedReason(row) : '';
     return message ? [{ code: 'request_closed', message, entryId: String(entry.id) }] : [];
+  });
+}
+
+/**
+ * An answer's entry after the answer was rejected, or replaced by a later one. Its id is the row's and the time of
+ * the answer.
+ * @type {(rows: Row[], added: Row[]) => Problem[]}
+ */
+function closedAnswerProblems(rows, added) {
+  const answers = rows.filter((r) => requestKind(r) === 'offer');
+  return added.filter((e) => e.type === 'offer').flatMap((entry) => {
+    const id = String(entry.id);
+    const row = answers.find((r) => id.startsWith(`tx_${r.id}_`) && /^\d+$/.test(id.slice(`tx_${r.id}_`.length)));
+    if (!row || (id === answerEntryId(row) && row.status !== 'cancelled')) return [];
+    const message = `The answer of ${row.holderName} for ${row.grantLabel} was rejected or replaced, so it cannot be `
+      + 'recorded. Reload the offers page.';
+    return [{ code: 'answer_closed', message, entryId: id }];
   });
 }
 
@@ -91,7 +108,7 @@ export async function portalSaveProblems(portal, companyId, previous, next) {
   const added = /** @type {Row[]} */ (next?.ledger || []).slice(previous?.ledger?.length || 0);
   if (!portal || !added.some((e) => CONCERNS.has(e.type))) return [];
   const rows = await companyRows(portal, companyId);
-  const closed = closedRequestProblems(rows, added);
+  const closed = [...closedRequestProblems(rows, added), ...closedAnswerProblems(rows, added)];
   if (closed.length || !previous?.ledger || !next) return closed;
   return heldUnitProblems(rows, previous, next, added);
 }

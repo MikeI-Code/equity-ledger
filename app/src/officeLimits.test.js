@@ -7,6 +7,7 @@ import { scanFields, fillDocx } from './docxFill.js';
 import { docxToHtml } from './docxHtml.js';
 import { parseXml, decodePart } from './officeXml.js';
 import { numberer } from './docxNumbering.js';
+import { readXlsx } from './xlsx.js';
 import { docx, deflatedZip, run, para, row, numbered } from './testDocx.js';
 
 /** Runs `work`, which may refuse the input, and fails when it takes longer than the bound. */
@@ -73,5 +74,37 @@ const deep = numberer(list('decimal', '1'), () => undefined);
 await within(500, () => [deep('1', 4e9), deep('1', 0), deep('1', 1e8), deep('1', 0)], 'a level far past the ninth');
 const listed = await openDocx(docx(para('One', numbered(0)) + para('Two', numbered(0))));
 await within(1000, () => docxToHtml(listed), 'a small list');
+
+// ---------- what is made from a template is bounded too ----------
+/** A text box holding the inside, anchored in a paragraph. */
+const boxed = (/** @type {string} */ inside) =>
+  `<w:p><w:r><w:drawing><w:txbxContent>${inside}</w:txbxContent></w:drawing></w:r></w:p>`;
+let nested = para('Innermost');
+for (let i = 0; i < 22; i += 1) nested = boxed(nested);
+const boxes = await openDocx(docx(nested));
+/** @type {string} */
+let body = '';
+assert.equal(await within(1000, () => { body = docxToHtml(boxes).body; }, 'text boxes inside text boxes'), null);
+assert.equal(body.split('Innermost').length, 2, 'each written once');
+
+const noted = await openDocx(docx(para(run('x') + '<w:r><w:footnoteReference w:id="1"/></w:r>'.repeat(1000)), {
+  'word/footnotes.xml': `<w:footnotes><w:footnote w:id="1">${para('n'.repeat(400000))}</w:footnote></w:footnotes>` }));
+assert.match(String(await within(2000, () => docxToHtml(noted), 'one long footnote referred to often')), /too large/);
+
+const table = await openDocx(docx(`<w:tbl>${row(['{{vesting.date}}']).repeat(2000)}</w:tbl>`));
+const months = Array.from({ length: 400 }, () => ({ 'vesting.date': '2027-01-01' }));
+assert.match(String(await within(2000, () => fillDocx(table, {}, months), 'rows times the schedule')), /too large/);
+
+const repeated = await openDocx(docx(para(run('{{a}}').repeat(4000))));
+assert.match(String(await within(1500, () => fillDocx(repeated, { a: 'v'.repeat(100000) }), 'a long value, often')),
+  /too large/);
+
+// ---------- spreadsheet number formats ----------
+const book = deflatedZip({
+  'xl/workbook.xml': '<workbook><sheets/></workbook>',
+  'xl/styles.xml': `<styleSheet><numFmts><numFmt numFmtId="200" formatCode="${'['.repeat(100000)}"/></numFmts>`
+    + '<cellXfs><xf numFmtId="200"/></cellXfs></styleSheet>',
+});
+assert.equal(await within(1000, () => readXlsx(book), 'a format of open brackets'), null);
 
 console.log('officeLimits: ok');
