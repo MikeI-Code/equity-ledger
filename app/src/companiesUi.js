@@ -6,6 +6,7 @@ import { READ_ACTIONS } from './readActions.js';
 import { rolesSection, refreshRoles } from './accessPages.js';
 import * as store from './store.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
+import { unlessUnsaved } from './leaving.js';
 import { esignStatusHtml, installEsignStatus } from './esignStatus.js';
 const alert = (m) => toast(m, 'error');
 
@@ -180,6 +181,7 @@ export function installSyncBar(render) {
   let bar = document.getElementById('syncbar');
   if (!bar) { bar = document.createElement('div'); bar.id = 'syncbar'; bar.setAttribute('role', 'status'); document.body.appendChild(bar); }
   const show = (s) => {
+    if (s.restored) render(); // the server turned the change away: draw what it holds
     const loud = ['offline', 'conflict', 'error', 'readonly', 'refused'].includes(s.state);
     bar.className = 'syncbar ' + s.state + (loud ? ' loud' : '');
     bar.innerHTML = s.state === 'idle' ? '' : `<span>${esc(s.message)}</span>${s.state === 'conflict' ? ' <button class="btn small primary" data-sync="reload">Reload latest</button> <button class="btn small" data-sync="mine">Keep my version</button>' : ''}${s.state === 'offline' ? ' <button class="btn small" data-sync="retry">Retry now</button>' : ''}${s.state === 'refused' ? ' <button class="btn small" data-sync="discard">Discard unsaved changes</button>' : ''}`;
@@ -203,7 +205,10 @@ export function installCompanyHandlers(app, c) {
     const sw = ev.target.closest('[data-co-switch]');
     if (sw) {
       if (sw.value === '__manage') { ctx.go('companies'); return; }
-      store.selectCompany(sw.value).then(() => { switched(); ctx.go('dashboard'); ctx.render(); }).catch(fail);
+      unlessUnsaved((how) => store.selectCompany(sw.value, how)).then((left) => {
+        if (left) { switched(); ctx.go('dashboard'); }
+        ctx.render(); // staying puts the switcher back to the company that is open
+      }).catch(fail);
       return;
     }
     const rs = ev.target.closest('[data-co-role]');
@@ -214,7 +219,10 @@ export function installCompanyHandlers(app, c) {
     ev.preventDefault(); ev.stopImmediatePropagation();
     const d = Object.fromEntries(new FormData(f)); const cur = store.currentCompany();
     const k = f.dataset.coForm;
-    if (k === 'create') store.createCompany(d.name.trim(), null).then(() => { switched(); ctx.go('dashboard'); ctx.render(); }).catch(fail);
+    if (k === 'create') {
+      unlessUnsaved((how) => store.createCompany(d.name.trim(), null, how))
+        .then((left) => { if (left) { switched(); ctx.go('dashboard'); ctx.render(); } }).catch(fail);
+    }
     else if (k === 'rename') store.renameCompany(cur.id, d.name.trim()).then(() => say('Renamed.')).catch(fail);
     else if (k === 'invite') store.inviteMember(cur.id, d.email.trim(), d.role).then(r => { ui.loadedFor = null; say(`Send ${r.email} this one-time link (valid 7 days):`, r.link); }).catch(fail);
     else if (k === 'mcp-token') store.createMcpToken(cur.id, { name: d.name.trim(), scope: d.scope, expiresInDays: d.days ? Number(d.days) : null }).then(r => { ui.newToken = { token: r.token }; ui.assistFor = null; rerender(); }).catch(e => alert(e.message));
@@ -224,10 +232,14 @@ export function installCompanyHandlers(app, c) {
     const b = ev.target.closest('[data-co-act]'); if (!b) return;
     ev.preventDefault();
     const act = b.dataset.coAct; const cur = store.currentCompany(); const user = ctx.user();
-    if (act === 'select') store.selectCompany(b.dataset.id).then(() => { switched(); ctx.render(); }).catch(fail);
+    if (act === 'select') {
+      unlessUnsaved((how) => store.selectCompany(b.dataset.id, how))
+        .then((left) => { if (left) { switched(); ctx.render(); } }).catch(fail);
+    }
     else if (act === 'import') {
       const local = store.localDataFor(user.email); if (!local) return;
-      store.createCompany(local.company?.name || 'Imported company', local).then(() => {
+      unlessUnsaved((how) => store.createCompany(local.company?.name || 'Imported company', local, how)).then((left) => {
+        if (!left) return;
         switched();
         ctx.go('dashboard'); ctx.render();
         confirmDialog('Imported to the server', { text: 'Your data is now on the server. Delete the copy kept in this browser?', confirmLabel: 'Delete the browser copy', cancelLabel: 'Keep both', danger: true }).then(ok => { if (ok) store.clearLocalData(user.email); });
@@ -235,16 +247,16 @@ export function installCompanyHandlers(app, c) {
     }
     else if (act === 'clear-local') confirmDialog('Delete the copy in this browser?', { text: 'Data on the server is not affected.', confirmLabel: 'Delete', danger: true }).then(ok => { if (ok) { store.clearLocalData(user.email); say('The copy in this browser was deleted.'); } });
     else if (act === 'remove') confirmDialog('Remove this member?', { text: 'They lose access at once.', confirmLabel: 'Remove', danger: true }).then(ok => { if (ok) store.removeMember(cur.id, b.dataset.id).then(() => { ui.loadedFor = null; say('Member removed.'); }).catch(fail); });
-    else if (act === 'leave') confirmDialog(`Leave ${cur.name}?`, { text: 'You will lose access until someone invites you again.', confirmLabel: 'Leave', danger: true }).then(ok => { if (ok) store.removeMember(cur.id, user.id).then(() => { switched(); say('You left the company.'); }).catch(fail); });
+    else if (act === 'leave') confirmDialog(`Leave ${cur.name}?`, { text: 'You will lose access until someone invites you again.', confirmLabel: 'Leave', danger: true }).then(ok => { if (ok) unlessUnsaved((how) => store.removeMember(cur.id, user.id, how)).then((left) => { if (left) { switched(); say('You left the company.'); } }).catch(fail); });
     else if (act === 'revoke-invite') store.revokeInvite(cur.id, b.dataset.id).then(() => { ui.loadedFor = null; say('Invitation cancelled.'); }).catch(fail);
-    else if (act === 'restore') confirmDialog(`Restore version ${b.dataset.v}?`, { text: 'It becomes the newest version; nothing is deleted.', confirmLabel: 'Restore' }).then(ok => { if (ok) store.restoreVersion(cur.id, +b.dataset.v).then(() => { ui.loadedFor = null; say(`Version ${b.dataset.v} restored.`); }).catch(fail); });
+    else if (act === 'restore') confirmDialog(`Restore version ${b.dataset.v}?`, { text: 'It becomes the newest version; nothing is deleted.', confirmLabel: 'Restore' }).then(ok => { if (ok) unlessUnsaved((how) => store.restoreVersion(cur.id, +b.dataset.v, how)).then((left) => { if (left) { ui.loadedFor = null; say(`Version ${b.dataset.v} restored.`); } }).catch(fail); });
     else if (act === 'delete') {
       promptDialog(`Delete ${cur.name}?`, { text: 'This permanently deletes the company for every member. Type its name to confirm.', label: 'Company name', placeholder: cur.name, confirmLabel: 'Delete for everyone', danger: true, validate: (v) => v.trim() === cur.name ? '' : 'The name does not match.' }).then(typed => {
         if (typed === null) return;
         store.deleteCompany(cur.id).then(() => { switched(); say('Company deleted.'); }).catch(fail);
       });
     }
-    else if (act === 'accept') store.acceptInvite(b.dataset.token).then(() => { try { sessionStorage.removeItem('el_invite'); } catch { /* */ } ui.inviteFor = null; switched(); ctx.go('dashboard'); ctx.render(); }).catch(e => { ui.msg = e.message; rerender(); });
+    else if (act === 'accept') unlessUnsaved((how) => store.acceptInvite(b.dataset.token, how)).then((left) => { if (!left) return; try { sessionStorage.removeItem('el_invite'); } catch { /* */ } ui.inviteFor = null; switched(); ctx.go('dashboard'); ctx.render(); }).catch(e => { ui.msg = e.message; rerender(); });
     else if (act === 'token-done') { ui.newToken = null; rerender(); }
     else if (act === 'revoke-token') confirmDialog('Revoke this token?', { text: 'Any assistant using it stops working at once.', confirmLabel: 'Revoke', danger: true }).then(ok => { if (ok) store.revokeMcpToken(cur.id, b.dataset.id).then(() => { ui.assistFor = null; rerender(); }).catch(e => alert(e.message)); });
     else if (act === 'review-import') ctx.reviewImport?.(b.dataset.id);

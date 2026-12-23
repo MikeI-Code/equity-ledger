@@ -58,6 +58,7 @@ import { appFeatures } from './features.js';
 import { grantCard } from './grantPages.js';
 import { personCard, RELATIONSHIPS } from './personPages.js';
 import { tagLists, tagPanel } from './tagPages.js';
+import { unlessUnsaved } from './leaving.js';
 import { personDetails } from './awardViews.js';
 import { awardForms, awardLinks, exerciseForm } from './awardPages.js';
 import { consentSetup } from './governancePages.js';
@@ -1865,6 +1866,10 @@ function pollSignatures() { // browser-only mode; server mode has the live loop 
   refreshSignatures(data).then(r => { if (r.updated.length) { save(); render(); } }).catch(() => {});
 }
 if (!signPoll) signPoll = setInterval(pollSignatures, 60000);
+async function leaveAccount() {
+  if (!await unlessUnsaved((how) => Promise.resolve(signOut(how)))) return;
+  stopSync(); forgetTyped(); resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render();
+}
 app.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act;
@@ -1872,7 +1877,7 @@ app.addEventListener('click', async (ev) => {
   if (act.startsWith('val-') && await handleValuationAct(act, b, valCtx())) return;
   const featureAction = features.action(act);
   if (featureAction) return featureAction(b, ev);
-  if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { forgetTyped(); resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render(); }); }
+  if (act === 'signout') void leaveAccount();
   else if (act === 'menu') { const side = document.getElementById('side'); const open = side?.classList.toggle('open'); app.querySelector('.menu')?.setAttribute('aria-expanded', String(!!open)); if (open) side.querySelector('a.on, a')?.focus(); }
   else if (act === 'dash-custom') { const hidden = new Set(data.dashboard?.hidden || []); openDrawer({ title: 'Customize the overview', root: app, sticky: true, html: `<p class="muted">Choose what the overview shows. Changes apply straight away and are saved with the company.</p><div class="stack">${DASH_WIDGETS.map(([k, l]) => `<label class="check"><input type="checkbox" data-dashw="${k}" ${hidden.has(k) ? '' : 'checked'}> ${l}</label>`).join('')}</div>` }); }
   else if (act === 'sample') { data = signed(sampleCompany(), user.email, new Date().toISOString()); save(); go('dashboard'); render(); }
@@ -2382,7 +2387,9 @@ function startOcfImport(pending = null) {
   if (!user || !data) return;
   openOcfImport({
     data, user, canWrite: storeCanWrite(), serverMode: serverMode(),
-    newCompany: async (name, co) => { await storeCreateCompany(name, co); forgetTyped(); resetAccountUi(); portalLoaded = null; ui.expanded.clear(); go('dashboard'); render(); },
+    newCompany: async (name, co) => {
+      if (!await unlessUnsaved((how) => storeCreateCompany(name, co, how))) throw new Error('No company was created.');
+      forgetTyped(); resetAccountUi(); portalLoaded = null; ui.expanded.clear(); go('dashboard'); render(); },
     merge: async (draft, meta) => {
       applyDraftToData(data, draft, meta, { by: user.email, format: meta.format });
       save(); render();
