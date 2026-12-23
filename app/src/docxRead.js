@@ -12,6 +12,10 @@ import { decodePart, parseXml, descendants } from './officeXml.js';
  */
 
 export const BODY_PART = 'word/document.xml';
+// A contract of hundreds of pages is a few megabytes of XML. A file of a few kilobytes can unpack to far more, and
+// reading it holds up everyone the server serves.
+const MAX_PART_BYTES = 8 * 1024 * 1024;
+const MAX_XML_BYTES = 16 * 1024 * 1024;
 const TEXT_PART = /^word\/(header\d*|footer\d*|footnotes|endnotes)\.xml$/;
 const ACTIVE = /(vbaProject|vbaData|activeX|\/embeddings\/|oleObject|\.exe$|\.js$)/i;
 const TRACKED = ['w:ins', 'w:del', 'w:moveFrom', 'w:moveTo'];
@@ -21,6 +25,9 @@ const LINK_TYPE = /\/hyperlink$/;
 
 /** @type {(files: import('./officeZip.js').ZipFiles) => void} */
 function checkPackage(files) {
+  let xml = 0;
+  for (const [name, bytes] of files) if (/\.(xml|rels)$/i.test(name)) xml += bytes.length;
+  if (xml > MAX_XML_BYTES) throw new OfficeError('The text of this document is too large to read.');
   for (const name of files.keys()) {
     if (ACTIVE.test(name)) {
       throw new OfficeError('This file holds macros or embedded objects, which are refused. Save it as a plain .docx.');
@@ -28,10 +35,12 @@ function checkPackage(files) {
   }
   const types = files.get('[Content_Types].xml');
   if (!types || !files.has(BODY_PART)) throw new OfficeError('This is not a Word document (.docx).');
-  if (/macroEnabled/i.test(decodePart(types))) throw new OfficeError('Macro-enabled documents are refused.');
+  if (/macroEnabled/i.test(decodePart(types, MAX_PART_BYTES))) {
+    throw new OfficeError('Macro-enabled documents are refused.');
+  }
   for (const [name, bytes] of files) {
     if (!name.endsWith('.rels')) continue;
-    for (const relation of descendants(parseXml(decodePart(bytes)), 'Relationship')) {
+    for (const relation of descendants(parseXml(decodePart(bytes, MAX_PART_BYTES)), 'Relationship')) {
       if (relation.attrs.TargetMode === 'External' && !LINK_TYPE.test(relation.attrs.Type || '')) {
         throw new OfficeError('This file loads content from outside itself (an attached template, linked picture '
           + 'or object). Remove the link in Word and upload it again.');
@@ -68,7 +77,8 @@ export async function openDocx(bytes) {
   /** @type {Map<string, XmlElement>} */
   const parts = new Map();
   for (const name of names) {
-    const root = parseXml(decodePart(/** @type {Uint8Array} */ (files.get(name))));
+    const root = parseXml(
+      decodePart(/** @type {Uint8Array} */ (files.get(name)), MAX_PART_BYTES));
     checkContent(root);
     parts.set(name, root);
   }
@@ -85,5 +95,5 @@ export async function openDocx(bytes) {
  */
 export function readPart(docx, name) {
   const bytes = docx.files.get(name);
-  return bytes ? parseXml(decodePart(bytes)) : null;
+  return bytes ? parseXml(decodePart(bytes, MAX_PART_BYTES)) : null;
 }

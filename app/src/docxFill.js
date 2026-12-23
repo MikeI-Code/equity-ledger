@@ -11,7 +11,13 @@ import { children, serializeXml } from './officeXml.js';
 /** @typedef {Record<string, string>} Values */
 /** @typedef {{ element: XmlElement | null, text: string }} Atom a w:t element, or a gap no field may cross */
 
-const FIELD = /\{\{[\s\u00a0]*([^{}\ue002]*?)[\s\u00a0]*\}\}/g;
+// Nothing in the pattern overlaps, so it takes time in step with the text. Spaces around the name are cut off in code:
+// matching them in the pattern made it try every way of sharing them out, for minutes on a file of a kilobyte.
+const FIELD = /\{\{([^{}\ue002]*)\}\}/g;
+const nameOf = (/** @type {RegExpMatchArray} */ match) => match[1].trim().toLowerCase();
+/** Far more fields than a real document has. Every one puts a value in, so their number bounds what is made. */
+const MAX_FIELDS = 5000;
+const MAX_BROKEN = 20;
 export const ROW_PREFIX = 'vesting.';
 /** Stands for something between two pieces of text, so that no field is read across it. */
 const GAP = '\ue002';
@@ -38,20 +44,28 @@ function paragraphs(element, found = []) {
 
 const textOfParagraph = (/** @type {XmlElement} */ p) => atomsOf(p).map((atom) => atom.text).join('');
 const namesIn = (/** @type {XmlElement} */ element) => paragraphs(element)
-  .flatMap((p) => [...textOfParagraph(p).matchAll(FIELD)].map((m) => m[1].toLowerCase()));
+  .flatMap((p) => [...textOfParagraph(p).matchAll(FIELD)].map(nameOf));
 
 /** Table rows that are repeated: those with a vesting field and no such row inside them. */
-function repeatingRows(/** @type {XmlElement} */ root, /** @type {Set<XmlElement>} */ found = new Set()) {
-  for (const node of children(root)) {
-    repeatingRows(node, found);
-    if (node.name !== 'w:tr') continue;
-    const inner = [...found].some((row) => row !== node && contains(node, row));
-    if (!inner && namesIn(node).some((name) => name.startsWith(ROW_PREFIX))) found.add(node);
-  }
+function repeatingRows(/** @type {XmlElement} */ root) {
+  /** @type {Set<XmlElement>} */
+  const found = new Set();
+  /** @type {(element: XmlElement) => boolean} whether a row that repeats is below the element */
+  const walk = (element) => {
+    let holds = false;
+    for (const node of children(element)) {
+      let repeats = walk(node);
+      if (!repeats && node.name === 'w:tr' && namesIn(node).some((name) => name.startsWith(ROW_PREFIX))) {
+        found.add(node);
+        repeats = true;
+      }
+      holds ||= repeats;
+    }
+    return holds;
+  };
+  walk(root);
   return found;
 }
-/** @type {(outer: XmlElement, inner: XmlElement) => boolean} */
-const contains = (outer, inner) => children(outer).some((node) => node === inner || contains(node, inner));
 
 /**
  * What a template asks for.
@@ -64,12 +78,15 @@ export function scanFields(docx) {
   const fields = new Map();
   /** @type {string[]} */
   const broken = [];
+  let total = 0;
   for (const root of docx.parts.values()) {
     const inRows = new Set([...repeatingRows(root)].flatMap((row) => paragraphs(row)));
     for (const p of paragraphs(root)) {
       const text = textOfParagraph(p);
       for (const match of text.matchAll(FIELD)) {
-        const name = match[1].toLowerCase();
+        total += 1;
+        if (total > MAX_FIELDS) throw new OfficeError(`A template may hold at most ${MAX_FIELDS} fields.`);
+        const name = nameOf(match);
         const field = fields.get(name) || { name, count: 0, outsideRow: 0 };
         field.count += 1;
         if (!inRows.has(p)) field.outsideRow += 1;
@@ -77,7 +94,9 @@ export function scanFields(docx) {
       }
       const rest = text.replace(FIELD, ' ');
       const at = rest.search(/\{\{|\}\}/);
-      if (at >= 0) broken.push(rest.slice(Math.max(0, at - 20), at + 30).replaceAll(GAP, ' ').trim());
+      if (at >= 0 && broken.length < MAX_BROKEN) {
+        broken.push(rest.slice(Math.max(0, at - 20), at + 30).replaceAll(GAP, ' ').trim());
+      }
     }
   }
   return { fields: [...fields.values()], broken };
@@ -106,33 +125,46 @@ function breakLines(/** @type {XmlElement} */ element) {
   }
 }
 
+/** @typedef {{ from: number, to: number, value: string }} Place where a field stands in the paragraph's text */
+
+/**
+ * The text of one piece once the fields that touch it are filled. A value goes where its field starts.
+ * @param {string} text the piece
+ * @param {number} start its place in the paragraph
+ * @param {Place[]} places in order
+ * @param {number} first the first place that ends after the piece starts
+ */
+function filledText(text, start, places, first) {
+  let out = '';
+  let used = 0;
+  for (let i = first; i < places.length && places[i].from < start + text.length; i += 1) {
+    const { from, to, value } = places[i];
+    out += text.slice(used, Math.max(used, from - start)) + (from >= start ? value : '');
+    used = Math.min(text.length, to - start);
+  }
+  return out + text.slice(used);
+}
+
 function fillParagraph(/** @type {XmlElement} */ p, /** @type {Values} */ values) {
   const atoms = atomsOf(p);
-  /** @type {number[]} */
-  const starts = [];
-  let length = 0;
-  for (const atom of atoms) {
-    starts.push(length);
-    length += atom.text.length;
-  }
-  const matches = [...atoms.map((a) => a.text).join('').matchAll(FIELD)];
-  if (!matches.length) return false;
-  // from the last to the first, so that the places of the earlier ones stay good
-  for (const match of matches.reverse()) {
-    const name = match[1].toLowerCase();
+  const whole = atoms.map((a) => a.text).join('');
+  const places = [...whole.matchAll(FIELD)].map((match) => {
+    const name = nameOf(match);
     if (!Object.hasOwn(values, name) || values[name] === '') throw new OfficeError(`There is no value for ${name}.`);
-    const from = match.index;
-    const to = from + match[0].length;
-    atoms.forEach((atom, i) => {
-      const start = starts[i];
-      const end = start + (atoms[i + 1] ? starts[i + 1] - start : length - start);
-      if (!atom.element || end <= from || start >= to) return;
-      const before = atom.text.slice(0, Math.max(0, from - start));
-      const after = atom.text.slice(Math.min(atom.text.length, to - start));
-      atom.text = before + (start <= from ? values[name] : '') + after;
-      atom.element.children = [atom.text];
+    return { from: match.index, to: match.index + match[0].length, value: values[name] };
+  });
+  if (!places.length) return false;
+  // pieces and fields are both in order, so one pass over each is enough
+  let start = 0;
+  let first = 0;
+  for (const atom of atoms) {
+    const { length } = atom.text;
+    while (first < places.length && places[first].to <= start) first += 1;
+    if (atom.element && length && first < places.length && places[first].from < start + length) {
+      atom.element.children = [filledText(atom.text, start, places, first)];
       atom.element.attrs['xml:space'] = 'preserve';
-    });
+    }
+    start += length;
   }
   return true;
 }

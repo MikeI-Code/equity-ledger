@@ -36,7 +36,7 @@ export const dayOfSerial = (serial) => new Date(EPOCH + Math.floor(serial) * DAY
 
 const DATE_FORMATS = new Set([14, 15, 16, 17, 22, 27, 30, 36, 50, 57]);
 const isDateCode = (/** @type {string} */ code) =>
-  /[dy]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, ''));
+  /[dy]/i.test(code.replace(/"[^"]*"|\[[^[\]]*\]|\\./g, ''));
 
 /** @type {(root: XmlElement | null) => boolean[]} which cell styles show a date */
 function dateStyles(root) {

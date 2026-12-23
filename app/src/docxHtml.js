@@ -55,8 +55,8 @@ function paragraphProps(props) {
 function styles(root) {
   const byId = new Map((root ? children(root, 'w:style') : []).map((s) => [s.attrs['w:styleId'], s]));
   const fallback = [...byId.values()].find((s) => s.attrs['w:type'] === 'paragraph' && s.attrs['w:default'] === '1');
-  /** @type {(id: string | undefined, depth?: number) => Style} */
-  const resolve = (id, depth = 0) => {
+  /** @type {(id: string | undefined, depth: number) => Style} */
+  const read = (id, depth) => {
     const element = id === undefined ? fallback : byId.get(id);
     if (!element || depth > 10) return {};
     const parent = child(element, 'w:basedOn')?.attrs['w:val'];
@@ -66,6 +66,18 @@ function styles(root) {
       ...paragraphProps(child(element, 'w:pPr')),
       name: child(element, 'w:name')?.attrs['w:val'] || '',
     };
+  };
+  // each style once, however many paragraphs use it
+  /** @type {Map<string | undefined, Style>} */
+  const known = new Map();
+  /** @type {(id: string | undefined, depth?: number) => Style} */
+  const resolve = (id, depth = 0) => {
+    let style = known.get(id);
+    if (!style) {
+      style = read(id, depth);
+      known.set(id, style);
+    }
+    return style;
   };
   return resolve;
 }
@@ -316,6 +328,7 @@ export function unprintableCharacters(/** @type {string} */ text) {
   return [...found];
 }
 
+const MAX_NOTES = 1000;
 const MARGIN_PART = /^word\/(header|footer)\d*\.xml$/;
 
 /** @type {(ctx: Context, docx: Docx, kind: 'header' | 'footer') => string} */
@@ -343,11 +356,17 @@ export function docxToHtml(docx) {
   const root = /** @type {XmlElement} */ (docx.parts.get(BODY_PART));
   const header = marginText(ctx, docx, 'header');
   const main = render(blocksOf(ctx, /** @type {XmlElement} */ (child(root, 'w:body') || root)));
-  const notes = ctx.notes.map((id, i) => {
+  // a footnote referred to many times is written out each time, but worked out once
+  /** @type {Map<string, string>} */
+  const written = new Map();
+  const noteText = (/** @type {string} */ id) => {
     const note = ctx.footnotes.get(id);
-    const text = note ? blocksOf(ctx, note).map((b) => b.html).join(' ') : '';
-    return `<p>[${i + 1}] ${text}</p>`;
-  }).join('');
+    const text = written.get(id) ?? (note ? blocksOf(ctx, note).map((b) => b.html).join(' ') : '');
+    written.set(id, text);
+    return text;
+  };
+  if (ctx.notes.length > MAX_NOTES) ctx.blockers.add(`At most ${MAX_NOTES} footnotes can be carried over.`);
+  const notes = ctx.notes.slice(0, MAX_NOTES).map((id, i) => `<p>[${i + 1}] ${noteText(id)}</p>`).join('');
   const footer = marginText(ctx, docx, 'footer');
   if (header || footer) ctx.warnings.add('Headers and footers appear once, at the start and end of the document.');
   if (descendants(root, 'w:t').some((t) => !ctx.seen.has(t) && textOf(t).trim())) {
