@@ -5,6 +5,7 @@ import { activeCorrections, entryHistory, isVoided, lastUndoable } from './corre
 import { previewEntries } from './ledgerCheck.js';
 import { unmerge } from './mergeUndo.js';
 import { conversionPartners } from './safePairs.js';
+import { departurePartners } from './departure.js';
 import { uid, todayLocal, awardTypeOf } from './model.js';
 import { openModal, confirmDialog, promptDialog, closeOverlays, toast } from './ui.js';
 
@@ -90,11 +91,20 @@ const correction = (user, targetId, action, reason, entry) => ({
   ...(entry ? { entry } : {}), reason: reason.trim(),
 });
 
+/** The entries removed with this one: the rest of its SAFE conversion or of its departure. */
+const removedWith = (/** @type {Data} */ data, /** @type {string} */ id) => {
+  const departed = departurePartners(/** @type {any} */ (data), id);
+  return departed.length > 1 ? departed : conversionPartners(data, id);
+};
+
 /** What the person is told before an entry is removed. */
 /** @type {(data: Data, entry: Entry, together: string[]) => string} */
 function removalText(data, entry, together) {
   const text = ['The entry stays in the history, marked as voided, and no longer counts.'];
-  if (together.length > 1) text.push('The SAFE conversion and the shares it issued are removed together.');
+  if (together.length > 1) {
+    text.push(entry.departureId ? 'Everything recorded when this person left is removed together.'
+      : 'The SAFE conversion and the shares it issued are removed together.');
+  }
   if (entry.type === 'holder_merge' && !entry.removed) {
     text.push('Only the name of the merged record comes back: enter its email, address and other details again. Draft '
       + 'rows and promises stay with the record that was kept.');
@@ -110,7 +120,7 @@ async function voidEntry(ctx, id, title) {
   const asked = entryWith(ctx.data());
   if (!asked) return;
   const reason = await promptDialog(title, {
-    text: removalText(ctx.data(), asked, conversionPartners(ctx.data(), id)),
+    text: removalText(ctx.data(), asked, removedWith(ctx.data(), id)),
     label: 'Reason', required: true,
     requiredMessage: 'Say why this entry is wrong.', confirmLabel: 'Remove entry',
   });
@@ -119,7 +129,7 @@ async function voidEntry(ctx, id, title) {
   const data = ctx.data();
   const target = data && entryWith(data);
   if (!target) return;
-  const entries = conversionPartners(data, id).map((x) => correction(ctx.user(), x, 'void', reason));
+  const entries = removedWith(data, id).map((x) => correction(ctx.user(), x, 'void', reason));
   const restored = target.type === 'holder_merge' ? unmerge(data, target) : data;
   const problems = previewEntries(restored, entries);
   if (problems.length) {
