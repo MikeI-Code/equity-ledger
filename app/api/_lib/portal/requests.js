@@ -1,0 +1,586 @@
+// @ts-check
+// Exercise and cash-out requests on a server that can read the company's records. Every step is checked against those
+// records as they are now. The admin's app writes the ledger entry; a request is completed only once that entry is
+// found in the saved records, so the server never says shares were issued when the ledger does not. The app records
+// payments only: nothing here moves money.
+import { deriveState, fmvAt, todayLocal } from '../../../src/model.js';
+import { sameHolder } from '../../../src/offerTerms.js';
+import {
+  EXERCISE_TYPES, cashOutBar, earlyRule, election83bDue, exerciseSettings, payoutPerUnit, paymentDeadline,
+  taxEstimate, unitsHeld,
+} from '../../../src/exerciseTerms.js';
+import { netWithheld } from '../../../src/awardEvents.js';
+import { multiplyMoney } from '../../../src/money.js';
+import { emitEvent } from '../events.js';
+import { newId, randomToken, sha256 } from './crypto.js';
+import { canMove, requestKind } from './requestStates.js';
+import { PortalError, inScope, withAccount } from './service.js';
+
+/** @typedef {Record<string, any>} Row */
+
+/**
+ * @typedef {object} RequestContext
+ * @property {any} store the portal store
+ * @property {Row} data the company's records, normalised
+ * @property {string} companyId
+ * @property {number} now
+ * @property {{ accounts: any }} [company] to check that a receipt is the holder's own upload
+ * @property {Record<string, any>} [events] passed on to listeners
+ */
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const bad = (/** @type {string} */ message, code = 'invalid_request') => new PortalError(400, code, message);
+const conflict = (/** @type {string} */ message, /** @type {string} */ code) => new PortalError(409, code, message);
+const notFound = () => new PortalError(404, 'not_found', 'Request not found.');
+const clip = (/** @type {unknown} */ value, /** @type {number} */ size) => String(value ?? '').trim().slice(0, size);
+export const todayOf = (/** @type {{ now: number }} */ ctx) => todayLocal(new Date(ctx.now));
+const stateOn = (/** @type {RequestContext} */ ctx, /** @type {string} */ date) => /** @type {Row} */ (
+  deriveState(/** @type {any} */ (ctx.data), date)
+);
+const planOf = (/** @type {RequestContext} */ ctx, /** @type {Row} */ g) => (
+  /** @type {Row[]} */ (ctx.data.pools || []).find((p) => p.id === g.poolId)
+);
+const holderName = (/** @type {RequestContext} */ ctx, /** @type {string} */ id) => String(
+  /** @type {Row[]} */ (ctx.data.stakeholders).find((s) => s.id === id)?.name || '',
+);
+
+/** The company's exercise and cash-out rows, whichever flow made them. */
+async function companyRows(/** @type {RequestContext} */ ctx) {
+  const rows = /** @type {Row[]} */ (await ctx.store.list('requests'));
+  return rows.map((r) => r.value)
+    .filter((r) => ['exercise', 'cashout'].includes(requestKind(r)) && inScope(r, { companyId: ctx.companyId }));
+}
+const holderRows = async (/** @type {RequestContext} */ ctx, /** @type {string} */ holderId) => (
+  /** @type {Row[]} */ (await ctx.store.list('requests', { holderId })).map((r) => r.value)
+    .filter((r) => ['exercise', 'cashout'].includes(requestKind(r)))
+);
+
+/** Tells whoever delivers messages. The data holds ids, dates and counts only. */
+const tell = (/** @type {RequestContext} */ ctx, /** @type {any} */ kind, /** @type {Row} */ row,
+  /** @type {Record<string, any>} */ data = {}) => emitEvent(ctx.events || {}, {
+  kind, companyId: ctx.companyId, holderId: row.holderId, subject: row.id,
+  data: { grantId: row.grantId, shares: row.shares, ...data },
+});
+const tellCancelled = (/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {string} */ reason) => (
+  requestKind(row) === 'cashout' ? tell(ctx, 'cashout.decided', row, { status: 'cancelled' })
+    : tell(ctx, 'exercise.cancelled', row, { reason })
+);
+
+/** Changes a row only if nobody else has since it was read. */
+async function move(/** @type {{ store: any }} */ ctx, /** @type {Row} */ row, /** @type {Row} */ changes) {
+  if (changes.status && changes.status !== row.status && !canMove(row.status, changes.status)) {
+    throw conflict(`This request is ${row.status.replace('_', ' ')}.`, 'not_allowed');
+  }
+  const next = /** @type {Row} */ ({ ...row, ...changes, rev: (row.rev || 0) + 1 });
+  if (!await ctx.store.replaceIf('requests', row.id, row, next, { holderId: row.holderId })) {
+    throw conflict('This request changed meanwhile. Reload and try again.', 'changed');
+  }
+  return next;
+}
+
+// ---------- what a holder may ask for ----------
+/** The holder's own award, merged records included. */
+function ownAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ state, /** @type {string} */ holderId,
+  /** @type {string} */ grantId) {
+  const ids = sameHolder(ctx.data, holderId);
+  return /** @type {Row[]} */ ([...state.grants, ...state.phantoms]).find((g) => g.id === grantId
+    && ids.has(g.holderId));
+}
+
+const accepted = (/** @type {Row} */ g) => ['', undefined, 'accepted'].includes(g.offerStatus);
+const wholeUnits = (/** @type {unknown} */ value) => {
+  const units = Number(value);
+  if (!Number.isInteger(units) || units < 1) throw bad('Enter a whole number of units.');
+  return units;
+};
+
+/** How many units an award still allows for a kind of request. */
+function room(/** @type {Row} */ g, /** @type {Row[]} */ rows, /** @type {boolean} */ early) {
+  const limit = early ? g.outstanding : g.exercisable;
+  return g.expired ? 0 : Math.max(0, limit - unitsHeld(rows, g.id));
+}
+
+/** The number of shares a net exercise keeps back, refused when nothing would be left to issue. */
+function netTerms(/** @type {RequestContext} */ ctx, /** @type {Row} */ g, /** @type {number} */ units) {
+  if (!exerciseSettings(ctx.data).netAllowed) throw bad('The company does not offer net exercise.');
+  const fmv = fmvAt(/** @type {any} */ (ctx.data), todayOf(ctx));
+  if (!fmv?.valid || !(fmv.value > g.strike)) {
+    throw bad('A net exercise needs a current value per share above your exercise price.');
+  }
+  const withheld = netWithheld(units, g.strike, fmv.value);
+  if (withheld >= units) throw bad('Nothing would be left to issue. Choose more units, or pay in cash.');
+  return { valuePerShare: fmv.value, withheldShares: withheld, issuedShares: units - withheld };
+}
+
+/** What would be signed for an exercise, from the records today. */
+function exerciseOf(/** @type {RequestContext} */ ctx, /** @type {Row} */ g, /** @type {Row} */ ask) {
+  const units = wholeUnits(ask.shares);
+  if (!EXERCISE_TYPES.includes(g.awardType) || !accepted(g)) throw bad('This award cannot be exercised online.');
+  if (g.windowClosesOn && todayOf(ctx) > g.windowClosesOn) {
+    throw conflict(`The exercise window for this award closed on ${g.windowClosesOn}.`, 'window_closed');
+  }
+  if (g.expired) throw conflict('This award has expired.', 'expired');
+  const method = ask.method === 'net' ? 'net' : 'cash';
+  const early = !!ask.early;
+  if (early && !earlyRule(g, planOf(ctx, g))) throw bad('This award cannot be exercised before it vests.');
+  if (early && method === 'net') throw bad('An early exercise is paid in cash.');
+  const net = method === 'net' ? netTerms(ctx, g, units) : {};
+  return {
+    kind: 'exercise', grantNumber: g.label || '', awardType: g.awardType, units, pricePerUnit: g.strike || 0,
+    totalPrice: multiplyMoney(units, g.strike || 0), method, early,
+    amountDue: method === 'net' ? 0 : multiplyMoney(units, g.strike || 0), ...net,
+  };
+}
+
+/** What would be signed for a cash-out, from the records and the company's window today. */
+function cashOutOf(/** @type {RequestContext} */ ctx, /** @type {Row} */ g, /** @type {Row} */ ask) {
+  const units = wholeUnits(ask.shares);
+  const settings = exerciseSettings(ctx.data);
+  const why = cashOutBar(g, settings, todayOf(ctx));
+  if (why) throw conflict(why, 'not_eligible');
+  const pricePerShare = settings.cashOut?.pricePerShare || 0;
+  const paidPerUnit = payoutPerUnit(g, pricePerShare);
+  return {
+    kind: 'cashout', grantNumber: g.label || '', awardType: g.awardType, units, pricePerShare,
+    exercisePrice: ['RSU', 'PHANTOM'].includes(g.awardType) ? 0 : g.strike || 0, paidPerUnit,
+    amount: multiplyMoney(units, paidPerUnit),
+  };
+}
+
+const hashOf = (/** @type {Row} */ terms) => sha256(JSON.stringify(terms));
+
+/** The terms, the units available and the estimate for what a holder wants to ask. */
+async function priced(/** @type {RequestContext} */ ctx, /** @type {Row} */ session, /** @type {Row} */ ask) {
+  const state = stateOn(ctx, todayOf(ctx));
+  const g = ownAward(ctx, state, session.holderId, String(ask.grantId));
+  if (!g) throw new PortalError(404, 'not_found', 'That award was not found.');
+  const cash = ask.kind === 'cashout';
+  const own = cash ? cashOutOf(ctx, g, ask) : exerciseOf(ctx, g, ask);
+  const available = room(g, await holderRows(ctx, session.holderId), 'early' in own && !!own.early);
+  if (own.units > available) {
+    throw bad(available ? `You can ask for up to ${available} units now.` : 'There is nothing left to ask for.');
+  }
+  const terms = { company: ctx.data.company?.name || '', holder: holderName(ctx, g.holderId), ...own };
+  const fmv = fmvAt(/** @type {any} */ (ctx.data), todayOf(ctx));
+  const estimate = cash ? { kind: 'none' } : taxEstimate({
+    type: g.awardType, units: own.units, strike: g.strike || 0, fmv: fmv?.valid ? fmv.value : 0,
+    rates: exerciseSettings(ctx.data).taxRates,
+  });
+  return {
+    g, terms, termsHash: hashOf(terms), estimate,
+    ...('early' in own && own.early ? { electionDueIfToday: election83bDue(todayOf(ctx)) } : {}),
+  };
+}
+
+/**
+ * What the holder reads before signing.
+ * @param {RequestContext} ctx
+ * @param {Row} session
+ * @param {Row} ask grantId, shares, kind, method, early
+ */
+export async function quoteRequest(ctx, session, ask) {
+  const { g, ...quote } = await priced(ctx, session, ask);
+  return { ...quote, grantId: g.id };
+}
+
+/**
+ * Takes a signed request.
+ * @param {RequestContext} ctx
+ * @param {Row} session
+ * @param {Row} ask the quote's choices, the typed name and the hash of the terms read
+ * @returns {Promise<Row>} the row
+ */
+export function createRequest(ctx, session, ask) {
+  return withAccount('request:' + session.holderId, async () => {
+    const { g, terms, termsHash, estimate } = await priced(ctx, session, ask);
+    if (ask.termsHash !== termsHash) {
+      throw conflict('The terms have changed. Read them again before you sign.', 'terms_changed');
+    }
+    const name = clip(ask.name, 200);
+    if (!name) throw bad('Type your full name to sign.');
+    const cash = terms.kind === 'cashout';
+    const prefix = cash ? 'cr' : 'xr';
+    const row = {
+      id: newId(prefix), kind: terms.kind, tracked: true, rev: 0, status: 'pending', companyId: ctx.companyId,
+      holderId: session.holderId, holderName: terms.holder, grantId: g.id, grantLabel: terms.grantNumber,
+      awardType: terms.awardType, shares: terms.units, strike: g.strike || 0,
+      cost: 'amount' in terms ? terms.amount : terms.amountDue, method: 'method' in terms ? terms.method : 'cash',
+      early: 'early' in terms && !!terms.early, estimate,
+      reference: (cash ? 'CO-' : 'EX-') + randomToken(8).replace(/[^A-Za-z0-9]/g, 'X').slice(0, 8).toUpperCase(),
+      signed: { name, email: session.email, at: new Date(ctx.now).toISOString(), terms, termsHash },
+      note: clip(ask.note, 500), createdAt: ctx.now, decidedAt: null, decisionNote: '', ledgerEntryId: null,
+    };
+    await ctx.store.put('requests', row.id, row, { holderId: row.holderId });
+    await tell(ctx, cash ? 'cashout.requested' : 'exercise.requested', row);
+    return row;
+  });
+}
+
+// ---------- the ledger ----------
+/** The id of the entry a request is recorded as. One per request, so it cannot be written twice. */
+export const requestEntryId = (/** @type {Row} */ row) => row.ledgerEntryId || `tx_${row.id}`;
+
+/** Whether the saved records hold this request's entry. */
+function isSaved(/** @type {RequestContext} */ ctx, /** @type {Row} */ row) {
+  const type = requestKind(row) === 'cashout' ? 'cash_out' : 'exercise';
+  return /** @type {Row[]} */ (ctx.data.ledger).some((e) => e.id === requestEntryId(row) && e.type === type
+    && e.grantId === row.grantId && (e.shares ?? e.units) === row.shares);
+}
+
+/** Completes a request whose entry is saved. Returns the row as it now is. */
+async function settle(/** @type {RequestContext} */ ctx, /** @type {Row} */ row) {
+  if (!row.tracked || !canMove(row.status, 'completed') || !row.confirmed || !isSaved(ctx, row)) return row;
+  const done = await move(ctx, row, {
+    status: 'completed', completedAt: ctx.now, ledgerEntryId: requestEntryId(row),
+    ...(row.early ? { electionDue: election83bDue(row.confirmed.receivedOn) } : {}),
+  });
+  if (requestKind(done) === 'cashout') await tell(ctx, 'cashout.decided', done, { status: 'completed' });
+  else await tell(ctx, 'exercise.completed', done, done.electionDue ? { electionDue: done.electionDue } : {});
+  return done;
+}
+
+const overdue = (/** @type {RequestContext} */ ctx, /** @type {Row} */ row) => (
+  row.tracked && row.status === 'awaiting_payment' && !row.confirmed && row.payBy < todayOf(ctx)
+);
+
+/** Cancels a request whose payment deadline has passed without the holder reporting a payment. */
+async function expire(/** @type {RequestContext} */ ctx, /** @type {Row} */ row) {
+  if (!overdue(ctx, row)) return row;
+  const next = await move(ctx, row, {
+    status: 'cancelled', decidedAt: ctx.now, reason: 'payment_deadline',
+    decisionNote: `No payment was reported by ${row.payBy}.`,
+  });
+  await tellCancelled(ctx, next, 'payment_deadline');
+  return next;
+}
+
+/** A row brought up to date: completed if its entry is saved, cancelled if its deadline has passed. */
+const fresh = async (/** @type {RequestContext} */ ctx, /** @type {Row} */ row) => (
+  expire(ctx, await settle(ctx, row))
+);
+
+/**
+ * Brings every request of the company up to date.
+ * @param {RequestContext} ctx
+ * @returns {Promise<Row[]>} newest first
+ */
+export async function sweepRequests(ctx) {
+  const rows = [];
+  for (const row of await companyRows(ctx)) {
+    try {
+      rows.push(await fresh(ctx, row));
+    } catch (e) {
+      // somebody else changed it between the read and the write: the next look sees it
+      if (!(e instanceof PortalError)) throw e;
+      rows.push(row);
+    }
+  }
+  return rows.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+async function tracked(/** @type {RequestContext} */ ctx, /** @type {string} */ id) {
+  const row = await ctx.store.get('requests', id);
+  if (!row?.tracked || !inScope(row, { companyId: ctx.companyId })) throw notFound();
+  return fresh(ctx, row);
+}
+
+// ---------- the admin's decisions ----------
+/** Refuses when what the holder signed is no longer what the records give. */
+function checkStillTrue(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {Row} */ g) {
+  const signed = row.signed.terms;
+  const changed = (g.strike || 0) !== row.strike || g.label !== row.grantLabel
+    || (row.method === 'net' && fmvAt(/** @type {any} */ (ctx.data), todayOf(ctx))?.value !== signed.valuePerShare);
+  if (changed) {
+    throw conflict('The terms changed after the holder signed. Decline or cancel, and ask them to send it again.',
+      'terms_changed');
+  }
+}
+
+/** The award of a request, with enough units left for it. */
+async function checkedAward(/** @type {RequestContext} */ ctx, /** @type {Row} */ row) {
+  const g = ownAward(ctx, stateOn(ctx, todayOf(ctx)), row.holderId, row.grantId);
+  if (!g) throw conflict('That award is no longer on the ledger.', 'no_award');
+  if (requestKind(row) === 'exercise' && g.windowClosesOn && todayOf(ctx) > g.windowClosesOn) {
+    throw conflict(`The exercise window for this award closed on ${g.windowClosesOn}.`, 'window_closed');
+  }
+  const others = (await holderRows(ctx, row.holderId))
+    .filter((r) => r.id !== row.id && ['approved', 'awaiting_payment', 'payment_reported'].includes(r.status));
+  if (row.shares > room(g, others, row.early)) {
+    throw conflict('There are no longer enough units on this award.', 'not_enough');
+  }
+  checkStillTrue(ctx, row, g);
+  return g;
+}
+
+/** The last day to pay: the one the admin chose, or the company's usual, never past the award's own dates. */
+function chosenDeadline(/** @type {RequestContext} */ ctx, /** @type {Row} */ g, /** @type {unknown} */ wanted) {
+  const today = todayOf(ctx);
+  const latest = paymentDeadline(today, 366, g.windowClosesOn, g.expiresOn);
+  if (!wanted) return paymentDeadline(today, exerciseSettings(ctx.data).payDays, g.windowClosesOn, g.expiresOn);
+  const payBy = String(wanted);
+  if (!DAY.test(payBy) || payBy < today || payBy > latest) {
+    throw bad(`Give a last day to pay between ${today} and ${latest}.`);
+  }
+  return payBy;
+}
+
+/**
+ * Approves or declines a pending request. Approving records nothing on the ledger: that happens after the payment.
+ * Repeating the same decision answers with the request as it is.
+ * @param {RequestContext} ctx
+ * @param {string} id
+ * @param {{ decision?: unknown, note?: unknown, payBy?: unknown }} body
+ * @returns {Promise<Row>}
+ */
+export async function decide(ctx, id, { decision, note, payBy }) {
+  if (decision !== 'approved' && decision !== 'declined') throw bad('decision must be approved or declined.');
+  const row = await tracked(ctx, id);
+  const already = decision === 'approved' ? ['approved', 'awaiting_payment'] : ['declined'];
+  if (already.includes(row.status)) return row;
+  if (row.status !== 'pending') throw conflict(`This request was already ${row.status}.`, 'not_pending');
+  const cash = requestKind(row) === 'cashout';
+  const decided = { decidedAt: ctx.now, decisionNote: clip(note, 500) };
+  if (decision === 'declined') {
+    const next = await move(ctx, row, { ...decided, status: 'declined' });
+    await (cash ? tell(ctx, 'cashout.decided', next, { status: 'declined' }) : tell(ctx, 'exercise.declined', next));
+    return next;
+  }
+  const g = await checkedAward(ctx, row);
+  const due = !cash && row.cost > 0;
+  const next = await move(ctx, row, {
+    ...decided, status: due ? 'awaiting_payment' : 'approved',
+    ...(due ? { payBy: chosenDeadline(ctx, g, payBy) } : {}),
+  });
+  if (cash) await tell(ctx, 'cashout.decided', next, { status: 'approved' });
+  else await tell(ctx, 'exercise.approved', next);
+  if (due) await tell(ctx, 'exercise.payment_due', next, { payBy: next.payBy });
+  return next;
+}
+
+/** The ledger entry a confirmed request is recorded as, without the who and when the admin's app adds. */
+export function ledgerEntry(/** @type {Row} */ row) {
+  const { receivedOn, reference } = row.confirmed;
+  const payment = {
+    reference: reference || row.payment?.reference || row.reference, requestReference: row.reference,
+    amount: row.cost, ...(row.payment?.paidOn ? { paidOn: row.payment.paidOn } : {}), receivedOn,
+    ...(row.payment?.uploadId ? { receiptUploadId: row.payment.uploadId } : {}),
+  };
+  const base = { id: requestEntryId(row), date: receivedOn, grantId: row.grantId, requestId: row.id, payment };
+  if (requestKind(row) === 'cashout') {
+    return { ...base, type: 'cash_out', units: row.shares, pricePerUnit: row.signed.terms.paidPerUnit,
+      amount: row.cost, note: `Cash-out ${row.reference}, asked for in the portal by ${row.holderName}.` };
+  }
+  const net = row.method === 'net' ? {
+    method: 'net', fmv: row.signed.terms.valuePerShare, withheldShares: row.signed.terms.withheldShares,
+    ...(row.netToPool ? { withheldToPool: true } : {}),
+  } : { method: 'cash' };
+  return { ...base, type: 'exercise', shares: row.shares, ...net, ...(row.early ? { early: true } : {}),
+    note: `Exercise ${row.reference}, signed in the portal by ${row.signed.name} on ${row.signed.at.slice(0, 10)}.` };
+}
+
+/** The day money (or, for a net exercise, the shares) changed hands: not in the future, not before the request. */
+function receivedDay(/** @type {RequestContext} */ ctx, /** @type {Row} */ row, /** @type {unknown} */ value) {
+  const day = value ? String(value) : todayOf(ctx);
+  const asked = todayLocal(new Date(row.createdAt));
+  if (!DAY.test(day) || day > todayOf(ctx) || day < asked) {
+    throw bad(`Give a date between ${asked}, when it was asked for, and today.`);
+  }
+  if (row.status === 'awaiting_payment' && day > row.payBy) {
+    throw bad(`The last day to pay was ${row.payBy}, and no payment had been reported.`);
+  }
+  return day;
+}
+
+/**
+ * The admin's word that the payment arrived (or, for a cash-out, was made). It changes no share figure: it fixes the
+ * entry the admin's app then saves, and repeating it gives the same entry.
+ * @param {RequestContext} ctx
+ * @param {string} id
+ * @param {{ receivedOn?: unknown, reference?: unknown }} body
+ * @param {string} by
+ * @returns {Promise<{ request: Row, entry: Row | null }>} no entry when the request is already completed
+ */
+export async function confirmPayment(ctx, id, body, by) {
+  const row = await tracked(ctx, id);
+  if (row.status === 'completed') return { request: row, entry: null };
+  if (row.confirmed) return { request: row, entry: ledgerEntry(row) };
+  if (!['approved', 'awaiting_payment', 'payment_reported'].includes(row.status)) {
+    throw conflict(`This request is ${row.status}.`, 'not_allowed');
+  }
+  await checkedAward(ctx, row);
+  const next = await move(ctx, row, {
+    status: row.status === 'awaiting_payment' ? 'payment_reported' : row.status,
+    confirmed: { receivedOn: receivedDay(ctx, row, body.receivedOn), reference: clip(body.reference, 100), by,
+      at: ctx.now },
+    netToPool: exerciseSettings(ctx.data).netToPool,
+  });
+  return { request: next, entry: ledgerEntry(next) };
+}
+
+/**
+ * Marks a confirmed request completed once its entry is in the saved records.
+ * @param {RequestContext} ctx
+ * @param {string} id
+ */
+export async function complete(ctx, id) {
+  const row = await tracked(ctx, id);
+  if (row.status !== 'completed') {
+    throw conflict('The entry is not in the saved records yet. Save it and try again.', 'not_saved');
+  }
+  return row;
+}
+
+/**
+ * Puts a request back to waiting for payment: the money did not arrive, or the confirmation was a mistake. Only while
+ * the ledger has no entry for it.
+ * @param {RequestContext} ctx
+ * @param {string} id
+ * @param {{ payBy?: unknown, note?: unknown }} body
+ */
+export async function reopen(ctx, id, body) {
+  const row = await tracked(ctx, id);
+  if (row.status === 'completed') throw conflict('This is recorded on the ledger.', 'recorded');
+  if (row.status !== 'payment_reported' && !(row.status === 'approved' && row.confirmed)) {
+    throw conflict('Nothing to undo on this request.', 'not_allowed');
+  }
+  if (row.status === 'approved') return move(ctx, row, { confirmed: null });
+  const g = ownAward(ctx, stateOn(ctx, todayOf(ctx)), row.holderId, row.grantId);
+  if (!g) throw conflict('That award is no longer on the ledger. Cancel the request.', 'no_award');
+  const next = await move(ctx, row, {
+    status: 'awaiting_payment', confirmed: null, payment: null, payBy: chosenDeadline(ctx, g, body.payBy),
+    decisionNote: clip(body.note, 500),
+  });
+  await tell(ctx, 'exercise.payment_due', next, { payBy: next.payBy });
+  return next;
+}
+
+/**
+ * The company cancels a request that is not yet recorded.
+ * @param {RequestContext} ctx
+ * @param {string} id
+ * @param {{ note?: unknown }} body
+ */
+export async function adminCancel(ctx, id, body) {
+  const row = await tracked(ctx, id);
+  if (row.status === 'cancelled') return row;
+  if (row.confirmed) throw conflict('The payment is confirmed. Undo that first.', 'confirmed');
+  const next = await move(ctx, row, {
+    status: 'cancelled', decidedAt: ctx.now, reason: 'company', decisionNote: clip(body.note, 500),
+  });
+  await tellCancelled(ctx, next, 'company');
+  return next;
+}
+
+// ---------- the holder ----------
+/** The holder's own request. */
+async function mine(/** @type {RequestContext} */ ctx, /** @type {Row} */ session, /** @type {string} */ id) {
+  const row = await ctx.store.get('requests', id);
+  if (!row?.tracked || row.holderId !== session.holderId || row.companyId !== ctx.companyId) throw notFound();
+  return fresh(ctx, row);
+}
+
+/**
+ * The holder withdraws a request before they have paid.
+ * @param {RequestContext} ctx
+ * @param {Row} session
+ * @param {string} id
+ */
+export async function holderCancel(ctx, session, id) {
+  const row = await mine(ctx, session, id);
+  const before = ['pending', 'approved', 'awaiting_payment'];
+  if (!before.includes(row.status) || row.confirmed) {
+    throw conflict('This request can no longer be cancelled here. Ask the company.', 'not_allowed');
+  }
+  const next = await move(ctx, row, { status: 'cancelled', decidedAt: ctx.now, reason: 'holder' });
+  await tellCancelled(ctx, next, 'holder');
+  return next;
+}
+
+/** A receipt must be a file this holder sent in. */
+async function ownReceipt(/** @type {RequestContext} */ ctx, /** @type {Row} */ session,
+  /** @type {unknown} */ uploadId) {
+  if (!uploadId) return '';
+  const upload = await ctx.company?.accounts.getUpload(ctx.companyId, String(uploadId));
+  if (!upload || upload.personId !== session.holderId) throw bad('That receipt was not found.');
+  return String(upload.id);
+}
+
+/**
+ * The holder says they have paid.
+ * @param {RequestContext} ctx
+ * @param {Row} session
+ * @param {string} id
+ * @param {{ reference?: unknown, paidOn?: unknown, uploadId?: unknown }} body
+ */
+export async function reportPayment(ctx, session, id, body) {
+  const row = await mine(ctx, session, id);
+  if (row.status === 'cancelled' && row.reason === 'payment_deadline') {
+    throw conflict(`The last day to pay was ${row.payBy}, so the request was cancelled.`, 'deadline_passed');
+  }
+  if (row.status !== 'awaiting_payment') throw conflict('No payment is due on this request.', 'not_allowed');
+  const reference = clip(body.reference, 100);
+  if (!reference) throw bad('Enter the reference number of your payment.');
+  const paidOn = body.paidOn ? String(body.paidOn) : todayOf(ctx);
+  const asked = todayLocal(new Date(row.createdAt));
+  if (!DAY.test(paidOn) || paidOn > todayOf(ctx) || paidOn < asked) {
+    throw bad(`Give the day you paid, between ${asked} and today.`);
+  }
+  const uploadId = await ownReceipt(ctx, session, body.uploadId);
+  const next = await move(ctx, row, {
+    status: 'payment_reported', payment: { reference, paidOn, uploadId, reportedAt: ctx.now },
+  });
+  await tell(ctx, 'exercise.payment_reported', next, { paidOn });
+  return next;
+}
+
+/** Largest number of units each request form may offer, per award. */
+function choicesFor(/** @type {RequestContext} */ ctx, /** @type {Row} */ g, /** @type {Row[]} */ rows) {
+  const settings = exerciseSettings(ctx.data);
+  const shut = g.expired || (g.windowClosesOn && todayOf(ctx) > g.windowClosesOn);
+  const exercisable = EXERCISE_TYPES.includes(g.awardType) && accepted(g) && !shut;
+  const fmv = fmvAt(/** @type {any} */ (ctx.data), todayOf(ctx));
+  const early = exercisable && earlyRule(g, planOf(ctx, g));
+  return {
+    units: exercisable ? room(g, rows, false) : 0,
+    net: exercisable && settings.netAllowed && !!fmv?.valid && fmv.value > g.strike,
+    earlyUnits: early && g.outstanding > g.exercisable ? room(g, rows, true) : 0,
+    cashOutUnits: cashOutBar(g, settings, todayOf(ctx)) ? 0 : room(g, rows, false),
+  };
+}
+
+/** What the holder is told about one of their requests. */
+export function holderRequest(/** @type {Row} */ r) {
+  return {
+    id: r.id, kind: requestKind(r), tracked: !!r.tracked, grantId: r.grantId, grantLabel: r.grantLabel,
+    shares: r.shares, cost: r.cost, method: r.method || 'cash', early: !!r.early, status: r.status,
+    createdAt: r.createdAt, decidedAt: r.decidedAt || null, note: r.note || '', decisionNote: r.decisionNote || '',
+    reference: r.reference || '', payBy: r.payBy || '', confirmed: !!r.confirmed, electionDue: r.electionDue || '',
+    paid: r.payment ? { reference: r.payment.reference, paidOn: r.payment.paidOn } : null,
+    estimate: r.estimate || null,
+  };
+}
+
+/**
+ * What the holder's page needs: their requests, what each award allows, the cash-out window, and, only while a payment
+ * is due on a request of theirs, how to pay.
+ * @param {RequestContext} ctx
+ * @param {Row} session
+ */
+export async function holderExercise(ctx, session) {
+  await sweepRequests(ctx);
+  const rows = await holderRows(ctx, session.holderId);
+  const state = stateOn(ctx, todayOf(ctx));
+  const ids = sameHolder(ctx.data, session.holderId);
+  const awards = /** @type {Row[]} */ ([...state.grants, ...state.phantoms]).filter((g) => ids.has(g.holderId));
+  const settings = exerciseSettings(ctx.data);
+  const due = rows.some((r) => r.tracked && ['awaiting_payment', 'payment_reported'].includes(r.status));
+  return {
+    requests: rows.sort((a, b) => b.createdAt - a.createdAt).map(holderRequest),
+    exercise: {
+      awards: Object.fromEntries(awards.map((g) => [g.id, choicesFor(ctx, g, rows)])),
+      cashOut: settings.cashOut && { closesOn: settings.cashOut.closesOn,
+        pricePerShare: settings.cashOut.pricePerShare },
+      payment: due ? { instructions: settings.instructions, updatedOn: settings.instructionsUpdatedOn } : null,
+    },
+  };
+}

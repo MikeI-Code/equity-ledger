@@ -22,10 +22,10 @@ export class MemoryStore {
     await this.put(t, key, value, options);
     return true;
   }
-  // Writes over a row only if it is still the one that was read (same status and createdAt). -> true when written.
+  // Writes over a row only if it is still the one that was read (same status, createdAt and rev). -> true when written.
   async replaceIf(t, key, was, value, options = {}) {
     const now = this.t[check(t)][key]?.value;
-    if (!now || now.status !== was.status || now.createdAt !== was.createdAt) return false;
+    if (!now || now.status !== was.status || now.createdAt !== was.createdAt || now.rev !== was.rev) return false;
     await this.put(t, key, value, options);
     return true;
   }
@@ -63,9 +63,9 @@ export class PgStore {
   }
   async replaceIf(t, key, was, value, { holderId = '' } = {}) {
     const r = await this.pool.query(`UPDATE portal_${check(t)} SET holder_id=$2, data=$3, company_id=$4, updated_at=now()
-      WHERE key=$1 AND data->>'status'=$5 AND data->>'createdAt'=$6`,
+      WHERE key=$1 AND data->>'status'=$5 AND data->>'createdAt'=$6 AND data->>'rev' IS NOT DISTINCT FROM $7`,
     [key, String(holderId || value?.holderId || ''), JSON.stringify(value), value?.companyId || null,
-      String(was.status), String(was.createdAt)]);
+      String(was.status), String(was.createdAt), was.rev === undefined ? null : String(was.rev)]);
     return r.rowCount === 1;
   }
   async del(t, key) { await this.pool.query(`DELETE FROM portal_${check(t)} WHERE key=$1`, [key]); }

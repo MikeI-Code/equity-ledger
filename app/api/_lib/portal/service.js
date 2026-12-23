@@ -66,7 +66,9 @@ export async function revokeHolder(store, holderId, scope) {
   for (const t of ['sessions', 'invites', 'accounts', 'snapshots']) for (const r of await store.list(t, { holderId })) { await store.del(t, r.key); n++; }
   // pending exercise requests are kept for the admin to see, but closed. An answer to an offer is not a request: the
   // holder has given it, and it stays until it is recorded.
-  for (const r of await store.list('requests', { holderId })) if (r.value.status === 'pending' && requestKind(r.value) !== 'offer') await store.put('requests', r.key, { ...r.value, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked' }, { holderId });
+  // a request the holder has paid on, or whose payment the company confirmed, is money to account for: it stays too
+  const unpaid = (v) => v.status === 'pending' || (v.tracked && !v.confirmed && ['approved', 'awaiting_payment'].includes(v.status));
+  for (const r of await store.list('requests', { holderId })) if (requestKind(r.value) !== 'offer' && unpaid(r.value)) await store.put('requests', r.key, { ...r.value, status: 'cancelled', decidedAt: Date.now(), note: 'Access revoked' }, { holderId });
   return { revoked: n > 0 };
 }
 
@@ -291,21 +293,23 @@ export async function cancelExerciseRequest(store, session, id, now = Date.now()
 
 // admin side
 export async function listRequests(store, { status } = {}, scope) {
-  return (await store.list('requests')).map(r => r.value).filter(r => requestKind(r) === 'exercise' && inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt);
+  return (await store.list('requests')).map(r => r.value).filter(r => ['exercise', 'cashout'].includes(requestKind(r)) && inScope(r, scope) && (!status || r.status === status)).sort((a, b) => b.createdAt - a.createdAt);
 }
 export async function decideRequest(store, id, { decision, note, ledgerEntryId }, now = Date.now(), scope) {
   if (!['approved', 'declined'].includes(decision)) throw bad('decision must be approved or declined.');
   const r = await store.get('requests', String(id));
   if (!r || !inScope(r, scope) || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
+  // the same approval sent again (the answer to the first was lost) is answered with the request as it is
+  if (decision === 'approved' && r.status === 'approved' && r.ledgerEntryId && r.ledgerEntryId === ledgerEntryId) return r;
   if (r.status !== 'pending' || !canMove(r.status, decision)) throw new PortalError(409, 'not_pending', `This request was already ${r.status}.`);
   if (decision === 'approved') {
     const rec = await store.get('snapshots', r.holderId);
     refuseClosedWindow((rec?.snapshot?.awards || []).find((a) => a.id === r.grantId), now);
   }
-  r.status = decision; r.decidedAt = now; r.decisionNote = String(note || '').slice(0, 500);
-  if (decision === 'approved') r.ledgerEntryId = String(ledgerEntryId || '').slice(0, 100) || null;
-  await store.put('requests', r.id, r, { holderId: r.holderId });
-  return r;
+  const next = { ...r, status: decision, decidedAt: now, decisionNote: String(note || '').slice(0, 500) };
+  if (decision === 'approved') next.ledgerEntryId = String(ledgerEntryId || '').slice(0, 100) || null;
+  if (!(await store.replaceIf('requests', r.id, r, next, { holderId: r.holderId }))) throw new PortalError(409, 'not_pending', 'This request changed meanwhile.');
+  return next;
 }
 
 // admin overview: one row per holder that has an account, a pending invite or a snapshot
