@@ -131,6 +131,10 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
 - **AI assistant access (MCP):** a Model Context Protocol server lets an assistant on your own machine read a
   company's cap table and stage imports as drafts. It uses personal access tokens scoped to one company, and
   nothing changes until an owner or admin accepts the draft in the app (see [MCP.md](MCP.md)).
+- **Your own Word templates:** upload `.docx` files with `{{fields}}`, fill them for one record or many, download or
+  send for signature after a preview; see [WORD-TEMPLATES.md](WORD-TEMPLATES.md).
+- **Spreadsheets:** check and import people, issues, grants, exercises, transfers and leavers, and download reports
+  as Excel; see [SPREADSHEETS.md](SPREADSHEETS.md).
 
 ## Screenshots
 
