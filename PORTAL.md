@@ -3,7 +3,9 @@
 A stakeholder (employee, investor, founder, advisor) signs in at `portal.html` and sees only their own
 holdings: certificates, awards with vesting and next vest, exercisable amount and cost, SAFEs, ownership %,
 documents, signature requests ("Sign here"), 83(b) status and a task list. They can accept an invite, set
-a password, turn on two-step sign-in, and ask to exercise vested options. Nothing else is writable.
+a password, turn on two-step sign-in, ask to exercise vested options, and name beneficiaries. Depending on what an
+administrator allows, they also see a value view and part or all of the cap table (see "What holders and investors
+see"). Nothing else is writable.
 
 The cap table itself still lives in the admin's browser. The portal works from **snapshots** the admin
 publishes: one small JSON document per holder, computed in the browser by `holderSnapshot()` in
@@ -29,6 +31,10 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 | `app/api/_lib/portal/service.js` | Invites, accounts, sessions, lockout, two-step, requests. |
 | `app/api/_lib/portal/store.js` | Store interface with `MemoryStore`, `JsonFileStore`, `PgStore`. |
 | `app/api/_lib/portal/crypto.js` | scrypt, SHA-256, random tokens. |
+| `app/src/holderValue.js`, `holderPublish.js` | Value view figures; what is added to a snapshot for them and for downloads. |
+| `app/src/holderExtrasView.js`, `holderExtrasMain.js` | The holder page's value view, downloads, cap table and beneficiaries. |
+| `app/src/holderAccessPages.js` | The administrator's Holder views page. |
+| `app/api/_lib/portal/capTableView.js`, `beneficiaries.js`, `holderRoutes.js` | Cap table levels and beneficiaries on the server. |
 | `app/api/portal/[...path].js` | Vercel function. |
 | `app/server/dev-bridge.mjs` | Local server; now serves `/api/sign/*` and `/api/portal/*`. |
 | `app/server/migrations/001_portal.sql`, `app/server/migrate.mjs` | Postgres schema and runner. |
@@ -64,6 +70,60 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
 | `PORTAL_PUBLIC_PORT` | no | Also serve the holder portal alone on this local port, for a public address (below). Needs an `https` `PORTAL_URL`. |
 | `PORTAL_DEV_COOKIES` | no | `1` drops the `Secure` cookie flag (plain-http dev only). |
 | `SIGNUDOC_URL`, `SIGNUDOC_API_KEY` | for signing | Same as the signing bridge. |
+
+## What holders and investors see
+
+Administrators set this under **Documents > Holder views** (`src/holderAccessPages.js`).
+
+### Value view
+
+Off until a price range is saved. The range is kept with the company (`holderValueView: {min, max}`) and reaches
+holders when you publish; unticking it and publishing again removes it. Holders move a slider, or type a price per
+common share, and see units, value, exercise cost and gain before tax for their shares and each award, vested and not
+yet vested apart, and in total. It is labelled as an illustration and not a valuation.
+
+- The figures are those of the equity statement at the same price, as of the publish date (`src/holderValue.js`).
+  Each line is rounded as the statement rounds it; the unvested part is the total less the vested part.
+- Preferred shares count as the common they convert into. An award below water shows no gain.
+- "Exercise cost" for stock appreciation rights is the base price total, as on the statement; the page says the holder
+  pays nothing. Phantom units are listed apart and are not in the totals.
+
+### Investor figures and downloads
+
+The holder sees the amount paid in (recorded share prices plus SAFEs and notes not yet converted, the same rule as
+the top investors list) and can download their equity statement and their certificates. These are made when you
+publish, by the same code that prints them for you, and travel inside their own snapshot; the statement includes the
+last preferred price, as yours does. A certificate offered and not yet accepted is not included. Past about 600,000
+characters of documents, the oldest certificates are left out and the page says how many.
+
+### Cap table access
+
+A level per person, **own** unless you choose otherwise. It is applied by the server on every request, so a change
+takes effect the next time the person opens or refreshes their page, with no publishing.
+
+| Level | The person receives |
+| --- | --- |
+| none | Their own holdings. No percentages and no company totals. |
+| own | Their holdings and their own percentages. |
+| summary | Also totals by share class, awards and the unissued pool. No names or counts of people. |
+| full | Also every holder by name, with shares by class, awards and percentage. No contacts, ids or amounts paid. |
+
+Summary and full are built from the company's current record, so they include entries you have not published. They
+need company accounts (the shared admin token cannot set them). If the server cannot read someone's level it shows
+them **none**. Removing someone's access sets them back to own. A file already downloaded or a page already open
+cannot be called back.
+
+### Beneficiaries
+
+Optional, entered only by the holder: up to 20 people with name, relationship, contact and share. Shares must add up
+to 100 percent (two decimals). Social Security numbers are refused. Stored encrypted per company and person
+(`portal_beneficiaries`, migration `020_holder_views.sql`, `DATA_ENCRYPTION_KEY`), so they need company accounts.
+
+- **Export (CSV)** under Holder views is for a signed-in owner or admin. Cells that a spreadsheet would run as a
+  formula are written as text.
+- Every read is recorded in the audit log (holder's own reads and each export), as are saves and level changes, with
+  ids and counts only.
+- Removing someone's access keeps what they named; deleting the company deletes it.
 
 ## Admin workflow
 
@@ -198,6 +258,14 @@ Admin (header `Authorization: Bearer $PORTAL_ADMIN_TOKEN`):
 | `GET /requests?status=pending` | Exercise requests. |
 | `POST /requests/:id/decide` | `{decision:'approved'|'declined', note, ledgerEntryId}`. A request can be decided once (409 after). |
 
+Owner or admin account session only (not the shared token):
+
+| Method and path | Body / result |
+| --- | --- |
+| `GET /admin/holder-settings` | `{levels:{holderId: level}, beneficiaries}` |
+| `POST /admin/holder-settings` | `{holderId, level}` |
+| `GET /admin/holder-beneficiaries` | CSV of every holder's beneficiaries; recorded. |
+
 Holder (cookie `portal_session`):
 
 | Method and path | Meaning |
@@ -206,7 +274,8 @@ Holder (cookie `portal_session`):
 | `POST /login` | `{email, password, code?}` -> `{needsCode:true, by:'app' or 'email'}` when two-step is on. With emailed codes, a call without `code` sends one (at most one a minute). |
 | `POST /password/forgot`, `POST /password/reset` | `{email}` always answers the same. `{token, password}` sets the password; the second step still applies. |
 | `POST /2fa/email/start`, `/2fa/email/enable` | Choose emailed codes as the second step: send a code, then confirm it. |
-| `POST /logout`, `GET /me` | `/me` returns `{email, snapshot, publishedAt, requests, twoStep}` for the signed-in holder only. |
+| `POST /logout`, `GET /me` | `/me` returns `{email, snapshot, publishedAt, requests, twoStep, capTableLevel, capTable?}` for the signed-in holder only. |
+| `GET, POST /beneficiaries` | Own list; `{beneficiaries:[{name, relationship, contact, percent}]}` to save. |
 | `POST /2fa/start`, `/2fa/enable`, `/2fa/disable` | Authenticator app setup; 8 backup codes shown once. |
 | `POST /requests`, `POST /requests/:id/cancel` | Exercise request `{grantId, shares, note}`. |
 | `POST /sign/envelopes/:id/embed-link`, `GET /sign/envelopes/:id/files/signed` | Signing, restricted to the holder's own envelopes (see below). |
@@ -214,7 +283,9 @@ Holder (cookie `portal_session`):
 ## Security decisions
 
 - **Isolation by construction.** `holderSnapshot` copies none of another person's name, id or email (co-signers on a
-  shared envelope appear as "Company" or "Another signer"). The server stores one snapshot per holder and
+  shared envelope appear as "Company" or "Another signer"; a certificate carries the company's signatories). The one
+  exception is the cap table a person is given access to, built separately by the server. The server stores one
+  snapshot per holder and
   `/me` reads `snapshots[session.holderId]`; no client-supplied id is ever used to find data. Tests cover
   the snapshot content, `/me` per session, requests, signing routes and revocation.
 - **Tokens.** Invite tokens and session ids are 256-bit random values; only their SHA-256 is stored. Invites expire

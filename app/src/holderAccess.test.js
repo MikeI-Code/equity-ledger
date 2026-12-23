@@ -35,12 +35,18 @@ const data = company({
   ],
 });
 
+/**
+ * @typedef {{ method?: string, body?: object, cookie?: string, headers?: Record<string, string>,
+ *   e?: Record<string, string>, acc?: any }} Call
+ */
+
 /** @param {any} accounts */
-async function scenario(accounts) {
+async function setUp(accounts) {
   const store = new MemoryStore();
   _resetLimiter();
   let ip = 0;
-  const call = async (path, { method = 'GET', body, cookie, headers = {}, e = env, acc = accounts } = {}) => {
+  const call = async (/** @type {string} */ path, /** @type {Call} */ options = {}) => {
+    const { method = 'GET', body, cookie, headers = {}, e = env, acc = accounts } = options;
     const r = await handlePortal(new Request(O + '/api/portal' + path, {
       method,
       headers: {
@@ -48,13 +54,16 @@ async function scenario(accounts) {
         ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers,
       },
       body: body && JSON.stringify(body),
-    }), e, { store, accounts: acc });
+    }), e, /** @type {any} */ ({ store, accounts: acc }));
     const text = await r.text();
+    /** @type {any} */
     let json = {};
     try { json = JSON.parse(text); } catch { /* a file */ }
     return { status: r.status, text, json, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
   };
-  const account = async (path, body, cookie) => {
+  const account = async (
+    /** @type {string} */ path, /** @type {object} */ body, /** @type {string} */ cookie = '',
+  ) => {
     const r = await handleAccount(new Request('https://app.test/api/account' + path, {
       method: 'POST',
       headers: { origin: 'https://app.test', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
@@ -66,10 +75,12 @@ async function scenario(accounts) {
   const owner = await account('/signup', { name: 'Owner', email, password: 'owner-password-1' });
   const made = await account('/companies', { name: 'Acme Test Inc.', data }, owner.cookie);
   const companyId = made.json.company?.id || made.json.id;
-  const admin = (path, o = {}) => call(path, {
+  const admin = (/** @type {string} */ path, /** @type {Call} */ o = {}) => call(path, {
     ...o, cookie: owner.cookie, headers: { 'x-company-id': companyId },
   });
-  const join = async (holderId, mail, name) => {
+  const join = async (
+    /** @type {string} */ holderId, /** @type {string} */ mail, /** @type {string} */ name,
+  ) => {
     const inv = await admin('/invites', { method: 'POST', body: { holderId, email: mail, name } });
     const done = await call('/invite/accept', {
       method: 'POST', body: { token: inv.json.token, password: 'a-long-password' },
@@ -80,10 +91,17 @@ async function scenario(accounts) {
   await admin('/publish', { method: 'POST', body: { snapshots: [{ holderId: 'ada', snapshot }] } });
   const ada = await join('ada', `ada-${companyId}@example.test`, 'Ada Example');
   const me = () => call('/me', { cookie: ada });
-  const setLevel = (level) => admin('/admin/holder-settings', { method: 'POST', body: { holderId: 'ada', level } });
+  const setLevel = (/** @type {string} */ level) => admin('/admin/holder-settings', {
+    method: 'POST', body: { holderId: 'ada', level },
+  });
+  return { accounts, companyId, call, admin, join, ada, me, setLevel };
+}
+
+/** @param {Awaited<ReturnType<typeof setUp>>} world */
+async function levels({ accounts, call, me, setLevel, ada }) {
   // things only someone else's record holds
   const OTHERS = ['Bo Sample', 'Cy Placeholder', 'bo@example.test', '1299', '"bo"', '"cy"'];
-  const leaks = (text) => OTHERS.filter((word) => text.includes(word));
+  const leaks = (/** @type {string} */ text) => OTHERS.filter((word) => text.includes(word));
 
   let view = await me();
   assert(view.json.capTableLevel === 'own' && !view.json.capTable, 'the default is own holdings only');
@@ -129,8 +147,11 @@ async function scenario(accounts) {
   assert((await call('/admin/holder-beneficiaries', { headers: token })).status === 403,
     'the shared token cannot export beneficiaries');
 
-  // beneficiaries
-  const save = (beneficiaries, cookie = ada) => call('/beneficiaries', {
+}
+
+/** @param {Awaited<ReturnType<typeof setUp>>} world */
+async function beneficiaries({ accounts, companyId, call, admin, join, ada, me, setLevel }) {
+  const save = (/** @type {object[]} */ beneficiaries, cookie = ada) => call('/beneficiaries', {
     method: 'POST', cookie, body: { beneficiaries },
   });
   assert((await call('/beneficiaries')).status === 401, 'sign in first');
@@ -151,7 +172,7 @@ async function scenario(accounts) {
   assert(csv.status === 200 && csv.text.includes('"Dee Example"') && csv.text.includes('"Ada Example"'), 'export');
   assert(csv.text.includes('"\'=HYPERLINK(""x"")"'), 'a formula is exported as text');
   const audit = await accounts.listAudit(companyId, 200);
-  const actions = audit.map((a) => a.action);
+  const actions = audit.map((/** @type {any} */ a) => a.action);
   for (const action of ['portal.beneficiaries_saved', 'portal.beneficiaries_read', 'portal.beneficiaries_exported',
     'portal.cap_table_level']) assert(actions.includes(action), 'audited: ' + action);
   assert(!JSON.stringify(audit).includes('Dee'), 'the audit holds no beneficiary details');
@@ -181,13 +202,28 @@ async function scenario(accounts) {
   assert((await call('/beneficiaries', { cookie: bo, e: strict })).status === 403, 'two-step comes first');
   const gated = await call('/me', { cookie: bo, e: strict });
   assert(!gated.json.capTable && !gated.json.snapshot, 'no cap table before two-step');
-  return companyId;
+}
+
+/** @param {any} accounts */
+async function scenario(accounts) {
+  const world = await setUp(accounts);
+  await levels(world);
+  await beneficiaries(world);
+  return world.companyId;
 }
 
 assert(holderRoute('GET', '/beneficiaries') && holderRoute('POST', '/beneficiaries'), 'on the public portal');
 assert(!holderRoute('GET', '/admin/holder-beneficiaries') && !holderRoute('POST', '/admin/holder-settings'),
   'the administrator routes are not');
 assert(checkBeneficiaries([]).length === 0, 'naming nobody is allowed');
+const refused = (/** @type {unknown} */ input) => {
+  try {
+    checkBeneficiaries(input);
+    return false;
+  } catch {
+    return true;
+  }
+};
 for (const [bad, why] of /** @type {[any, string][]} */ ([
   [[{ name: '', percent: 100 }], 'no name'],
   [[{ name: 'A', percent: 0 }, { name: 'B', percent: 100 }], 'zero share'],
@@ -196,9 +232,7 @@ for (const [bad, why] of /** @type {[any, string][]} */ ([
   [Array.from({ length: 21 }, () => ({ name: 'A', percent: 1 })), 'too many'],
   ['A', 'not a list'],
 ])) {
-  let refused = false;
-  try { checkBeneficiaries(bad); } catch { refused = true; }
-  assert(refused, 'refused: ' + why);
+  assert(refused(bad), 'refused: ' + why);
 }
 
 await scenario(new MemoryAccountStore());

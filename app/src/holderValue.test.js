@@ -60,10 +60,12 @@ for (const [name, price, sharesWorth, optionsWorth] of /** @type {const} */ ([
 }
 assert(statement.roundPrice === 2 && statement.options.outstanding === 1000 + 333 + 217, 'the case under test');
 assert(view.shares.vested + view.shares.unvested === 777 + 480 + 202, 'preferred shares count as common');
-assert(view.shares.unvested > 0 && view.awards.some((a) => a.unvested > 0 && a.vested > 0), 'both parts present');
+const partly = view.awards.some((/** @type {any} */ a) => a.unvested > 0 && a.vested > 0);
+assert(view.shares.unvested > 0 && partly, 'both parts present');
 const under = holdingAtPrice(view, 1).awards.find((a) => a.award.id === 'g2');
 assert(under?.total.gain === 0 && under.total.cost > under.total.value, 'below the exercise price there is no gain');
-assert(view.phantoms.length === 1 && !view.awards.some((a) => a.id === 'ph'), 'phantom units stay apart');
+const mixed = view.awards.some((/** @type {any} */ a) => a.id === 'ph');
+assert(view.phantoms.length === 1 && !mixed, 'phantom units stay apart');
 
 // a half cent in each part: the parts still add to the figure rounded once, as the statement rounds it
 const odd = awardAtPrice({ id: 'x', label: 'X', type: 'NSO', strike: 0, vested: 1, unvested: 1 }, 0.005);

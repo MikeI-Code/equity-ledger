@@ -33,12 +33,12 @@ export function capTableAt(data, asOf, level) {
   };
   if (level !== 'full') return summary;
   const classes = data.classes.filter((/** @type {any} */ c) => table.classTotals[c.id]);
-  const nameOf = (/** @type {string} */ id) => data.stakeholders.find((/** @type {any} */ s) => s.id === id)?.name || '';
+  const names = new Map(data.stakeholders.map((/** @type {any} */ s) => [s.id, s.name]));
   return {
     ...summary,
     columns: classes.map((/** @type {any} */ c) => c.name),
     holders: table.rows.filter((r) => r.fd > 0).map((r) => ({
-      name: nameOf(r.holderId),
+      name: names.get(r.holderId) || '',
       shares: classes.map((/** @type {any} */ c) => r.byClass[c.id] || 0),
       awards: r.options,
       fullyDiluted: r.fd,

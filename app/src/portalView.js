@@ -54,6 +54,10 @@ function scaleHtml(s) {
     <div class="gauge-foot">${vizKey(['common', 'opt'])}</div>${converted}</section>`;
 }
 
+// Absent when the company has given this person no view of the cap table: a percentage would give the total away.
+const percentKpis = (o) => o.pctFullyDiluted === undefined ? ''
+  : kpi('Ownership (issued shares)', pct(o.pctOutstanding)) + kpi('Ownership (fully diluted)', pct(o.pctFullyDiluted));
+
 export function dashboardHtml(view) {
   const s = view.snapshot;
   if (!s) return '<section class="card"><h2>Nothing to show yet</h2><p class="muted">The company has not published your holdings yet. Check back soon.</p></section>';
@@ -62,7 +66,7 @@ export function dashboardHtml(view) {
   const withAward = s.awards.length;
   const mine = scaleHtml(s);
   return `${tasksHtml(s.tasks)}${mine}
-  <section><div class="kpis">${kpi('Shares you own', num(o.shares))}${kpi('Options and other awards', num(o.options))}${kpi('Ownership (issued shares)', pct(o.pctOutstanding))}${kpi('Ownership (fully diluted)', pct(o.pctFullyDiluted))}${o.fmv ? kpi('Shares at latest 409A value', money(o.sharesValueAtFmv, 0)) : ''}</div>
+  <section><div class="kpis">${kpi('Shares you own', num(o.shares))}${kpi('Options and other awards', num(o.options))}${percentKpis(o)}${o.fmv ? kpi('Shares at latest 409A value', money(o.sharesValueAtFmv, 0)) : ''}</div>
   <p class="muted">As of ${esc(s.asOf)} (published ${esc(when(view.publishedAt))}). ${o.fmv ? `Latest 409A value ${money(o.fmv)} per share (${esc(o.fmvDate)}). It is an estimate for tax purposes, not a price you can sell at.` : ''}</p></section>
   ${s.certificates.length ? `<section class="card scroll"><h2>Share certificates</h2><table><thead><tr><th>Certificate</th><th>Class</th><th class="r">Shares</th><th class="r">Price paid</th><th class="r">Total paid</th><th>Issued</th><th>Vesting</th></tr></thead><tbody>${s.certificates.map(c => `<tr><td>${esc(c.label)}</td><td>${esc(c.class)}</td><td class="r">${num(c.shares)}</td><td class="r">${money(c.price)}</td><td class="r">${money(c.paid)}</td><td>${esc(c.date)}</td><td>${c.restricted ? `${num(c.restricted.vested)} vested, ${num(c.restricted.unvested)} still vesting` : 'Fully owned'}</td></tr>`).join('')}</tbody></table></section>` : ''}
   ${withAward ? `<h2>Options and awards</h2>${s.awards.map(a => awardHtml(a, reqs)).join('')}` : ''}

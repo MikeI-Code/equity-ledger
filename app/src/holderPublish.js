@@ -60,7 +60,10 @@ function downloads(data, state, holder) {
   /** @type {{ id: string, label: string, html: string }[]} */
   const certificates = [];
   // a certificate that has been offered and not accepted is not the holder's to print yet
-  const own = state.certs.filter((c) => c.holderId === holder.id && !['offered', 'declined'].includes(c.offerStatus));
+  const notTheirs = ['offered', 'declined'];
+  const own = state.certs.filter(
+    (/** @type {any} */ c) => c.holderId === holder.id && !notTheirs.includes(c.offerStatus),
+  );
   for (const cert of own.sort((a, b) => b.date.localeCompare(a.date))) {
     const html = certificateDoc(data, cert, data.classes.find((k) => k.id === cert.classId));
     if (size + html.length > MAX_DOWNLOAD_CHARS) {

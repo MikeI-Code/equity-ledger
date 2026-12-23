@@ -6,6 +6,8 @@ import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml, ro
 import { openEmbeddedDrawer } from './signing.js';
 import { installUi, afterRender, themeToggleHtml, toast } from './ui.js';
 import { vizDefs, installViz } from './viz.js';
+import { holderExtrasHtml } from './holderExtrasView.js';
+import { holderExtrasState, installHolderExtras, resetHolderExtras } from './holderExtrasMain.js';
 installViz();
 
 globalThis.EQUITY_SIGN_API = '/api/portal/sign'; // openEmbeddedDrawer() talks to the portal's own signer-checked route
@@ -28,7 +30,7 @@ async function sendFile(file, note) {
   if (!res.ok) { const out = await res.json().catch(() => ({})); throw Object.assign(new Error(out?.error?.message || `The upload failed (${res.status}).`), { status: res.status }); }
 }
 
-function showAuth(mode, opts) { app.innerHTML = `<div class="auth-page"><div class="auth-tools">${themeToggleHtml()}</div><main class="auth">${authHtml(mode, opts)}</main><p class="foot">Your account is private to you. The company cannot see your password.</p></div>`; }
+function showAuth(mode, opts) { resetHolderExtras(); app.innerHTML = `<div class="auth-page"><div class="auth-tools">${themeToggleHtml()}</div><main class="auth">${authHtml(mode, opts)}</main><p class="foot">Your account is private to you. The company cannot see your password.</p></div>`; }
 
 function showDashboard() {
   const s = view.snapshot;
@@ -37,8 +39,8 @@ function showDashboard() {
   <header class="top"><div class="brand"><span class="logo"></span><span class="brand-name">Equity Ledger</span></div>
     <div class="company">${s ? `<span class="co-chip" title="${esc(s.company.name)}"><span class="co-avatar" aria-hidden="true">${esc(initials(s.company.name))}</span>${esc(s.company.name)}</span>` : ''}</div>
     <div class="ctx">${themeToggleHtml()}<span class="who-name">${esc(who)}</span><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><button type="button" class="btn ghost small" data-portal-act="logout">Sign out</button></div></header>${vizDefs()}
-  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : roomsHtml(view) + (view.guest ? '' : dashboardHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
-  <footer class="foot">${view.guest ? 'You see only what you send and what the company shares with you.' : 'Your holdings are private to you.'} The company cannot see your password.</footer></div>`;
+  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : roomsHtml(view) + (view.guest ? '' : dashboardHtml(view) + holderExtrasHtml(view, holderExtrasState())) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
+  <footer class="foot">${view.guest ? 'You see only what you send and what the company shares with you.' : 'You see your holdings and what the company chooses to share with you.'} The company cannot see your password.</footer></div>`;
   afterRender(app, null);
   if (notice) toast(notice, 'info', 8000);
   notice = '';
@@ -158,4 +160,5 @@ document.addEventListener('click', async (ev) => {
   } catch (e) { notice = e.message; if (e.status === 401) showAuth('login', { error: 'Please sign in again.' }); else showDashboard(); }
 });
 
+installHolderExtras({ api, view: () => view, signedOut: () => showAuth('login', { error: 'Please sign in again.' }) });
 boot();

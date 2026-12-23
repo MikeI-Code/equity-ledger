@@ -21,8 +21,8 @@ const refuse = (/** @type {string} */ message) => new PortalError(400, 'invalid_
  * @param {number} limit
  */
 function line(value, limit) {
-  return String(value ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
-    .trim().slice(0, limit);
+  // control and text-direction characters can disguise what a line says
+  return String(value ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, limit);
 }
 
 /**

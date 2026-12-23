@@ -70,7 +70,7 @@ assert.deepEqual(groups, {
     'packages=Packages',
     'templates=Agreement templates',
     'reports=Reports',
-    'portal=Holder portal',
+    'portal=Holder portal|holder-access=Holder views',
   ].join('|'),
   Company: [
     'entity=Company profile',
