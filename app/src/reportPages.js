@@ -80,6 +80,19 @@ function reportCard(ctx, report, saved) {
 }
 
 /**
+ * A saved setup of a report this version does not have (from a newer version, or a damaged file).
+ * @param {PageContext} ctx
+ * @param {SavedReport} saved
+ */
+function unknownReportCard(ctx, saved) {
+  return (
+    `<li><b>${ctx.esc(saved.name)}</b><span class="muted">This version of the app does not have the report it was ` +
+    'saved from, so it cannot be shown or downloaded.</span><span class="row">' +
+    `<button class="btn ghost small" data-act="rp-del" data-id="${ctx.esc(saved.id)}">Remove</button></span></li>`
+  );
+}
+
+/**
  * The saved reports, built ones first.
  * @param {PageContext} ctx
  * @param {(text: string) => boolean} match
@@ -98,7 +111,10 @@ function savedReports(ctx, match) {
     );
   const basedItems = all
     .filter((c) => !isBuilderDef(c) && match(c.name))
-    .map((c) => reportCard(ctx, /** @type {Report} */ (REPORTS.find((r) => r.id === c.base)), c));
+    .map((c) => {
+      const report = REPORTS.find((r) => r.id === c.base);
+      return report ? reportCard(ctx, report, c) : unknownReportCard(ctx, c);
+    });
   const empty = built.length
     ? ''
     : '<li class="muted">No saved reports yet. Open a report with Customise and save the setup.</li>';
