@@ -12,7 +12,8 @@ import { sendForSignature, sendUploadedPdf, refreshSignatures, signPill, envPill
 import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, signerLabel, isOpen } from './signhelp.js';
 import { envelopes as serverEnvelopes, syncInfo, onSignChange, ensureSync, stopSync, requestRefresh, patchEnvelope, signConfig, cachedConfig } from './signsync.js';
 import { REPORTS } from './reports.js';
-import { downloadOCF, toOCF } from './ocf.js';
+import { toOCF } from './ocf.js';
+import { exportOcf } from './ocfExportUi.js';
 import { openOcfImport } from './ocfImportUi.js';
 import { openDocImport, openDocDetails } from './docImportUi.js';
 import { openFillFromDocument } from './fillFromDoc.js';
@@ -1992,7 +1993,7 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'upd-del') { if (await sure('Delete this update?')) { data.updates = (data.updates || []).filter(x => x.id !== b.dataset.id); save(); render(); } }
   else if (act === 'cls-vote') { const k = data.classes.find(x => x.id === b.dataset.id); if (k) { k.voting = k.voting === false ? undefined : false; save(); render(); } }
   else if (act === 'sale-clear') { salePrev.terminations = []; render(); }
-  else if (act === 'ocf-export') downloadOCF(data, { asOf: ui.asOf });
+  else if (act === 'ocf-export') exportOcf(data, { asOf: ui.asOf });
   else if (act === 'ocf-import') startOcfImport();
 });
 app.addEventListener('change', (ev) => {
@@ -2523,7 +2524,7 @@ function paletteItems() {
     act('Import a formation record and its documents', () => startFormationImport(), { keywords: 'formation incorporation founders vesting option pool rspa 83(b) certificate bylaws zip folder provider export' }),
     act('Import signed envelopes from another SignuDoc instance', () => startSignedImport(), { keywords: 'signed pdf certificate of completion envelope signudoc pull upload verify hash' }),
     act('Import a document (PDF or image)', () => startDocImport(null), { keywords: 'upload scan ein certificate consent safe 83(b) agreement' }),
-    act('Export in Open Cap Format (OCF)', () => downloadOCF(data, { asOf: ui.asOf }), { keywords: 'ocf download' }),
+    act('Export in Open Cap Format (OCF)', () => exportOcf(data, { asOf: ui.asOf }), { keywords: 'ocf download' }),
     act('Import Open Cap Table (OCF)', () => startOcfImport(), { keywords: 'ocf upload open cap table format zip json' }),
     ...(ui.asOf !== today() ? [act('Read the table as of today', () => setAsOf(today()), { idle: true, keywords: 'as of date reset now' })] : []),
     act(`Switch to the ${currentTheme() === 'dark' ? 'light' : 'dark'} theme`, toggleTheme, { idle: true, keys: 'T', keywords: 'dark light mode appearance' }),

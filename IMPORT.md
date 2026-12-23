@@ -20,7 +20,7 @@ must also tick a confirmation. Merged stakeholders and classes are always added 
 |---|---|
 | Issuer (manifest) | company name, state, formation date |
 | STAKEHOLDER | stakeholder |
-| STOCK_CLASS | share class (authorized, price, liquidation preference, conversion ratio) |
+| STOCK_CLASS | share class (authorized, price, par, liquidation preference, conversion ratio) |
 | STOCK_PLAN | plan, plus a `pool` entry for the initial reserve |
 | VALUATION (409A) | valuation |
 | TX_STOCK_ISSUANCE | `issue` (restricted stock when it has recognisable vesting terms) |
@@ -31,7 +31,10 @@ must also tick a confirmation. Merged stakeholders and classes are always added 
 | TX_STOCK_TRANSFER | `transfer` (transferee read from the resulting security's issuance) |
 | TX_STOCK_CANCELLATION (whole certificate) | `cancel_cert` |
 | TX_EQUITY_COMPENSATION / PLAN_SECURITY / WARRANT cancellation | `forfeit` |
-| TX_STOCK_REPURCHASE (restricted stock) | `repurchase` |
+| TX_STOCK_REPURCHASE (restricted stock; a tender buyback from this app) | `repurchase` |
+| TX_STOCK_CLASS_SPLIT | `split` |
+| TX_STOCK_CONVERSION (preferred into common) | `convert_class` |
+| TX_EQUITY_COMPENSATION_REPRICING | `reprice` |
 | TX_CONVERTIBLE_CONVERSION | `safe_convert` |
 | TX_*_RETRACTION | the retracted issuance is not imported |
 | TX_STOCK_PLAN_POOL_ADJUSTMENT | `pool` entry (the difference from the previous reserve) |
@@ -44,12 +47,30 @@ written (`YYYY-MM-DD`); an ISO date-time keeps its date part and invalid dates a
 
 ## What is skipped (never guessed)
 
-Stock splits, company-wide authorized adjustments, stock-to-stock conversion (and the securities it produces),
+Company-wide authorized adjustments, other stock-to-stock conversions (and the securities they produce),
 partial cancellations and partial conversions, event or date based vesting, vesting acceleration, standalone returns to
 the pool, transfers of options or SAFEs, convertibles with other mechanisms, stock issuances with no known class or
 holder, acceptances, stakeholder change events, documents, financings, legend templates, unknown types. Grants whose
 vesting terms are not a plain cliff-then-monthly schedule are skipped; the same terms on stock are imported as fully
 vested with a warning. Each skip is listed with its reason.
+
+## Files this app exported
+
+OCF states only part of what the ledger records, so the export also writes lines starting `el:` in the comments of the
+objects concerned: exact vesting figures, departures, restricted stock awards, settlements, SAR payments, tender
+offers, split figures and anti-dilution adjustments. The import reads them back, so holdings, vesting, plan balances
+and prices come out as they were. Other tools ignore these lines, and a file without them is read by the rules above.
+
+The export does not hold the following, and lists whichever apply to the company in the file (`issuer.comments`), on
+screen before the download, and in the assistant tool's answer. The import repeats the list as warnings.
+
+- Phantom units (paid in cash, not securities).
+- Performance conditions and their results (the units a result cancelled are written as cancellations).
+- Acceleration terms and changes of control.
+- Offers not yet answered (they read back as accepted) and award approval records.
+- The history of SAFE, note and vesting amendments, corrections and merged stakeholders: the file has the terms and
+  records in force.
+- Board and internal valuations (only 409A valuations are written).
 
 ### Acceleration terms are not carried by OCF here (a known gap)
 
@@ -63,7 +84,7 @@ quantity on a date) rather than the terms that cause one. Both are left unmapped
 
 A round trip through OCF therefore drops the acceleration terms of an award or restricted stock certificate, and vested
 counts on dates after an acceleration will differ. A `vesting_amend` entry (how terms are recorded for restricted stock
-issued earlier) is not exported as an event either. Keep the terms with the agreement and re-enter them in the ledger
+issued earlier) is written as the schedule of the shares, not as an event. Keep the terms with the agreement and re-enter them in the ledger
 after an import.
 
 ## Reconciliation

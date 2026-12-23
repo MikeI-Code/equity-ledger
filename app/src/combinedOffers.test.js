@@ -150,8 +150,16 @@ assert(bought?.object_type === 'TX_STOCK_REPURCHASE' && bought.quantity === '100
 assert(ocf.some((i) => i.id === 'tx_buy1_bal' && i.quantity === '200'), 'with what the holder keeps');
 for (const id of ['x1', 'co1']) assert(ocf.some((i) => i.id === 'tx_' + id), `OCF has ${id}`);
 
-// reading that file back: the ledger cannot hold a buyback of vested stock, so it is reported and nothing is doubled
-const back = ocfToLedger(parseOCF(toOCF(/** @type {any} */ (data))));
+// reading our own file back: the buyback is restored, once
+const own = ocfToLedger(parseOCF(toOCF(/** @type {any} */ (data))));
+assert(own.draft.entries.filter((/** @type {any} */ e) => e.type === 'repurchase' && e.tenderId === 'to1').length === 1
+  && !own.draft.entries.some((/** @type {any} */ e) => e.type === 'issue' && e.shares === 200),
+'our own file brings the buyback back');
+// a file from elsewhere says nothing about a tender offer: the ledger cannot hold a buyback of vested stock then, so it
+// is reported and nothing is doubled
+const foreign = /** @type {any} */ (toOCF(/** @type {any} */ (data)));
+for (const item of foreign['Transactions.ocf.json'].items) delete item.comments;
+const back = ocfToLedger(parseOCF(foreign));
 const ofAda = back.draft.entries.filter((/** @type {any} */ e) => e.type === 'issue' && e.holderId === 'ada');
 assert(back.report.skipped.some((/** @type {any} */ s) => s.id === 'tx_buy1')
   && ofAda.filter((/** @type {any} */ e) => e.shares === 200).length === 0,
