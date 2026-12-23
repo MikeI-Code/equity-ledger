@@ -6,12 +6,19 @@ import { deriveState, vestingSchedule } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { multiplyMoney } from './money.js';
 import { sharePrice } from './fmt.js';
+import { inCurrency, reportingCurrency } from './currency.js';
 import { SIGNATURE_MARKS } from './docxHtml.js';
 
 /** @typedef {import('./types.js').CompanyData} CompanyData */
 /** @typedef {Record<string, any>} Row */
 /** @typedef {'award' | 'certificate' | 'plan' | 'holder'} RecordKind */
-/** @typedef {{ date?: string, shares?: string | number }} Inputs what the person filling gives, for an exercise */
+/**
+ * @typedef {object} Inputs what the person filling gives
+ * @property {string} [date] of an exercise
+ * @property {string | number} [shares] being exercised
+ * @property {boolean} [early] the exercise takes units that have not vested
+ * @property {string} [tenderId] the tender offer a notice is about; the latest one when absent
+ */
 /**
  * @typedef {object} Resolved
  * @property {Record<string, string>} values by field name; '' where the company has no value
@@ -27,6 +34,7 @@ export const PURPOSES = {
   exercise_agreement: { label: 'Exercise agreement', record: 'award', signers: 'company and holder' },
   certificate: { label: 'Share certificate', record: 'certificate', signers: 'company' },
   plan_document: { label: 'Plan document', record: 'plan', signers: 'company' },
+  tender_notice: { label: 'Tender offer notice', record: 'holder', signers: 'company and holder' },
   other: { label: 'Other letter or agreement', record: 'holder', signers: 'company and holder' },
 };
 
@@ -47,6 +55,8 @@ const GROUPS = [
     ['stockholder_approved_on', 'Stockholder approval date'], ['expires_on', 'Plan expiry date']]],
   ['certificate', [['number', 'Certificate number'], ['shares', 'Number of shares'], ['class', 'Share class'],
     ['issue_date', 'Issue date'], ['price_per_share', 'Price per share'], ['total_paid', 'Total paid']]],
+  ['tender', [['name', 'Tender offer name'], ['class', 'Share class'], ['price', 'Price per share offered'],
+    ['shares_sought', 'Most shares the buyer will take'], ['opens_on', 'Opening date'], ['closes_on', 'Closing date']]],
   ['exercise', [['date', 'Exercise date'], ['shares', 'Shares being exercised'], ['total_price', 'Total to pay']]],
   ['vesting', [['date', 'Vesting date (repeats the table row)'], ['shares', 'Shares vesting on that date'],
     ['cumulative', 'Total vested by that date']]],
@@ -67,7 +77,8 @@ const KIND_GROUPS = {
  */
 export function fieldsFor(purpose) {
   const kind = PURPOSES[purpose]?.record || 'holder';
-  const groups = [...KIND_GROUPS[kind], ...(purpose === 'exercise_agreement' ? ['exercise'] : [])];
+  const extra = /** @type {Record<string, string>} */ ({ exercise_agreement: 'exercise', tender_notice: 'tender' });
+  const groups = [...KIND_GROUPS[kind], ...(extra[purpose] ? [extra[purpose]] : [])];
   return [{ name: 'today', label: "Today's date" }, ...GROUPS.filter(([group]) => groups.includes(group))
     .flatMap(([group, fields]) => fields.map(([name, label]) => ({ name: `${group}.${name}`, label })))];
 }
@@ -174,10 +185,22 @@ function certificateValues(/** @type {CompanyData} */ data, /** @type {Row} */ c
 function exerciseValues(/** @type {Row} */ award, /** @type {Inputs} */ inputs) {
   const shares = Number(inputs.shares);
   // no more than can be exercised now, so that an agreement is never made for unvested units by mistake
-  const valid = Number.isInteger(shares) && shares > 0 && shares <= (award.exercisable || 0);
+  const most = (inputs.early ? award.outstanding : award.exercisable) || 0;
+  const valid = Number.isInteger(shares) && shares > 0 && shares <= most;
   return prefixed('exercise', {
     date: isDay(inputs.date) ? text(inputs.date) : '', shares: valid ? count(shares) : '',
     total_price: valid ? total(shares, award.strike) : '',
+  });
+}
+
+function tenderValues(/** @type {CompanyData} */ data, /** @type {string | undefined} */ id) {
+  const offers = /** @type {Row[]} */ (/** @type {Row} */ (data).tenderOffers || []);
+  const offer = id ? offers.find((o) => o.id === id)
+    : offers.filter((o) => !o.cancelledOn).sort((a, b) => String(b.opensOn).localeCompare(String(a.opensOn)))[0];
+  return prefixed('tender', {
+    name: text(offer?.name), class: text(data.classes.find((c) => c.id === offer?.classId)?.name),
+    price: money(offer?.price), shares_sought: count(offer?.maxShares), opens_on: text(offer?.opensOn),
+    closes_on: text(offer?.closesOn),
   });
 }
 
@@ -187,7 +210,14 @@ function exerciseValues(/** @type {Row} */ award, /** @type {Inputs} */ inputs) 
  * @param {{ purpose: string, recordId: string, today: string, inputs?: Inputs }} request
  * @returns {Resolved | null} null when the record no longer exists
  */
-export function resolveFields(data, { purpose, recordId, today, inputs = {} }) {
+export function resolveFields(data, request) {
+  return inCurrency(reportingCurrency(data), () => fieldValues(data, request));
+}
+
+/** @returns {Resolved | null} */
+function fieldValues(/** @type {CompanyData} */ data,
+  /** @type {{ purpose: string, recordId: string, today: string, inputs?: Inputs }} */ request) {
+  const { purpose, recordId, today, inputs = {} } = request;
   const record = recordsFor(data, purpose, today).find((r) => r.id === recordId);
   if (!record) return null;
   const kind = PURPOSES[purpose].record;
@@ -200,6 +230,7 @@ export function resolveFields(data, { purpose, recordId, today, inputs = {} }) {
   /** @type {Record<string, string>[]} */
   let schedule = [];
   if (record.holderId) Object.assign(values, holderValues(data, record.holderId));
+  if (purpose === 'tender_notice') Object.assign(values, tenderValues(data, inputs.tenderId));
   if (kind === 'plan') Object.assign(values, planValues(data, state, recordId));
   if (kind === 'certificate') {
     const cert = /** @type {Row} */ (state.certs.find((c) => c.id === recordId));

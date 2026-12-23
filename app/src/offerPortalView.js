@@ -2,6 +2,8 @@
 // The holder's offers: the terms to read, and accepting or declining them. Everything shown comes from the server; this
 // file imports nothing from the admin code.
 import { priceDigits } from './fmt.js';
+import { displayPrefix } from './currency.js';
+import { companyDocumentsHtml } from './portalDocuments.js';
 
 /** @typedef {Record<string, any>} Row */
 
@@ -9,7 +11,7 @@ const CHARS = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#3
 const esc = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g,
   (c) => /** @type {Record<string, string>} */ (CHARS)[c]);
 const num = (/** @type {number} */ n) => Number(n || 0).toLocaleString('en-US');
-const price = (/** @type {number} */ n) => '$' + Number(n || 0).toLocaleString('en-US', {
+const price = (/** @type {number} */ n) => displayPrefix() + Number(n || 0).toLocaleString('en-US', {
   minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, priceDigits(n)),
 });
 
@@ -77,5 +79,5 @@ export function offersHtml(view) {
     <h2>Award offered to you: ${esc(o.terms.grantNumber)}</h2>
     <p class="muted">${o.acceptBy ? `Accept by ${esc(o.acceptBy)}. After that the offer closes. ` : ''}This is not tax
     or legal advice. Ask your own adviser if you are unsure.</p>
-    ${termsHtml(o.terms)}${answerHtml(o)}</section>`).join('');
+    ${termsHtml(o.terms)}${companyDocumentsHtml(o.terms.documents)}${answerHtml(o)}</section>`).join('');
 }

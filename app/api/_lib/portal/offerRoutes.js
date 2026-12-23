@@ -27,7 +27,7 @@ export async function offerContext(/** @type {Server} */ { env, store, company, 
   const signingOn = !!(env.SIGNUDOC_URL && env.SIGNUDOC_API_KEY);
   const envelopes = signing || (signingOn && signingServerMode(env) ? await createSigningStore(env) : null);
   return {
-    store, data, companyId: company.companyId, now, signingOn, signing: envelopes, events: { env, now },
+    store, data, company, companyId: company.companyId, now, signingOn, signing: envelopes, events: { env, now },
     refresh: envelopes
       ? (/** @type {string} */ id) => portalRefreshEnvelope(env, envelopes, id, now) : undefined,
   };

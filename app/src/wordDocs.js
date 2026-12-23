@@ -22,6 +22,7 @@ import { fieldsFor, resolveFields, PURPOSES } from './wordFields.js';
  * @property {string[]} missing fields the template uses for which the record has no value; nothing is made then
  * @property {Uint8Array | null} docx the filled Word file
  * @property {string} html the app's document, for preview, PDF and signing
+ * @property {string} [body] the content of that document alone, for showing inside a page
  * @property {string[]} warnings
  * @property {string[]} blockers when not empty, the app's document must not be sent for signature
  * @property {string} title
@@ -80,7 +81,7 @@ export async function makeDocument(data, bytes, request) {
   const lines = Object.fromEntries(Object.entries(values)
     .map(([name, value]) => [name, name.startsWith('signature.') ? '______________________' : value]));
   const filled = packDocx(word, fillDocx(word, lines, schedule));
-  return { ...base, docx: changed.size ? filled : bytes, html: documentPage(title, body), warnings, blockers };
+  return { ...base, docx: changed.size ? filled : bytes, html: documentPage(title, body), body, warnings, blockers };
 }
 
 /**

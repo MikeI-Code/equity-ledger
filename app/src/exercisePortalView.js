@@ -2,6 +2,8 @@
 // The holder's exercise and cash-out: asking, reading and signing the terms, paying and following each request.
 // Everything shown comes from the server; this file imports nothing from the admin code.
 import { priceDigits } from './fmt.js';
+import { displayPrefix } from './currency.js';
+import { companyDocumentsHtml } from './portalDocuments.js';
 
 /** @typedef {Record<string, any>} Row */
 
@@ -9,7 +11,7 @@ const CHARS = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#3
 const esc = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g,
   (c) => /** @type {Record<string, string>} */ (CHARS)[c]);
 const num = (/** @type {number} */ n) => Number(n || 0).toLocaleString('en-US');
-const money = (/** @type {number} */ n) => '$' + Number(n || 0).toLocaleString('en-US', {
+const money = (/** @type {number} */ n) => displayPrefix() + Number(n || 0).toLocaleString('en-US', {
   minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, priceDigits(n)),
 });
 
@@ -80,7 +82,8 @@ function quoteHtml(/** @type {Row} */ quote) {
     ${esc(quote.electionDueIfToday)}. Ask your own tax
     adviser.</p>` : '';
   return `<div class="note-box"><h3>${cashOut ? 'Cash-out request' : 'Exercise agreement'}</h3>${rows(pairs)}
-    ${estimateHtml(quote.estimate, t.early)}${election}<p>${words}</p>
+    ${estimateHtml(quote.estimate, t.early)}${election}
+    ${companyDocumentsHtml(t.agreement ? [t.agreement] : [])}<p>${words}</p>
     <form class="stack" data-portal-form="exercise-sign" data-grant="${esc(quote.grantId)}">
     <label>Type your full name to sign<input name="name" maxlength="200" autocomplete="name" required></label>
     <label class="check"><input type="checkbox" name="agree" required> I have read this and agree.</label>

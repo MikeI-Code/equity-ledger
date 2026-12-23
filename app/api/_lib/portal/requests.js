@@ -12,6 +12,7 @@ import {
 import { netWithheld } from '../../../src/awardEvents.js';
 import { multiplyMoney } from '../../../src/money.js';
 import { emitEvent } from '../events.js';
+import { companyDocument } from './companyDocuments.js';
 import { newId, randomToken, sha256 } from './crypto.js';
 import { canMove, requestKind } from './requestStates.js';
 import { PortalError, inScope, withAccount } from './service.js';
@@ -24,7 +25,7 @@ import { PortalError, inScope, withAccount } from './service.js';
  * @property {Row} data the company's records, normalised
  * @property {string} companyId
  * @property {number} now
- * @property {{ accounts: any }} [company] to check that a receipt is the holder's own upload
+ * @property {{ accounts: any, keys: any, companyId: string }} [company] receipts and the company's own documents
  * @property {Record<string, any>} [events] passed on to listeners
  */
 
@@ -163,7 +164,14 @@ async function priced(/** @type {RequestContext} */ ctx, /** @type {Row} */ sess
   if (own.units > available) {
     throw bad(available ? `You can ask for up to ${available} units now.` : 'There is nothing left to ask for.');
   }
-  const terms = { company: ctx.data.company?.name || '', holder: holderName(ctx, g.holderId), ...own };
+  const agreement = cash ? null : await companyDocument(ctx.company, ctx.data, 'exercise_agreement', {
+    recordId: g.id, today: todayOf(ctx),
+    inputs: { date: todayOf(ctx), shares: own.units, early: 'early' in own && !!own.early },
+  });
+  const terms = {
+    company: ctx.data.company?.name || '', holder: holderName(ctx, g.holderId), ...own,
+    ...(agreement ? { agreement } : {}),
+  };
   const fmv = fmvAt(/** @type {any} */ (ctx.data), todayOf(ctx));
   const estimate = cash ? { kind: 'none' } : taxEstimate({
     type: g.awardType, units: own.units, strike: g.strike || 0, fmv: fmv?.valid ? fmv.value : 0,
@@ -199,6 +207,8 @@ export function createRequest(ctx, session, ask) {
     if (ask.termsHash !== termsHash) {
       throw conflict('The terms have changed. Read them again before you sign.', 'terms_changed');
     }
+    const unready = /** @type {Row} */ (terms).agreement?.problem;
+    if (unready) throw conflict(unready, 'document_not_ready');
     const name = clip(ask.name, 200);
     if (!name) throw bad('Type your full name to sign.');
     const cash = terms.kind === 'cashout';

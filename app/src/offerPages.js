@@ -4,6 +4,8 @@
 import { vestingSchedule, deriveState } from './model.js';
 import { grantNoticeDoc } from './docs.js';
 import { sendForSignature } from './signing.js';
+import { makeDocument, templateForPurpose } from './wordDocs.js';
+import { wordStore } from './wordStore.js';
 import { portalCall, publishSnapshots } from './portalAdmin.js';
 import { NOTICE_TYPES } from './offerTerms.js';
 import {
@@ -177,15 +179,28 @@ async function notify(/** @type {PageContext} */ ctx, /** @type {string[]} */ gr
   }
 }
 
+/** The notice from the company's own template, when it marked one; null for the built-in notice. */
+async function companyNotice(/** @type {PageContext} */ ctx, /** @type {string} */ grantId) {
+  const found = templateForPurpose(ctx.data, 'grant_notice');
+  if (!found) return null;
+  const bytes = await wordStore(ctx.user.email).get(found.version.id);
+  const made = await makeDocument(ctx.data, bytes, { purpose: 'grant_notice', recordId: grantId, today: ctx.today() });
+  const name = found.template.name;
+  if (made.missing.length) throw new Error(`${name} has no value for: ${made.missing.join(', ')}.`);
+  if (made.blockers.length) throw new Error(`${name} cannot be signed in the app. ${made.blockers.join(' ')}`);
+  return made;
+}
+
 /** Sends the grant notice for the holder to sign in the portal. Returns the envelope id. */
 async function sendNotice(/** @type {PageContext} */ ctx, /** @type {string} */ grantId) {
   const state = deriveState(ctx.data, ctx.today());
   const g = state.grants.find((x) => x.id === grantId);
   if (!g) throw new Error('That award is no longer on the ledger.');
   const plan = ctx.data.pools.find((p) => p.id === g.poolId)?.name;
-  const html = grantNoticeDoc(ctx.data, g, vestingSchedule(g, state.changesOfControl), plan);
+  const own = await companyNotice(ctx, g.id);
+  const html = own?.html || grantNoticeDoc(ctx.data, g, vestingSchedule(g, state.changesOfControl), plan);
   const sent = await sendForSignature(ctx.data, {
-    kind: 'grant', docId: g.id, recordId: g.id, html, title: `Grant notice ${g.label}`,
+    kind: 'grant', docId: g.id, recordId: g.id, html, title: own?.title || `Grant notice ${g.label}`,
     parties: { party: g.holderId }, delivery: 'embedded',
   });
   return String(sent.envelope.id);

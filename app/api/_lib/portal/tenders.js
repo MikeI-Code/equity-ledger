@@ -6,6 +6,7 @@
 import { decryptJson } from '../accounts/datakey.js';
 import { audit } from '../accounts/service.js';
 import { PortalError } from './service.js';
+import { companyDocument } from './companyDocuments.js';
 import { normalizeData, todayLocal } from '../../../src/model.js';
 import { offerState, sellingLimit, keptHolder, BUYER_COMPANY } from '../../../src/tender.js';
 import { reportingCurrency } from '../../../src/currency.js';
@@ -56,7 +57,10 @@ export async function holderTenders(ctx, store, session, now) {
     const own = await store.get(TABLE, key(ctx.companyId, offer.id, holder));
     const view = offerView(data, offer, holder, own, today);
     const couldSell = (view.state === 'open' || view.state === 'upcoming') && view.limit > 0;
-    if (own || couldSell) out.push(view);
+    if (!own && !couldSell) continue;
+    const notice = view.state === 'open' || view.state === 'upcoming' ? await companyDocument(ctx, data,
+      'tender_notice', { recordId: holder, today, inputs: { tenderId: offer.id } }) : null;
+    out.push(notice ? { ...view, documents: [notice] } : view);
   }
   return out;
 }

@@ -25,7 +25,7 @@ import { adminOfferRoute, answerForHolder, offersForHolder } from './portal/offe
 import {
   adminRequestRoute, decideTracked, exerciseForHolder, holderRequestRoute, refreshRequests,
 } from './portal/requestRoutes.js';
-import { emitEvent } from './events.js';
+import { delivers, emitEvent } from './events.js';
 import { withCapTableLevel } from './portal/capTableView.js';
 import { beneficiaryRoute, forgetLevel, holderAdminRoute } from './portal/holderRoutes.js';
 import { holderNotices, saveHolderChoices, companySettings } from './notices/holder.js';
@@ -247,7 +247,11 @@ export async function handlePortal(req, env = process.env, { store: given, accou
           if (request.kind === 'cashout') return;
           const acc = scope.companyId && (accounts || await createAccountStore(env));
           const email = await svc.holderEmail(store, request.holderId), company = acc && await acc.getCompany(scope.companyId);
-          if (email && company && (await companySettings(acc, company.id)).on.exercise_answer) n.exerciseAnswered(company, email);
+          if (!email || !company) return;
+          const { on } = await companySettings(acc, company.id);
+          // one email for one step: the payment request already says the exercise was approved
+          if (request.status === 'awaiting_payment' && on.exercise && delivers()) return;
+          if (on.exercise_answer) n.exerciseAnswered(company, email);
         });
         return json(200, { request });
       }

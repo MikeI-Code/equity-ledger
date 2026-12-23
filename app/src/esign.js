@@ -46,6 +46,7 @@ export const TEMPLATE_ROLES = {
   'word-exercise_agreement': ['company', 'party'],
   'word-certificate': ['company'],
   'word-plan_document': ['company'],
+  'word-tender_notice': ['company', 'party'],
   'word-other': ['company', 'party'],
 };
 export const SAFE_ROLES = ['company', 'investor'];
@@ -137,7 +138,9 @@ export async function buildEnvelope(data, { docId, kind = 'template', html, titl
   const metadata = { source: 'equity-ledger', kind, docId, recordId: recordId ?? null };
   if (packet) { metadata.packetId = packet.id; metadata.doc = docId; }
   const request = { title: docTitle, signers, fields: pdf.fields, metadata, send: { expiresInDays, permittedUseConfirmed: true, ...(delivery === 'embedded' ? { delivery: 'embedded' } : {}) } };
-  const key = `el-${kind}-${ref(recordId ?? docId)}-${ref(docId)}-${fnv(html + JSON.stringify(signers) + delivery)}`;
+  // sending again what was declined, voided or left to expire must make a new envelope, not replay the dead one
+  const dead = (data.signatures || []).filter(s => s.kind === kind && s.docId === docId && (s.recordId ?? null) === (recordId ?? null) && ['declined', 'voided', 'expired'].includes(s.status)).length;
+  const key = `el-${kind}-${ref(recordId ?? docId)}-${ref(docId)}-${fnv(html + JSON.stringify(signers) + delivery)}${dead ? '-r' + dead : ''}`;
   return { pdfBytes: pdf.bytes, request, idempotencyKey: key, pageCount: pdf.pageCount };
 }
 

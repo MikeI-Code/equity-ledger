@@ -8,6 +8,7 @@ import {
   NOTICE_TYPES, awardKind, offerTerms, offerableAwards, sameHolder, termsChangedSince,
 } from '../../../src/offerTerms.js';
 import { emitEvent } from '../events.js';
+import { companyDocuments } from './companyDocuments.js';
 import { sha256 } from './crypto.js';
 import { canMove, requestKind } from './requestStates.js';
 import { PortalError, inScope } from './service.js';
@@ -19,6 +20,7 @@ import { PortalError, inScope } from './service.js';
  * @property {any} store the portal store
  * @property {Row} data the company's records, normalised
  * @property {string} companyId
+ * @property {{ accounts: any, keys: any, companyId: string }} [company] for the company's own documents
  * @property {number} now
  * @property {boolean} signingOn whether signature requests work on this server
  * @property {any} [signing] the signing store, when there is one
@@ -38,6 +40,15 @@ const tell = (/** @type {OfferContext} */ ctx, /** @type {any} */ kind, /** @typ
   /** @type {string} */ subject, /** @type {Record<string, any>} */ data) => (
   emitEvent(ctx.events || {}, { kind, companyId: ctx.companyId, holderId, subject, data })
 );
+
+/** What the holder is asked to accept: the terms from the records and the company's own documents for the award. */
+async function askedTerms(/** @type {OfferContext} */ ctx, /** @type {Row} */ state, /** @type {Row} */ g) {
+  const options = NOTICE_TYPES.includes(awardKind(state, g));
+  const documents = await companyDocuments(ctx.company, ctx.data,
+    ['grant_notice', ...(options ? ['option_agreement'] : [])], { recordId: g.id, today: todayOf(ctx) });
+  const terms = offerTerms(ctx.data, state, g);
+  return documents.length ? { ...terms, documents } : terms;
+}
 
 /** The answers kept for this company. */
 async function answers(/** @type {OfferContext} */ ctx) {
@@ -105,7 +116,7 @@ export async function holderOffers(ctx, session) {
     const row = rows.find((r) => r.grantId === g.id);
     const waiting = row?.status === 'pending';
     if (!open(ctx, g) && !waiting) continue;
-    const terms = offerTerms(ctx.data, state, g);
+    const terms = await askedTerms(ctx, state, g);
     const signature = needsSignature(ctx, state, g) ? await notice(ctx, session, g) : null;
     list.push({
       grantId: g.id, acceptBy: g.offer.expiresOn || '', terms, termsHash: hashOf(terms),
@@ -160,12 +171,14 @@ export async function answerOffer(ctx, session, grantId, body) {
     throw new PortalError(409, 'offer_expired', `The offer closed on ${g.offer.expiresOn}.`);
   }
   if (!open(ctx, g)) throw new PortalError(409, 'offer_closed', 'This offer is no longer open.');
-  const terms = offerTerms(ctx.data, state, g);
+  const terms = await askedTerms(ctx, state, g);
   if (body.termsHash !== hashOf(terms)) {
     throw new PortalError(409, 'terms_changed', 'The terms have changed. Read them again before you answer.');
   }
   const name = String(body.name || '').trim().slice(0, MAX_NAME);
   if (response === 'accept' && !name) throw new PortalError(400, 'invalid_request', 'Type your full name to accept.');
+  const unready = /** @type {Row[]} */ (/** @type {Row} */ (terms).documents || []).find((d) => d.problem);
+  if (response === 'accept' && unready) throw new PortalError(409, 'document_not_ready', unready.problem);
   const how = response === 'accept' ? await acceptanceMethod(ctx, session, state, g) : { method: 'decline' };
   const row = {
     id: rowKey(ctx, g.id), kind: 'offer', status: 'pending', companyId: ctx.companyId, holderId: session.holderId,

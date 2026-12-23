@@ -57,6 +57,18 @@ export async function putWordFile(store, keys, auth, { companyId, fileId, bytes,
  */
 export async function getWordFile(store, keys, auth, companyId, fileId) {
   await requireRole(store, auth.user.id, companyId, ROLES);
+  return readWordFile(store, keys, companyId, fileId);
+}
+
+/**
+ * A stored file, for server code that has already decided who may see what is made from it.
+ * @param {Store} store
+ * @param {any} keys
+ * @param {string} companyId
+ * @param {string} fileId
+ * @returns {Promise<Buffer>}
+ */
+export async function readWordFile(store, keys, companyId, fileId) {
   const row = await store.getWordFile(companyId, checkId(fileId));
   if (!row) throw new AccountError(404, 'not_found', 'Template file not found.');
   return decryptBytes(keys, companyId, row.file, scope(row.id));

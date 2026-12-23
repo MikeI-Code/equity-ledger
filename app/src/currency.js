@@ -39,6 +39,24 @@ export function setDisplayCurrency(code) {
 export const displayPrefix = () => shown;
 
 /**
+ * Runs something that writes amounts in one company's currency, then puts the display back. For a server, which
+ * serves several companies from one process; the work must not wait for anything.
+ * @template T
+ * @param {string} code
+ * @param {() => T} work
+ * @returns {T}
+ */
+export function inCurrency(code, work) {
+  const before = shown;
+  shown = prefixOf(code);
+  try {
+    return work();
+  } finally {
+    shown = before;
+  }
+}
+
+/**
  * An original price or amount in the reporting currency.
  * @param {string} type entry type
  * @param {number} original

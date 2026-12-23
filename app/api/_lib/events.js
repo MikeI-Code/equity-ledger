@@ -35,20 +35,23 @@ export function onEvent(listener) {
   };
 }
 
+/** Whether anything in this process delivers messages. */
+export const delivers = () => listeners.size > 0;
+
 /**
  * Tells every listener. It reports something that has already happened, so a listener that fails is logged and never
  * fails the action.
  * @param {Record<string, any>} ctx what the caller knows: env, now
  * @param {AppNotice} event
- * @returns {Promise<number>} how many listeners took it: 0 means nothing delivers messages here
+ * @returns {Promise<number>} how many listeners will deliver it: 0 means no message goes out
  */
 export async function emitEvent(ctx, event) {
   if (!EVENT_KINDS.includes(event.kind)) throw new Error(`Unknown event kind: ${event.kind}`);
   let taken = 0;
   for (const listener of listeners) {
     try {
-      await listener(ctx, event);
-      taken += 1;
+      // a listener answers false when it will send nothing (the kind is switched off)
+      if (await listener(ctx, event) !== false) taken += 1;
     } catch (e) {
       console.error('[events]', event.kind, 'not delivered:', e instanceof Error ? e.message : e);
     }

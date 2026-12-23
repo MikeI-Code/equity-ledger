@@ -1,6 +1,7 @@
 // @ts-check
 // Tender offers in the holder portal: the terms of an offer and the holder's own answer.
 import { prefixOf } from './currency.js';
+import { companyDocumentsHtml } from './portalDocuments.js';
 
 /** @typedef {Record<string, any>} Row */
 
@@ -30,7 +31,7 @@ function card(/** @type {Row} */ t) {
     <p>You may offer up to <b>${num(t.limit)}</b> shares. ${t.elected ? `You have offered <b>${num(t.elected)}</b>.`
     : 'You have not offered any.'}</p>
     <p class="muted">If more is offered than wanted, only part of yours is bought. You do not have to sell. This is
-    not advice; ask your own adviser about tax.</p>${answerForm(t)}</section>`;
+    not advice; ask your own adviser about tax.</p>${companyDocumentsHtml(t.documents)}${answerForm(t)}</section>`;
 }
 
 /**
