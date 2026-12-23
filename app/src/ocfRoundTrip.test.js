@@ -270,7 +270,7 @@ for (const [name, day, quantity] of /** @type {[string, string, string][]} */ ([
   ['double trigger, sale once the wait was over', '2025-09-02', '3200'],
 ])) {
   const data = CASES[/** @type {'SAFE'} */ (name)];
-  const cancelled = (/** @type {string=} */ asOf) => (
+  const cancelled = (asOf = '') => (
     /** @type {Row} */ (toOCF(data, { asOf }))['Transactions.ocf.json'].items
       .filter((/** @type {Row} */ t) => t.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION'
         && t.reason_text.startsWith('Service ended'))

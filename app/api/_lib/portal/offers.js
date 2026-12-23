@@ -9,6 +9,7 @@ import {
 } from '../../../src/offerTerms.js';
 import { sameHolder } from '../../../src/corrections.js';
 import { emitEvent } from '../events.js';
+import { acceptedOffers } from './acceptedOffers.js';
 import { companyDocuments } from './companyDocuments.js';
 import { sha256 } from './crypto.js';
 import { canMove, requestKind } from './requestStates.js';
@@ -214,7 +215,7 @@ function settled(/** @type {OfferContext} */ ctx, /** @type {Row | undefined} */
  * For the admin: the answers waiting to be recorded. Answers found in the saved records are marked completed here, so
  * that nothing is called recorded before it is saved.
  * @param {OfferContext} ctx
- * @returns {Promise<{ signing: boolean, answers: Row[] }>}
+ * @returns {Promise<{ signing: boolean, answers: Row[], accepted: Row[] }>}
  */
 export async function adminOffers(ctx) {
   await sweepExpiredOffers(ctx);
@@ -228,7 +229,7 @@ export async function adminOffers(ctx) {
         { holderId: row.holderId });
     } else waiting.push({ ...row, entryId: answerEntryId(row) });
   }
-  return { signing: ctx.signingOn, answers: waiting };
+  return { signing: ctx.signingOn, answers: waiting, accepted: acceptedOffers(await answers(ctx)) };
 }
 
 /**

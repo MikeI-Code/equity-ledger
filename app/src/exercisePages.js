@@ -10,6 +10,7 @@ import {
   checkbox, commit, draftOf, forgetDraft, forgetDrafts, formValues, input, isBusy, list, once, problemBox, refuse,
   savedWords, text,
 } from './formKit.js';
+import { signedExerciseHtml } from './exercisePortalView.js';
 import { publishHolders } from './publishHolders.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
@@ -137,7 +138,7 @@ function actions(/** @type {PageContext} */ ctx, /** @type {Row} */ r) {
 function requestRow(/** @type {PageContext} */ ctx, /** @type {Row} */ r) {
   const [tag, words] = STATUS[r.status] || ['', r.status];
   return `<tr><td>${ctx.esc(r.holderName)}<div class="muted">${ctx.esc(r.grantLabel)}</div></td>
-    <td>${asked(ctx, r)}<div class="muted">${details(ctx, r)}</div></td>
+    <td>${asked(ctx, r)}<div class="muted">${details(ctx, r)}</div>${signedExerciseHtml(r.signed)}</td>
     <td><span class="tag ${tag}">${words}</span></td><td>${actions(ctx, r)}</td></tr>`;
 }
 

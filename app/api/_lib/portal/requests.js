@@ -15,6 +15,7 @@ import { multiplyMoney } from '../../../src/money.js';
 import { emitEvent } from '../events.js';
 import { companyDocument } from './companyDocuments.js';
 import { newId, randomToken, sha256 } from './crypto.js';
+import { acceptedOffers } from './acceptedOffers.js';
 import { canMove, requestKind } from './requestStates.js';
 import { PortalError, inScope, withAccount } from './service.js';
 
@@ -663,6 +664,14 @@ function choicesFor(/** @type {RequestContext} */ ctx, /** @type {Row} */ g, /**
   };
 }
 
+/** The offers this holder accepted, under every id they have been known by. */
+async function holderAcceptances(/** @type {RequestContext} */ ctx, /** @type {string} */ holderId) {
+  const ids = [...sameHolder(ctx.data, holderId)];
+  const found = await Promise.all(ids.map((id) => ctx.store.list('requests', { holderId: id })));
+  return acceptedOffers(/** @type {Row[]} */ (found.flat()).map((r) => r.value)
+    .filter((r) => inScope(r, { companyId: ctx.companyId })));
+}
+
 /** What the holder is told about one of their requests. */
 export function holderRequest(/** @type {Row} */ r) {
   return {
@@ -672,6 +681,7 @@ export function holderRequest(/** @type {Row} */ r) {
     reference: r.reference || '', payBy: r.payBy || '', confirmed: !!r.confirmed, electionDue: r.electionDue || '',
     paid: r.payment ? { reference: r.payment.reference, paidOn: r.payment.paidOn } : null,
     estimate: r.estimate || null,
+    signed: r.signed?.terms ? { name: r.signed.name, at: r.signed.at, terms: r.signed.terms } : null,
   };
 }
 
@@ -692,6 +702,7 @@ export async function holderExercise(ctx, session) {
   const due = rows.some((r) => r.tracked && ['awaiting_payment', 'payment_reported'].includes(r.status));
   return {
     requests: rows.sort((a, b) => b.createdAt - a.createdAt).map(holderRequest),
+    acceptances: await holderAcceptances(ctx, session.holderId),
     exercise: {
       awards: Object.fromEntries(awards.map((g) => [g.id, choicesFor(ctx, g, held)])),
       cashOut: settings.cashOut && { closesOn: settings.cashOut.closesOn,

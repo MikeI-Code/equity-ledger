@@ -15,6 +15,7 @@ import {
   commitEntries, forgetDraft, formValues, input, isBusy, list, once, problemBox, refuse, savedWords, select, text,
 } from './formKit.js';
 import { isInvited } from './portalHolderIds.js';
+import { signedOfferHtml } from './offerPortalView.js';
 import { publishHolders } from './publishHolders.js';
 import { confirmSaved } from './saveOutcome.js';
 
@@ -32,6 +33,7 @@ const STATUS = /** @type {Record<string, [string, string]>} */ ({
  * @property {'none' | 'loading' | 'ready' | 'error'} state
  * @property {boolean} signing
  * @property {Row[]} answers
+ * @property {Row[]} [accepted] acceptances with the terms as stored
  * @property {string} message
  */
 
@@ -52,7 +54,9 @@ async function load(/** @type {PageContext} */ ctx) {
   try {
     const out = /** @type {Row} */ (await portalCall('/admin/offers'));
     if (asked !== opened) return undefined;
-    server = { state: 'ready', signing: !!out.signing, answers: out.answers || [], message: '' };
+    server = {
+      state: 'ready', signing: !!out.signing, answers: out.answers || [], accepted: out.accepted || [], message: '',
+    };
   } catch (e) {
     if (asked !== opened) return undefined;
     server = { state: 'error', signing: false, answers: [], message: /** @type {Error} */ (e).message };
@@ -84,6 +88,13 @@ function answersCard(/** @type {PageContext} */ ctx) {
     <div class="row"><button type="button" class="btn primary" data-act="offers-record">Record
     ${server.answers.length} answer${server.answers.length === 1 ? '' : 's'}</button></div>
     ${problemBox('offers-record')}</section>`;
+}
+
+function acceptedCard(/** @type {PageContext} */ ctx) {
+  if (!server.accepted?.length) return '';
+  return `<section class="card scroll"><h2>Accepted in the portal</h2>${server.accepted.map((a) => (
+    `<div class="request"><p>${ctx.esc(a.holderName)} · ${ctx.esc(a.grantLabel)}</p>${signedOfferHtml(a.signed)}</div>`
+  )).join('')}</section>`;
 }
 
 const answeredIds = () => new Set(server.answers.map((a) => a.grantId));
@@ -162,7 +173,8 @@ function offersView(/** @type {PageContext} */ ctx) {
   return `<div class="head"><h1>Offers &amp; approvals</h1>
     <button type="button" class="btn small" data-act="offers-refresh">Refresh</button></div>
     <p class="muted">${ctx.num(open)} offer${open === 1 ? '' : 's'} waiting for an answer.</p>${serverNote(ctx)}
-    ${answersCard(ctx)}${offersCard(ctx, offers)}${offerForm(ctx, offerable)}${approvalsCard(ctx, unapproved)}`;
+    ${answersCard(ctx)}${offersCard(ctx, offers)}${offerForm(ctx, offerable)}${approvalsCard(ctx, unapproved)}
+    ${acceptedCard(ctx)}`;
 }
 
 /** Tells the holders. Says so plainly when nothing on the server sends messages. */
