@@ -122,6 +122,41 @@ export function applyOutcome(entry, g, unvested) {
   return missed;
 }
 
+// ---------- rounding once after a split ----------
+/**
+ * Units carried through the steps of a vesting basis: each split is [numerator, denominator], and so is the part of a
+ * certificate that was transferred, [transferred, held]. The part that stayed behind is marked and takes what the
+ * transferred part did not, so that the two add up to the whole.
+ * @param {number} units
+ * @param {[number, number, boolean?][]} steps
+ * @returns {number}
+ */
+export const carried = (units, steps) => steps.reduce((v, [n, d, rest]) => {
+  const part = Math.floor((v * n) / d);
+  return rest ? v - part : part;
+}, units);
+
+/**
+ * How many units short the separately rounded time and condition figures are of rounding their sum once. Exercised
+ * units are rounded once on the combined figure, so vested has to be too.
+ * @param {Row} g an award that has been split
+ * @param {number} timeUnsplit units vested with time, on the figures before any split
+ * @param {number} separate units vested as the two figures rounded apart give them
+ * @param {string} asOf outcomes recorded by this day count
+ * @returns {number}
+ */
+export function roundingShortfall(g, timeUnsplit, separate, asOf) {
+  const steps = /** @type {[number, number][]} */ (g.vestBasis.ratios);
+  const outcomes = /** @type {Row[]} */ (earnedBy(g, asOf));
+  // an outcome recorded after some of the splits is already in the shares of its day
+  const recordedAfter = (/** @type {number} */ count) => outcomes
+    .filter((o) => (o.after ?? steps.length) === count)
+    .reduce((sum, o) => sum + (o.recorded ?? o.units), 0);
+  const once = steps.reduce((v, [n, d], i) => Math.floor((v * n) / d) + recordedAfter(i + 1),
+    timeUnsplit + recordedAfter(0));
+  return Math.max(0, once - separate);
+}
+
 // ---------- net exercise ----------
 /**
  * Shares held back to cover the exercise price: units x strike / value, rounded up.

@@ -7,11 +7,11 @@ import { keptNumbers, certPrefix, withPrefix, numberedFrom, UNNUMBERED } from '.
 import { allocate, multiplyMoney, roundCents, roundTo, sumMoney } from './money.js';
 import { unusedReserve } from './reserve.js';
 import { mergeNotes } from './mergeUndo.js';
-import { applySplit, applyReprice, convertCertificate, splitFactor, classesAt } from './equityEvents.js';
+import { applySplit, applyReprice, convertCertificate, splitFactor, classesAt, restrictedPart } from './equityEvents.js';
 import { closingDate, lapsedUnits } from './exerciseWindow.js';
 import {
   isPhantom, offerStatus, isAccepted, isRefused, nextOffer, approvalFrom, applyOutcome, netExercise,
-  timeOnly, earnedBy, undecidedUnits,
+  timeOnly, earnedBy, undecidedUnits, carried, roundingShortfall,
 } from './awardEvents.js';
 import { expensedAwards, unvalued, reversedUnits } from './expense.js';
 import {
@@ -82,7 +82,7 @@ function baseVested(grant, asOf) {
   if (basis) {
     const then = baseVested({ ...grant, shares: basis.shares, vestBasis: undefined }, asOf);
     if (then >= basis.shares) return grant.shares;
-    return Math.min(grant.shares, basis.ratios.reduce((v, [n, d]) => Math.floor((v * n) / d), then));
+    return Math.min(grant.shares, carried(then, basis.ratios));
   }
   // A warrant with no vesting terms is fully vested from the day it is issued.
   if (!grant.months && String(grant.awardType || '').toUpperCase() === 'WARRANT') return grant.shares;
@@ -173,12 +173,40 @@ export function accelLimboUntil(grant, asOf, cocs) {
 export function vestedShares(grant, asOf, cocs) {
   if (grant.conditions?.length) {
     // conditioned units vest when their outcome is recorded, the rest with time
-    const cut = grant.terminatedOn && grant.terminatedOn < asOf ? grant.terminatedOn : asOf;
-    return vestedShares(timeOnly(grant), asOf, cocs) + earnedBy(grant, cut).reduce((a, o) => a + o.units, 0);
+    return conditionedVested(grant, asOf, cocs);
   }
   const base = baseVested(grant, asOf);
   if (!cocs || !cocs.length || base >= grant.shares) return base;
   return Math.min(grant.shares, base + accelerationAmount(grant, asOf, cocs).amount);
+}
+
+// Units with performance conditions: what has vested with time, plus what each recorded outcome earned.
+function conditionedVested(grant, asOf, cocs) {
+  const cut = grant.terminatedOn && grant.terminatedOn < asOf ? grant.terminatedOn : asOf;
+  const time = timeOnly(grant);
+  const earned = earnedBy(grant, cut).reduce((a, o) => a + o.units, 0);
+  const total = vestedShares(time, asOf, cocs) + earned;
+  if (!grant.vestBasis) return total;
+  const unsplit = { ...time, shares: time.vestBasis.shares, vestBasis: undefined };
+  const short = roundingShortfall(grant, baseVested(unsplit, asOf), baseVested(time, asOf) + earned, cut);
+  return Math.min(grant.shares, total + short);
+}
+
+// After a split the two parts no longer add up row by row, so each date shows the combined vested figure.
+function sampledSchedule(grant, cocs) {
+  const outcomes = new Set(earnedBy(grant, '9999-12-31').filter((o) => o.units > 0).map((o) => o.date));
+  const timed = vestingSchedule(timeOnly(grant), cocs).map((r) => r.date);
+  const accelerated = accelerationAmount(grant, '9999-12-31', cocs).amount > 0;
+  const rows = [];
+  let prev = 0;
+  for (const date of [...new Set([...timed, ...outcomes])].sort()) {
+    const v = vestedShares(accelerated ? grant : { ...grant, terminatedOn: null }, date, cocs);
+    if (v > prev) {
+      rows.push({ date, shares: v - prev, cumulative: v, ...(outcomes.has(date) ? { performance: true } : {}) });
+      prev = v;
+    }
+  }
+  return rows;
 }
 
 /**
@@ -187,6 +215,7 @@ export function vestedShares(grant, asOf, cocs) {
  * @returns {import('./types.js').VestingRow[]}
  */
 export function vestingSchedule(grant, cocs) {
+  if (grant.conditions?.length && grant.vestBasis) return sampledSchedule(grant, cocs);
   if (grant.conditions?.length) {
     const rows = [...vestingSchedule(timeOnly(grant), cocs), ...earnedBy(grant, '9999-12-31')
       .filter((o) => o.units > 0).map((o) => ({ date: o.date, shares: o.units, cumulative: 0, performance: true }))];
@@ -395,9 +424,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
   const awardFor = (id) => grants.find((x) => x.id === id) || rsaAwards.find((x) => x.id === id);
   const grantClass = (g) => { const pool = pools.find(x => x.id === g.poolId); return clsById[g.classId] || clsById[pool ? pool.classId : commonCls.id] || commonCls; };
   // Restricted stock keeps its schedule when it is split by a transfer.
-  const scaled = (c, n) => c.restricted ? { ...c.restricted, original: c.restricted.original * n / c.shares,
-    ...(c.restricted.before ? { before: c.restricted.before * n / c.shares } : {}),
-    ...(c.restricted.vestBasis ? { vestBasis: { ...c.restricted.vestBasis, shares: c.restricted.vestBasis.shares * n / c.shares } } : {}) } : undefined;
+  const scaled = (c, n, rest) => (c.restricted ? restrictedPart(c.restricted, n, c.shares, rest) : undefined);
   const entries = [...effectiveLedger(data)].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let day = ''; // for opts.onDay, which sees the totals at the end of each day that has entries
   const known = new WeakMap(); // closed windows already worked out, for those totals
@@ -433,7 +460,7 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
         c.status = 'transferred';
         const cls = clsById[c.classId];
         certs.push({ ...c, id: e.id, label: nextCert(cls, e.id), holderId: e.toHolderId, shares: e.shares, date: e.date, status: 'outstanding', source: 'transfer from ' + c.label, restricted: scaled(c, e.shares), heldSince: undefined, viaTransfer: true });
-        if (c.shares > e.shares) certs.push({ ...c, heldSince: c.heldSince || c.date, id: e.id + '_r', label: nextCert(cls, e.id + '_r'), shares: c.shares - e.shares, date: e.date, status: 'outstanding', source: 'balance of ' + c.label, restricted: scaled(c, c.shares - e.shares) });
+        if (c.shares > e.shares) certs.push({ ...c, heldSince: c.heldSince || c.date, id: e.id + '_r', label: nextCert(cls, e.id + '_r'), shares: c.shares - e.shares, date: e.date, status: 'outstanding', source: 'balance of ' + c.label, restricted: scaled(c, e.shares, true) });
         break;
       }
       case 'cancel_cert': {

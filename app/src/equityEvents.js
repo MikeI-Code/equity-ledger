@@ -103,7 +103,9 @@ function splitGrant(/** @type {Row} */ g, /** @type {Row} */ split) {
   }
   if (g.outcomes) {
     g.outcomes = Object.fromEntries(Object.entries(g.outcomes).map(([id, o]) => (
-      [id, { ...o, units: times(o.units, split) }]
+      // what was recorded, and after how many splits, so that vesting can round once on the sum
+      [id, { ...o, units: times(o.units, split), recorded: o.recorded ?? o.units,
+        after: o.after ?? g.vestBasis.ratios.length - 1 }]
     )));
   }
 }
@@ -113,6 +115,29 @@ function splitPool(/** @type {Row} */ pool, /** @type {Row} */ split) {
   pool.granted = times(pool.granted, split);
   pool.returned = times(pool.returned, split);
   pool.reservedTotal = available + pool.granted - pool.returned;
+}
+
+/**
+ * The schedule of one of the two certificates a transfer makes of restricted stock. Once a split has rounded the
+ * figures, vesting is worked out on the whole certificate and then divided, so that no vested unit is lost.
+ * @param {Row} held the restriction of the certificate being divided
+ * @param {number} moved shares transferred
+ * @param {number} of shares the certificate held
+ * @param {boolean} [rest] for the certificate that keeps the balance
+ * @returns {Row}
+ */
+export function restrictedPart(held, moved, of, rest = false) {
+  const cut = (/** @type {number} */ whole) => {
+    if (!held.vestBasis) return (whole * (rest ? of - moved : moved)) / of;
+    const part = Math.floor((whole * moved) / of);
+    return rest ? whole - part : part;
+  };
+  return {
+    ...held, original: cut(held.original), ...(held.before ? { before: cut(held.before) } : {}),
+    ...(held.vestBasis ? {
+      vestBasis: { ...held.vestBasis, ratios: [...held.vestBasis.ratios, [moved, of, rest]] },
+    } : {}),
+  };
 }
 
 /** Returns the fraction of a share the certificate loses, for cash in lieu. */
