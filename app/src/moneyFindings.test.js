@@ -154,7 +154,9 @@ const [dropped] = /** @type {any} */ (runReport(gaveUp,
 check(dropped.cancelled === 3100, `M14 give-up: ${dropped.cancelled}`);
 
 // ---------- M15: the price paid on an early exercise ----------
-const early = firm([grant({ allowEarlyExercise: true }), { ...bought, date: '2026-02-01' }]);
-check(checkSave(firm([grant({ allowEarlyExercise: true })]), early).length === 0, 'M15: a saved exercise');
+const unexercised = firm([grant({ allowEarlyExercise: true })]);
+const early = { ...unexercised, ledger: [...unexercised.ledger, bought] };
+const refused = checkSave(unexercised, early);
+check(refused.length === 0, 'M15: a saved exercise ' + JSON.stringify(refused));
 const election = prepareElection(early, 'x', '2026-02-10');
 check(election?.values.price === 1 && election.values.shares === 2000, 'M15: ' + JSON.stringify(election?.values));
