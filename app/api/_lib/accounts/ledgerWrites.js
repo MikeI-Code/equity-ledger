@@ -132,6 +132,19 @@ async function checkedPut(target, expected, change, portal) {
 }
 
 /**
+ * The saved records, or null when a newer release wrote them: restoring an older version is the way back from that.
+ * @returns {Data | null}
+ */
+function readable(/** @type {any} */ keys, /** @type {string} */ companyId, /** @type {any} */ record) {
+  try {
+    return decryptJson(keys, companyId, record);
+  } catch (e) {
+    if (/** @type {{ code?: string }} */ (e).code === 'data_too_new') return null;
+    throw e;
+  }
+}
+
+/**
  * Put an earlier version back as the newest one. Owners only: it can take entries out of the ledger.
  * @param {Store} store account store
  * @param {object} keys data encryption keys
@@ -152,7 +165,7 @@ export async function restoreVersion(store, keys, auth, companyId, version, ifMa
     const current = await store.getData(companyId);
     const expected = expectedVersion(ifMatch ?? current?.version);
     const data = decryptJson(keys, companyId, old);
-    const previous = current && decryptJson(keys, companyId, current);
+    const previous = current && readable(keys, companyId, current);
     const problems = await portalSaveProblems(portal, companyId, previous, data);
     if (problems.length) await refuse(target, expected, problems);
     return write(target, expected, data, 'data.restored', { restored: Number(version) });
