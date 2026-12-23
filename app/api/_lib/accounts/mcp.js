@@ -71,6 +71,8 @@ export async function authenticateToken(store, bearer, now = Date.now()) {
   const user = await store.getUser(t.userId);
   const m = user && await store.getMembership(t.userId, t.companyId);
   if (!m || !(await store.getCompany(t.companyId))) return { ok: false, reason: 'no_longer_member', token: t };
+  // the tools read the whole company, so a token made before the move to a custom role stops working
+  if (!ROLES.includes(m.role)) return { ok: false, reason: 'role_has_no_assistant_access', token: t };
   if (!t.lastUsedAt || now - t.lastUsedAt > 60000) { t.lastUsedAt = now; await store.putMcpToken(t); }
   return { ok: true, token: t, user, role: m.role, canDraft: t.scope === 'draft' && WRITE.includes(m.role) };
 }

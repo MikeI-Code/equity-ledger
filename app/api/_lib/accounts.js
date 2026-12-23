@@ -13,6 +13,7 @@ import * as docs from './accounts/documents.js';
 import * as pshare from './accounts/packageShares.js';
 import * as sgi from './accounts/signedImport.js';
 import * as fmi from './accounts/formationImport.js';
+import { accessRoute } from './accounts/accessRoutes.js';
 import { limited } from './portal.js';
 import { aiExtractEnabled, extractWithAi, AiExtractError } from './aiExtract.js';
 
@@ -119,6 +120,13 @@ export async function handleAccount(req, env = process.env, { store: given, now 
     const cm = path.match(/^\/companies\/([^/]+)(\/.*)?$/);
     if (cm) {
       const id = decodeURIComponent(cm[1]); const sub = cm[2] || '';
+      // custom roles (accessRoutes.js)
+      const ifMatchHeader = (req.headers.get('if-match') || '').replace(/^W\//, '').replace(/"/g, '').trim();
+      const custom = await accessRoute({
+        store, keys, auth, companyId: id, sub, method: m, body, now, json, ifMatch: ifMatchHeader,
+        invited: (inv) => ({ ...inv, link: `${allowedOrigins(env)[0] || url.origin}/#/invite/${inv.token}` }),
+      });
+      if (custom) return custom;
       if (sub === '' && m === 'PATCH') return json(200, await svc.renameCompany(store, auth, id, body.name, now));
       if (sub === '' && m === 'DELETE') return json(200, await svc.deleteCompany(store, auth, id, now));
       if (sub === '/data' && m === 'GET') { const r = await svc.getCompanyData(store, keys, auth, id); return json(200, r, { etag: `"${r.version}"` }); }

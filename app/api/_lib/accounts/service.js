@@ -195,7 +195,11 @@ export async function requireRole(store, userId, companyId, roles = ROLES) {
   if (!validId(companyId)) throw new AccountError(404, 'not_found', 'Company not found.');
   const m = await store.getMembership(userId, companyId);
   if (!m || !(await store.getCompany(companyId))) throw new AccountError(404, 'not_found', 'Company not found.');
-  if (!roles.includes(m.role)) throw new AccountError(403, 'forbidden', m.role === 'viewer' ? 'You have view-only access to this company.' : 'Only an owner can do that.');
+  if (!roles.includes(m.role)) {
+    const why = m.role === 'viewer' ? 'You have view-only access to this company.'
+      : m.role === 'custom' ? 'Your role does not include this.' : 'Only an owner can do that.';
+    throw new AccountError(403, 'forbidden', why);
+  }
   return m;
 }
 const WRITE = ['owner', 'admin'];
@@ -307,7 +311,11 @@ export async function acceptInvite(store, auth, token, now = Date.now()) {
   const inv = await liveInvite(store, token, now);
   if (inv.email !== auth.user.email) throw new AccountError(403, 'wrong_account', `This invitation is for ${inv.email}. Sign in with that email to accept it.`);
   const had = await store.getMembership(auth.user.id, inv.companyId);
-  if (!had) await store.putMembership({ userId: auth.user.id, companyId: inv.companyId, role: inv.role, createdAt: now });
+  const custom = inv.role === 'custom';
+  if (!had && custom && !(await store.getRole(inv.companyId, inv.roleId))) {
+    throw new AccountError(400, 'invalid_invite', 'The role for this invitation no longer exists. Ask for a new one.');
+  }
+  if (!had) await store.putMembership({ userId: auth.user.id, companyId: inv.companyId, role: inv.role, createdAt: now, ...(custom ? { roleId: inv.roleId } : {}) });
   await store.putInvite({ ...inv, usedAt: now, usedBy: auth.user.id });
   await audit(store, { companyId: inv.companyId, userId: auth.user.id, action: 'member.joined', detail: { role: had ? had.role : inv.role } }, now);
   const c = await store.getCompany(inv.companyId);
@@ -318,16 +326,18 @@ export async function changeRole(store, auth, companyId, userId, role, now = Dat
   const actor = await requireRole(store, auth.user.id, companyId, WRITE);
   const target = await store.getMembership(String(userId), companyId);
   if (!target) throw new AccountError(404, 'not_found', 'Member not found.');
+  // custom roles are an owner's to give and to take away
+  if (actor.role !== 'owner' && target.role === 'custom') throw new AccountError(403, 'forbidden', 'Only an owner can change a custom role.');
   if (!mayAssign(actor.role, role) || (actor.role !== 'owner' && target.role === 'owner')) throw new AccountError(403, 'forbidden', 'Only an owner can change an owner or make someone an owner.');
   if (target.role === 'owner' && role !== 'owner' && (await owners(store, companyId)) <= 1) throw new AccountError(409, 'last_owner', 'A company needs at least one owner.');
-  await store.putMembership({ ...target, role });
+  await store.putMembership({ ...target, role, roleId: undefined });
   await audit(store, { companyId, userId: auth.user.id, action: 'member.role_changed', detail: { member: target.userId, role } }, now);
   return { ok: true };
 }
 export async function removeMember(store, auth, companyId, userId, now = Date.now()) {
   userId = String(userId);
   const self = userId === auth.user.id;
-  const actor = await requireRole(store, auth.user.id, companyId, self ? ROLES : WRITE); // anyone may leave
+  const actor = await requireRole(store, auth.user.id, companyId, self ? [...ROLES, 'custom'] : WRITE); // anyone may leave
   const target = await store.getMembership(userId, companyId);
   if (!target) throw new AccountError(404, 'not_found', 'Member not found.');
   if (!self && actor.role !== 'owner' && target.role === 'owner') throw new AccountError(403, 'forbidden', 'Only an owner can remove an owner.');

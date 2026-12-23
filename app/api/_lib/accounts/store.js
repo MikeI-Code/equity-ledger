@@ -8,7 +8,8 @@
 //   session    {key, publicId, userId, createdAt, lastSeenAt, expiresAt, ua, ip}
 //   ticket     {key, userId, kind, expiresAt}                   (second sign-in step)
 //   company    {id, name, createdAt, createdBy}
-//   membership {userId, companyId, role: owner|admin|viewer, createdAt}
+//   membership {userId, companyId, role: owner|admin|viewer|custom, roleId (custom only), createdAt}
+//   role       {id, companyId, createdAt, updatedAt, ciphertext, iv, tag, keyId}   (a custom role's definition)
 //   data       {companyId, version, ciphertext, iv, tag, keyId, updatedAt, updatedBy}  (+ last 20 in versions)
 //   invite     {key, id, companyId, email, role, invitedBy, createdAt, expiresAt, usedAt, usedBy}
 //   audit      {companyId, userId, action, detail, at}           (never contains company data)
@@ -23,7 +24,7 @@ export class ConflictError extends Error { constructor(m) { super(m); this.confl
 export class SignedDuplicateError extends Error { constructor(existingId) { super('This signed envelope is already imported.'); this.duplicate = true; this.existingId = existingId; } }
 
 export class MemoryAccountStore {
-  constructor() { this.d = { users: {}, sessions: {}, tickets: {}, companies: {}, memberships: {}, data: {}, versions: {}, invites: {}, audit: [], mcpTokens: {}, pending: {}, documents: {} }; }
+  constructor() { this.d = { users: {}, sessions: {}, tickets: {}, companies: {}, memberships: {}, data: {}, versions: {}, invites: {}, audit: [], mcpTokens: {}, pending: {}, documents: {}, roles: {} }; }
   _changed() {}
   // users
   async getUser(id) { return clone(this.d.users[id] || null); }
@@ -57,6 +58,7 @@ export class MemoryAccountStore {
     for (const [k, s] of Object.entries(this.d.packageShares || {})) if (s.companyId === id) delete this.d.packageShares[k];
     for (const [k, s] of Object.entries(this.d.signedImports || {})) if (s.companyId === id) delete this.d.signedImports[k];
     this.d.packageAccess = (this.d.packageAccess || []).filter(a => a.companyId !== id);
+    for (const [k, r] of Object.entries(this.d.roles)) if (r.companyId === id) delete this.d.roles[k];
     this._changed();
   }
   async firstCompanyId() { return Object.values(this.d.companies).sort((a, b) => a.createdAt - b.createdAt)[0]?.id || null; }
@@ -67,10 +69,15 @@ export class MemoryAccountStore {
   }
   async listMembers(companyId) {
     return Object.values(this.d.memberships).filter(m => m.companyId === companyId)
-      .map(m => { const u = this.d.users[m.userId]; return { userId: m.userId, email: u?.email || '', name: u?.name || '', role: m.role, createdAt: m.createdAt }; });
+      .map(m => { const u = this.d.users[m.userId]; return { userId: m.userId, email: u?.email || '', name: u?.name || '', role: m.role, createdAt: m.createdAt, ...(m.roleId ? { roleId: m.roleId } : {}) }; });
   }
   async putMembership(m) { this.d.memberships[mkey(m.userId, m.companyId)] = clone(m); this._changed(); }
   async deleteMembership(userId, companyId) { delete this.d.memberships[mkey(userId, companyId)]; this._changed(); }
+  // custom role definitions, one encrypted body each (schema in server/migrations/017_custom_roles.sql)
+  async putRole(r) { this.d.roles[r.companyId + '|' + r.id] = clone(r); this._changed(); }
+  async getRole(companyId, id) { return clone(this.d.roles[companyId + '|' + id] || null); }
+  async listRoles(companyId) { return Object.values(this.d.roles).filter(r => r.companyId === companyId).sort((a, b) => a.createdAt - b.createdAt).map(clone); }
+  async deleteRole(companyId, id) { delete this.d.roles[companyId + '|' + id]; this._changed(); }
   // data (compare-and-set on version) and versions
   async getData(companyId) { return clone(this.d.data[companyId] || null); }
   async casData(companyId, expectedVersion, rec) {
@@ -207,17 +214,27 @@ export class PgAccountStore {
   async updateCompany(c) { await this.q('UPDATE companies SET name=$2, updated_at=now() WHERE id=$1', [c.id, c.name]); }
   async deleteCompany(id) { await this.q('DELETE FROM companies WHERE id=$1', [id]); } // memberships, data, versions, invites cascade
   async firstCompanyId() { const r = await this.q('SELECT id FROM companies ORDER BY created_at LIMIT 1'); return r.rows[0]?.id || null; }
-  async getMembership(userId, companyId) { const r = await this.q('SELECT role, created_at FROM memberships WHERE user_id=$1 AND company_id=$2', [userId, companyId]); const x = r.rows[0]; return x ? { userId, companyId, role: x.role, createdAt: ms(x.created_at) } : null; }
+  async getMembership(userId, companyId) { const r = await this.q('SELECT role, role_id, created_at FROM memberships WHERE user_id=$1 AND company_id=$2', [userId, companyId]); const x = r.rows[0]; return x ? { userId, companyId, role: x.role, createdAt: ms(x.created_at), ...(x.role_id ? { roleId: x.role_id } : {}) } : null; }
   async listUserCompanies(userId) {
     const r = await this.q('SELECT c.id, c.name, c.created_by, c.created_at, m.role FROM memberships m JOIN companies c ON c.id=m.company_id WHERE m.user_id=$1 ORDER BY c.created_at', [userId]);
     return r.rows.map(x => ({ id: x.id, name: x.name, createdBy: x.created_by, createdAt: ms(x.created_at), role: x.role }));
   }
   async listMembers(companyId) {
-    const r = await this.q('SELECT m.user_id, u.email, u.data->>\'name\' AS name, m.role, m.created_at FROM memberships m JOIN app_users u ON u.id=m.user_id WHERE m.company_id=$1 ORDER BY m.created_at', [companyId]);
-    return r.rows.map(x => ({ userId: x.user_id, email: x.email, name: x.name || '', role: x.role, createdAt: ms(x.created_at) }));
+    const r = await this.q('SELECT m.user_id, u.email, u.data->>\'name\' AS name, m.role, m.role_id, m.created_at FROM memberships m JOIN app_users u ON u.id=m.user_id WHERE m.company_id=$1 ORDER BY m.created_at', [companyId]);
+    return r.rows.map(x => ({ userId: x.user_id, email: x.email, name: x.name || '', role: x.role, createdAt: ms(x.created_at), ...(x.role_id ? { roleId: x.role_id } : {}) }));
   }
-  async putMembership(m) { await this.q('INSERT INTO memberships (user_id, company_id, role, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, company_id) DO UPDATE SET role=EXCLUDED.role', [m.userId, m.companyId, m.role, ts(m.createdAt || Date.now())]); }
+  async putMembership(m) { await this.q('INSERT INTO memberships (user_id, company_id, role, created_at, role_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (user_id, company_id) DO UPDATE SET role=EXCLUDED.role, role_id=EXCLUDED.role_id', [m.userId, m.companyId, m.role, ts(m.createdAt || Date.now()), m.roleId || null]); }
   async deleteMembership(userId, companyId) { await this.q('DELETE FROM memberships WHERE user_id=$1 AND company_id=$2', [userId, companyId]); }
+  // custom roles (schema in server/migrations/017_custom_roles.sql)
+  _role(x) { return x && { id: x.id, companyId: x.company_id, createdAt: ms(x.created_at), updatedAt: ms(x.updated_at), ciphertext: b64(x.ciphertext), iv: b64(x.iv), tag: b64(x.tag), keyId: x.key_id }; }
+  async putRole(r) {
+    await this.q(`INSERT INTO company_roles (id, company_id, ciphertext, iv, tag, key_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+      ON CONFLICT (company_id, id) DO UPDATE SET ciphertext=EXCLUDED.ciphertext, iv=EXCLUDED.iv, tag=EXCLUDED.tag, key_id=EXCLUDED.key_id, updated_at=EXCLUDED.updated_at`,
+      [r.id, r.companyId, buf(r.ciphertext), buf(r.iv), buf(r.tag), r.keyId, ts(r.createdAt), ts(r.updatedAt)]);
+  }
+  async getRole(companyId, id) { const r = await this.q('SELECT * FROM company_roles WHERE company_id=$1 AND id=$2', [companyId, id]); return this._role(r.rows[0]) || null; }
+  async listRoles(companyId) { const r = await this.q('SELECT * FROM company_roles WHERE company_id=$1 ORDER BY created_at', [companyId]); return r.rows.map(x => this._role(x)); }
+  async deleteRole(companyId, id) { await this.q('DELETE FROM company_roles WHERE company_id=$1 AND id=$2', [companyId, id]); }
   // data
   async getData(companyId) { const r = await this.q('SELECT * FROM company_data WHERE company_id=$1', [companyId]); return dataRow(r.rows[0]) || null; }
   async casData(companyId, expectedVersion, d) {
