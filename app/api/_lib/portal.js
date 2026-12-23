@@ -381,14 +381,15 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const server = { env, store, company: await uploadContext(env, accounts, session), signing, now };
       const out = await holderRequestRoute(server, session, decodeURIComponent(path), data);
       if (out) {
-        // the emails speak of exercising, so a cash-out sends none
-        if (path === '/requests' && out.request.kind !== 'cashout') {
+        const { repeated, ...answer } = out;
+        // the emails speak of exercising, so a cash-out sends none; nor does a request sent a second time
+        if (path === '/requests' && !repeated && out.request.kind !== 'cashout') {
           await tell(notify, async (n) => {
             const { accounts: acc, companyId: id, companyName: name } = server.company;
             if ((await companySettings(acc, id)).on.exercise_asked) n.exerciseAsked(acc, { id, name }, { id: session.holderId, name: session.name || session.email });
           });
         }
-        return json(200, out);
+        return json(200, answer);
       }
     }
     const te = path.match(/^\/tenders\/([A-Za-z0-9_-]{1,80})\/election$/);
@@ -401,8 +402,9 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     }
     if (path === '/requests' && m === 'POST') {
       const who = await person();
-      const request = await withCompanyLock(store, session.companyId,
+      const { repeated, ...request } = await withCompanyLock(store, session.companyId,
         () => svc.createExerciseRequest(store, who, data, now));
+      if (repeated) return json(200, { request });
       await exerciseEvent(env, now, 'exercise.requested', session.companyId, request, session.holderId);
       await tell(notify, async (n) => {
         const ctx = await uploadContext(env, accounts, session);

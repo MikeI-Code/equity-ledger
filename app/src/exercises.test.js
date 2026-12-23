@@ -192,7 +192,8 @@ async function setup(/** @type {Record<string, any>} */ settings = {}) {
 {
   const t = await setup();
   const first = (await t.ask(t.ada, { grantId: 'g1', shares: 10 })).json.request;
-  const second = (await t.ask(t.ada, { grantId: 'g1', shares: 10 })).json.request;
+  // other units: the same signed request sent again is answered with the one already waiting
+  const second = (await t.ask(t.ada, { grantId: 'g1', shares: 12 })).json.request;
   await t.decide(first.id, { decision: 'approved' });
   await t.decide(second.id, { decision: 'approved' });
   await t.post(`/requests/${second.id}/payment`, { reference: 'W3' }, t.ada);

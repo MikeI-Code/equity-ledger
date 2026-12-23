@@ -8,6 +8,7 @@ import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml, ro
 import { openEmbeddedDrawer } from './signing.js';
 import { offersHtml } from './offerPortalView.js';
 import { closeQuote, currentQuote, submitExerciseForm } from './exercisePortal.js';
+import { submitOnce } from './submitOnce.js';
 import { installUi, afterRender, themeToggleHtml, toast, confirmDialog } from './ui.js';
 import { vizDefs, installViz } from './viz.js';
 import { holderExtrasHtml } from './holderExtrasView.js';
@@ -86,6 +87,10 @@ document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const kind = f.dataset.portalForm, d = Object.fromEntries(new FormData(f));
   const fail = (e) => { const p = f.querySelector('.error'); if (p) p.textContent = e.message; else { notice = e.message; showDashboard(); } };
+  await submitOnce(f, () => sendForm(f, kind, d, fail));
+});
+
+async function sendForm(f, kind, d, fail) {
   try {
     if (kind === 'accept') {
       if (d.password !== d.confirm) throw new Error('The two passwords do not match.');
@@ -132,7 +137,7 @@ document.addEventListener('submit', async (ev) => {
       await api('/2fa/disable', { password: d.password }); notice = 'Two-step sign-in is off.'; await refresh();
     }
   } catch (e) { if (e.status === 401 && kind !== 'login' && kind !== 'login-code' && kind !== '2fa-disable') showAuth('login', { error: 'Please sign in again.' }); else fail(e); }
-});
+}
 
 const answerOffer = (grantId, body) => api(`/offers/${encodeURIComponent(grantId)}`, body);
 

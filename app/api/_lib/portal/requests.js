@@ -218,9 +218,14 @@ export async function quoteRequest(ctx, session, ask) {
  * @param {RequestContext} ctx
  * @param {Row} session
  * @param {Row} ask the quote's choices, the typed name and the hash of the terms read
- * @returns {Promise<Row>} the row
+ * @returns {Promise<{ row: Row, repeated: boolean }>} repeated: this was asked already and is still waiting
  */
 export async function createRequest(ctx, session, ask) {
+  // a second press of the button: it would ask the holder to pay twice. Looked for before the units are counted,
+  // since the first may have taken the last of them.
+  const waiting = (await holderRows(ctx, session.holderId)).find((r) => r.companyId === ctx.companyId
+    && r.status === 'pending' && r.grantId === ask.grantId && r.signed?.termsHash === ask.termsHash);
+  if (waiting) return { row: waiting, repeated: true };
   const { g, terms, termsHash, estimate } = await priced(ctx, session, ask);
   if (ask.termsHash !== termsHash) {
     throw conflict('The terms have changed. Read them again before you sign.', 'terms_changed');
@@ -243,7 +248,7 @@ export async function createRequest(ctx, session, ask) {
   };
   await ctx.store.put('requests', row.id, row, { holderId: row.holderId });
   await tell(ctx, cash ? 'cashout.requested' : 'exercise.requested', row);
-  return row;
+  return { row, repeated: false };
 }
 
 // ---------- the ledger ----------

@@ -117,7 +117,10 @@ export async function holderRequestRoute(server, session, path, body) {
   if (path === '/requests') {
     return locked(server, async () => {
       const context = await requestContext(server);
-      if (context) return { request: forHolder(await createRequest(context, session, body)) };
+      if (context) {
+        const { row, repeated } = await createRequest(context, session, body);
+        return { request: forHolder(row), repeated };
+      }
       if (body.kind === 'cashout') await required(server);
       return null;
     });
