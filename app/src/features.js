@@ -2,8 +2,12 @@
 // Every feature module of the app. Add a feature by writing its module and listing it here; main.js stays as it is.
 // The order matters where one navigation entry is placed after another.
 
+import { accessFeature } from './accessPages.js';
+import { apiKeyFeature } from './apiKeyPages.js';
 import { awardFeature } from './awardPages.js';
 import { complianceFeature } from './compliancePages.js';
+import { currencyFeature } from './currencyPages.js';
+import { tenderFeature } from './tenderPages.js';
 import { departureFeature } from './departurePages.js';
 import { documentFeature } from './documentPages.js';
 import { equityEventFeature } from './equityEventPages.js';
@@ -35,5 +39,9 @@ export function appFeatures(context) {
     awardFeature(context),
     personFeature(context),
     tagFeature(context),
+    accessFeature(context),
+    apiKeyFeature(context),
+    currencyFeature(context),
+    tenderFeature(context),
   ];
 }

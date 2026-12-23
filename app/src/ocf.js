@@ -8,13 +8,14 @@ import {
 } from './ocfEvents.js';
 import { effectiveLedger } from './corrections.js';
 
-const CUR = 'USD';
-const money = (n) => ({ amount: String(n ?? 0), currency: CUR }); // OCF Monetary.amount is a numeric string
+let currency = 'USD'; // the reporting currency of the company being exported
+const money = (n) => ({ amount: String(n ?? 0), currency }); // OCF Monetary.amount is a numeric string
 const num = (n) => String(n ?? 0);                                 // OCF Numeric is a string
 const FILES = { manifest: 'Manifest.ocf.json', stakeholders: 'Stakeholders.ocf.json', classes: 'StockClasses.ocf.json', plans: 'StockPlans.ocf.json', transactions: 'Transactions.ocf.json', valuations: 'Valuations.ocf.json', vesting: 'VestingTerms.ocf.json', legends: 'StockLegendTemplates.ocf.json' };
 
 // Returns { 'Manifest.ocf.json': {...}, 'Stakeholders.ocf.json': {...}, ... } (no zip).
 export function toOCF(data, { asOf } = {}) {
+  currency = data.company?.currency || 'USD';
   const st = deriveState(data, '9999-12-31');
   const certById = Object.fromEntries(st.allCerts.map(c => [c.id, c]));
   const clsById = Object.fromEntries(data.classes.map(c => [c.id, c]));

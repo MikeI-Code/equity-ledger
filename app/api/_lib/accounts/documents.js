@@ -7,7 +7,8 @@
 //  - Viewers may read; only owners and admins upload, update or delete.
 import { newId } from '../portal/crypto.js';
 import { encryptBytes, decryptBytes } from './datakey.js';
-import { AccountError, requireRole, ROLES, validId } from './service.js';
+import { AccountError, requireRole, validId } from './service.js';
+import { requireView } from './accessCheck.js';
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_RECORD_BYTES = 3 * 1024 * 1024;
@@ -63,18 +64,18 @@ const readRecord = (keys, companyId, row) => JSON.parse(decryptBytes(keys, compa
 const summary = (rec, row) => ({ id: row.id, filename: rec.filename, type: rec.type, typeLabel: rec.typeLabel, size: row.size, mime: row.mime, uploadedAt: rec.uploadedAt, uploadedBy: rec.uploadedBy, sha256: rec.sha256, applied: rec.applied || [], status: rec.status || 'filed', formation: rec.formation ? { importId: rec.formation.importId, path: rec.formation.path || '' } : null });
 
 export async function listDocuments(store, keys, auth, companyId) {
-  await requireRole(store, auth.user.id, companyId, ROLES);
+  await requireView(store, keys, auth.user.id, companyId, 'documents');
   const rows = (await store.listDocuments(companyId)).filter((r) => r.rec && (r.file || r.hasFile));
   return { documents: rows.map((r) => summary(readRecord(keys, companyId, r), r)).sort((a, b) => b.uploadedAt - a.uploadedAt) };
 }
 export async function getDocument(store, keys, auth, companyId, docId) {
-  await requireRole(store, auth.user.id, companyId, ROLES);
+  await requireView(store, keys, auth.user.id, companyId, 'documents');
   const row = await store.getDocument(companyId, checkId(docId));
   if (!row || !row.rec) throw new AccountError(404, 'not_found', 'Document not found.');
   return { document: { ...readRecord(keys, companyId, row), id: row.id, size: row.size, mime: row.mime } };
 }
 export async function getDocumentFile(store, keys, auth, companyId, docId) {
-  await requireRole(store, auth.user.id, companyId, ROLES);
+  await requireView(store, keys, auth.user.id, companyId, 'documents');
   const row = await store.getDocument(companyId, checkId(docId));
   if (!row || !row.file) throw new AccountError(404, 'not_found', 'Document not found.');
   const rec = row.rec ? readRecord(keys, companyId, row) : {};

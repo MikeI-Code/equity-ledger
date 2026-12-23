@@ -6,10 +6,15 @@
 //                      ledger, which has to be asked for and is audited as one.
 //   restoreVersion     an owner puts an earlier version back. This is the one way history moves backwards.
 //   clearCompanyData   an owner empties the company (earlier versions stay restorable).
+//   putRoleChange      one narrow change by a member with a custom role (accessOps.js), applied here to the stored
+//                      company and then checked and compare-and-set like a normal save.
 import { requireRole, AccountError, audit, checkData } from './service.js';
 import { encryptJson, decryptJson } from './datakey.js';
 import { checkSave } from '../../../src/ledgerCheck.js';
 import { attributionProblems } from '../../../src/attribution.js';
+import { loadAccess, can, noAccess, CUSTOM } from './accessCheck.js';
+import { applyOperation } from './accessOps.js';
+import { OPERATIONS } from '../../../src/accessModel.js';
 
 /** @typedef {import('./store.js').MemoryAccountStore} Store */
 /** @typedef {import('../../../src/types.js').RawData} Data */
@@ -140,4 +145,43 @@ export async function clearCompanyData(store, keys, auth, companyId, ifMatch, no
   await requireRole(store, auth.user.id, companyId, OWNER);
   const expected = expectedVersion(ifMatch);
   return write({ store, keys, auth, companyId, now }, expected, null, 'data.cleared');
+}
+
+/**
+ * Save one permitted change for a member with a custom role. Built-in roles save the whole company instead.
+ * @param {Store} store account store
+ * @param {object} keys data encryption keys
+ * @param {Auth} auth signed-in user and session
+ * @param {string} companyId
+ * @param {{op: unknown, args: unknown, ifMatch: unknown}} change
+ * @param {number} [now]
+ * @returns {Promise<{version: number, updatedAt: number, id: string}>}
+ */
+export async function putRoleChange(store, keys, auth, companyId, change, now = Date.now()) {
+  const access = await loadAccess(store, keys, auth.user.id, companyId);
+  const op = String(change.op);
+  if (access.role !== CUSTOM || !access.def || !Object.hasOwn(OPERATIONS, op)) throw noAccess();
+  if (!can(access, ...OPERATIONS[op])) throw noAccess();
+  const expected = expectedVersion(change.ifMatch);
+  const record = await store.getData(companyId);
+  // the current version is all a refused caller learns: not when it was saved
+  if (!record || record.version !== expected) throw conflict(record && { version: record.version });
+  const previous = decryptJson(keys, companyId, record);
+  const args = /** @type {Record<string, any>} */ (change.args && typeof change.args === 'object' ? change.args : {});
+  const email = auth.user.email;
+  const today = new Date(now).toISOString().slice(0, 10);
+  const result = applyOperation(op, { data: previous, role: access.def, args, email, now, today });
+  const broken = checkSave(previous, result.data);
+  const problems = broken.length ? broken : attributionProblems(previous, result.data, email, now);
+  const about = { op, roleId: access.roleId, ids: result.ids, ...(result.fields ? { fields: result.fields } : {}) };
+  if (problems.length) {
+    const detail = { version: expected, ...about, ...refusalDetail(problems) };
+    await audit(store, { companyId, userId: auth.user.id, action: 'data.refused', detail }, now);
+    // the rule's own words can quote a plan's balance or another person's holding
+    throw new AccountError(422, 'ledger_rejected',
+      'Not saved: this change breaks a ledger rule. Ask an owner or admin to look at it.');
+  }
+  const target = { store, keys, auth, companyId, now };
+  const saved = await write(target, expected, result.data, 'data.role_change', about);
+  return { ...saved, id: result.ids[0] || '' };
 }

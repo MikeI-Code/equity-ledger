@@ -20,6 +20,7 @@ import { createAccountStore } from './accounts/store.js';
 import { portalAdminFor } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
 import * as up from './portal/uploads.js';
+import * as tenders from './portal/tenders.js';
 
 const COOKIE = 'portal_session';
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -131,7 +132,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     const data = sendingFile ? {} : await body(req);
 
     // ---------- admin routes ----------
-    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads') || /^\/admin\/rooms(\/|$)/.test(path);
+    const adminRoute = path === '/publish' || path === '/invites' || path === '/revoke' || path === '/admin/status' || (path === '/requests' && m === 'GET') || /^\/requests\/[^/]+\/decide$/.test(path) || path === '/guests' || path.startsWith('/admin/uploads') || path.startsWith('/admin/tenders/') || /^\/admin\/rooms(\/|$)/.test(path);
     if (adminRoute) {
       if (roomPost && m === 'POST' ? limited('adminfile:' + ip, 600, 60000) : limited('admin:' + ip, 120, 60000)) return err(429, 'rate_limited', 'Too many requests.');
       const scope = await adminScope(req, env, accounts, now);
@@ -164,6 +165,11 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         if (what === 'members' && !sub && post) return json(200, await rooms.addMember(acc, keys, store, co, me, id, data, { mail, portal: origins(env)[0] || url.origin, companyName: (await acc.getCompany(co))?.name, scope }, now));
         if (what === 'members' && sub && op === 'end' && post) return json(200, await rooms.endMember(acc, co, me, id, sub, now));
         return err(404, 'not_found', 'No such route.');
+      }
+      const tm = path.match(/^\/admin\/tenders\/([A-Za-z0-9_-]{1,80})$/);
+      if (tm && m === 'GET') {
+        if (scope.via !== 'session') return err(403, 'account_required', 'Sign in as an owner or admin of this company to see elections.');
+        return json(200, { elections: await tenders.listElections(store, scope.companyId, tm[1]) });
       }
       if (path.startsWith('/admin/uploads')) {
         if (scope.via !== 'session') return err(403, 'account_required', 'Sign in as an owner or admin of this company to review uploads.');
@@ -220,7 +226,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     if (path === '/me' && m === 'GET') {
       const view = await svc.holderView(store, needSession(), { requireTwoStep: twoStepRequired(env), canEmail: !!mail });
       const ctx = view.mustSetUpTwoStep ? null : await uploadContext(env, accounts, session);
-      return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session) } : {}) });
+      return json(200, { ...view, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, session), tenders: await tenders.holderTenders(ctx, store, session, now) } : {}) });
     }
     if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
     if (path === '/2fa/enable' && m === 'POST') {
@@ -256,7 +262,15 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       await tell(notify, (n) => n.uploadReceived(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email }));
       return json(200, { upload });
     }
-    if (session?.guest && /^\/(requests|sign)(\/|$)/.test(path)) return err(403, 'forbidden', 'Your access is for sending documents only.');
+    if (session?.guest && /^\/(requests|sign|tenders)(\/|$)/.test(path)) return err(403, 'forbidden', 'Your access is for sending documents only.');
+    const te = path.match(/^\/tenders\/([A-Za-z0-9_-]{1,80})\/election$/);
+    if (te && m === 'POST') {
+      needSession();
+      if (limited('tender:' + session.holderId, 60, 3600000, now)) return err(429, 'rate_limited', 'Too many changes. Try again in an hour.');
+      const ctx = await uploadContext(env, accounts, session);
+      if (!ctx) return err(503, 'not_configured', 'Tender offers are not set up on this server.');
+      return json(200, await tenders.elect(ctx, store, session, { offerId: te[1], shares: data.shares }, now));
+    }
     if (path === '/requests' && m === 'POST') {
       const request = await svc.createExerciseRequest(store, needSession(), data, now);
       await tell(notify, async (n) => {

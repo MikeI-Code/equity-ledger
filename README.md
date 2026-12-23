@@ -131,6 +131,11 @@ else's product. Read [Before you rely on this](#before-you-rely-on-this): this i
 - **AI assistant access (MCP):** a Model Context Protocol server lets an assistant on your own machine read a
   company's cap table and stage imports as drafts. It uses personal access tokens scoped to one company, and
   nothing changes until an owner or admin accepts the draft in the app (see [MCP.md](MCP.md)).
+- **API, single sign-on and currencies:** keys for a read API that can also stage drafts ([API.md](API.md)),
+  optional OpenID Connect sign-in for people already invited ([ACCOUNTS.md](ACCOUNTS.md)), a reporting currency
+  with recorded exchange rates ([CURRENCY.md](CURRENCY.md)) and tender offers answered in the holder portal
+  ([PORTAL.md](PORTAL.md)). Form 3921 figures download as a CSV; the app does not file the form. There are no HR or
+  payroll connections and no e-filing: they need outside accounts.
 
 ## Screenshots
 

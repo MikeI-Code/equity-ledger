@@ -39,6 +39,7 @@ assert.deepEqual(groups, {
     'manage=Manage equity',
     'departure=Person leaves',
     'equity-events=Splits & repricing',
+    'tenders=Tender offers',
     'safes=SAFEs & notes',
     'ledger=Transaction ledger',
   ].join('|'),
@@ -75,9 +76,11 @@ assert.deepEqual(groups, {
   Company: [
     'entity=Company profile',
     'settings=Share classes & plans',
+    'currency=Currency',
     'setup=Company setup',
     'companies=Companies',
     'security=Security',
+    'apikeys=API keys',
     'how=How it works',
   ].join('|'),
 });

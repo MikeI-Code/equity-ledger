@@ -9,6 +9,7 @@ import { handleSign, toRequest, sendResponse } from '../api/_lib/bridge.js';
 import { handlePortal } from '../api/_lib/portal.js';
 import { handleAccount } from '../api/_lib/accounts.js';
 import { handleMcp } from '../api/_lib/mcp.js';
+import { handleApi } from '../api/_lib/publicApi.js';
 import { handlePackagePublic } from '../api/_lib/packagesPublic.js';
 
 for (const f of ['.env', '.env.local']) {
@@ -24,6 +25,10 @@ process.env.APP_ORIGIN ||= 'http://localhost:5173';
 const port = Number(process.env.BRIDGE_PORT || 8787);
 http.createServer(async (req, res) => {
   if (/^\/p(\/|$)/.test(req.url)) { try { return await sendResponse(res, await handlePackagePublic(toRequest(req), process.env)); } catch (e) { res.statusCode = 500; return res.end('Server error'); } }
+  if (req.url.startsWith('/api/v1/')) {
+    try { return await sendResponse(res, await handleApi(toRequest(req), process.env)); }
+    catch (e) { res.statusCode = 500; return res.end('Server error'); }
+  }
   const portal = req.url.startsWith('/api/portal'), account = req.url.startsWith('/api/account'), mcp = /^\/api\/mcp(\/|\?|$)/.test(req.url);
   if (!portal && !account && !mcp && !req.url.startsWith('/api/sign')) { res.statusCode = 404; return res.end('Not found'); }
   try { await sendResponse(res, await (mcp ? handleMcp : account ? handleAccount : portal ? handlePortal : handleSign)(toRequest(req), process.env)); }

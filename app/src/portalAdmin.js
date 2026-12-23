@@ -29,6 +29,8 @@ async function call(path, init = {}) {
   return out;
 }
 const post = (path, body) => call(path, { method: 'POST', body: JSON.stringify(body || {}) });
+// How many shares each holder would sell in a tender offer (tenderPages.js). -> {elections}
+export const tenderElections = (offerId) => call('/admin/tenders/' + encodeURIComponent(offerId));
 
 // ---------- server calls ----------
 // Publish holder snapshots. Default: everyone who has been invited. -> {published}

@@ -2,6 +2,7 @@
 // import from this browser), invitation acceptance, sessions and password on the Security page, the save
 // status bar (saving / offline / changed elsewhere) and view-only mode. main.js renders the HTML these return
 // and calls installCompanyHandlers() once.
+import { rolesSection, refreshRoles } from './accessPages.js';
 import * as store from './store.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
 import { esignStatusHtml, installEsignStatus } from './esignStatus.js';
@@ -9,7 +10,8 @@ const alert = (m) => toast(m, 'error');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const when = (ms) => ms ? new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '';
-const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', viewer: 'Viewer (read only)' };
+const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', viewer: 'Viewer (read only)', custom: 'Custom role' };
+const manages = (c) => c?.role === 'owner' || c?.role === 'admin';
 const ui = { loadedFor: null, members: null, versions: null, msg: '', link: '', sessions: null, invite: null, inviteFor: null, assistFor: null, tokens: null, pending: null, newToken: null };
 let ctx = { render() {}, go() {}, user() { return null; }, onSwitch() {} };
 const rerender = () => ctx.render();
@@ -20,6 +22,8 @@ const fail = (e) => say(e.message || String(e));
 function ensureLoaded(c) {
   if (!c || ui.loadedFor === c.id) return;
   ui.loadedFor = c.id; ui.members = null; ui.versions = null;
+  if (c.role === 'custom') return; // the member list and versions are not part of a custom role
+  refreshRoles();
   store.membersOf(c.id).then(r => { ui.members = r; rerender(); }).catch(e => { ui.members = { error: e.message }; rerender(); });
   if (c.role !== 'viewer') store.versionsOf(c.id).then(r => { ui.versions = r.versions; rerender(); }).catch(() => { ui.versions = []; });
 }
@@ -29,13 +33,13 @@ export function companiesPage() {
   ensureLoaded(cur);
   const local = store.localDataFor(user.email);
   const msg = ui.msg ? `<p class="notice" role="status">${esc(ui.msg)}${ui.link ? `<br><input class="copy" readonly value="${esc(ui.link)}" onclick="this.select()">` : ''}</p>` : '';
-  const manage = cur && cur.role !== 'viewer';
+  const manage = manages(cur);
   const owner = cur?.role === 'owner';
   const m = ui.members;
   const roleSelect = (mem) => {
-    const can = manage && (owner || mem.role !== 'owner') && mem.userId !== user.id;
+    const can = manage && (owner || !['owner', 'custom'].includes(mem.role)) && mem.userId !== user.id;
     if (!can) return esc(ROLE_LABEL[mem.role]);
-    return `<select data-co-role="${esc(mem.userId)}" aria-label="Role for ${esc(mem.email)}">${['owner', 'admin', 'viewer'].filter(r => owner || r !== 'owner').map(r => `<option value="${r}" ${r === mem.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
+    return `<select data-co-role="${esc(mem.userId)}" aria-label="Role for ${esc(mem.email)}">${['owner', 'admin', 'viewer'].filter(r => owner || r !== 'owner').map(r => `<option value="${r}" ${r === mem.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}${mem.role === 'custom' ? '<option value="custom" selected disabled>Custom role</option>' : ''}</select>`;
   };
   return `<div class="head"><h1>Companies</h1></div>${msg}
   <section class="card"><h2>Your companies</h2>
@@ -47,13 +51,13 @@ export function companiesPage() {
   ${cur ? `<section class="card"><div class="head"><h2>${esc(cur.name)}</h2><span class="muted">your role: ${esc(ROLE_LABEL[cur.role])}</span></div>
     ${manage ? `<form class="row" data-co-form="rename"><label class="asof">Name <input name="name" required maxlength="200" value="${esc(cur.name)}"></label><button class="btn">Rename</button></form>` : ''}
     <h3>Members</h3>
-    ${!m ? '<p class="muted">Loading…</p>' : m.error ? `<p class="error">${esc(m.error)}</p>` : `<table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead><tbody>${m.members.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${roleSelect(x)}</td><td>${x.userId === user.id ? `<button class="btn small ghost" data-co-act="leave">Leave</button>` : manage && (owner || x.role !== 'owner') ? `<button class="btn small danger" data-co-act="remove" data-id="${esc(x.userId)}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table>
+    ${cur.role === 'custom' ? '<p class="muted">Your role does not include the member list.</p><p><button class="btn small ghost" data-co-act="leave">Leave this company</button></p>' : !m ? '<p class="muted">Loading…</p>' : m.error ? `<p class="error">${esc(m.error)}</p>` : `<table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead><tbody>${m.members.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${roleSelect(x)}</td><td>${x.userId === user.id ? `<button class="btn small ghost" data-co-act="leave">Leave</button>` : manage && (owner || x.role !== 'owner') ? `<button class="btn small danger" data-co-act="remove" data-id="${esc(x.userId)}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table>
       ${m.invites.length ? `<h3>Open invitations</h3><table><tbody>${m.invites.map(i => `<tr><td>${esc(i.email)}</td><td>${esc(ROLE_LABEL[i.role])}</td><td class="muted">expires ${esc(when(i.expiresAt))}</td><td><button class="btn small ghost" data-co-act="revoke-invite" data-id="${esc(i.id)}">Cancel</button></td></tr>`).join('')}</tbody></table>` : ''}`}
     ${manage ? `<form class="row" data-co-form="invite"><label class="asof">Invite by email <input name="email" type="email" required></label><label class="asof">Role <select name="role">${['viewer', 'admin', ...(owner ? ['owner'] : [])].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></label><button class="btn primary">Create invitation link</button></form>
       <p class="muted">You get a one-time link valid for 7 days. Send it to the person; they sign in (or create an account) with that email to join. Viewers can read everything but change nothing.</p>` : ''}
     ${manage && ui.versions?.length ? `<details><summary>Earlier versions (last ${ui.versions.length})</summary><table><tbody>${ui.versions.map((v, n) => `<tr><td>Version ${v.version}</td><td>${esc(when(v.updatedAt))}</td><td>${esc((m?.members || []).find(x => x.userId === v.updatedBy)?.email || '')}</td><td>${n === 0 ? '<span class="muted">current</span>' : !owner ? '' : `<button class="btn small" data-co-act="restore" data-v="${v.version}">Restore</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}
     ${owner ? `<p><button class="btn danger" data-co-act="delete">Delete this company</button> <span class="muted">Removes its data, versions, members and invitations for everyone.</span></p>` : ''}
-  </section>` : ''}${pendingImportsHtml(cur)}`;
+  </section>` : ''}${rolesSection(() => { ui.loadedFor = null; })}${pendingImportsHtml(cur)}`;
 }
 
 // ---------- AI assistant access (MCP): pending imports panel, and tokens on the Security page ----------
@@ -68,7 +72,7 @@ function ensureAssistant(c) {
 }
 const countsLine = (c, kind) => kind === 'formation' ? `Formation record: ${c.founders ?? 0} founder${c.founders === 1 ? '' : 's'}, ${c.documents ?? 0} document${c.documents === 1 ? '' : 's'}${c.vestingUpdates ? `, ${c.vestingUpdates} vesting update${c.vestingUpdates === 1 ? '' : 's'}` : ''}${c.poolProposed ? ', option pool to confirm' : ''}` : kind === 'signed' ? `${c.envelopes ?? 0} signed envelope${c.envelopes === 1 ? '' : 's'} imported from another SignuDoc instance` : `${c.entries ?? 0} ledger entries, ${c.stakeholders ?? 0} stakeholders, ${c.classes ?? 0} classes${c.skipped ? `, ${c.skipped} skipped` : ''}${c.mismatches ? `, <b>${c.mismatches} to review</b>` : ', reconciles'}`;
 function pendingImportsHtml(cur) {
-  if (!cur || cur.role === 'viewer') return '';
+  if (!manages(cur)) return '';
   ensureAssistant(cur);
   const p = ui.pending;
   const rows = p?.imports || [];
@@ -80,7 +84,7 @@ function pendingImportsHtml(cur) {
 }
 const EXPIRY = [['30', '30 days'], ['90', '90 days'], ['365', '1 year'], ['', 'No expiry']];
 function assistantAccessHtml() {
-  const cur = store.currentCompany(); if (!cur) return '';
+  const cur = store.currentCompany(); if (!cur || cur.role === 'custom') return '';
   ensureAssistant(cur);
   const t = ui.tokens; const draftOk = cur.role !== 'viewer';
   const url = (globalThis.location ? globalThis.location.origin : '') + '/api/mcp';
@@ -129,7 +133,7 @@ export function accountSecurityHtml() {
   <section class="card narrow"><h2>Where you're signed in</h2>
     ${s === 'loading' ? '<p class="muted">Loading…</p>' : s?.error ? `<p class="error">${esc(s.error)}</p>` : `<table><tbody>${(s || []).map(x => `<tr><td>${esc(shortUa(x.ua))}${x.current ? ' <span class="tag issued">this device</span>' : ''}<div class="muted">${esc(x.ip || '')} · since ${esc(when(x.createdAt))} · last active ${esc(when(x.lastSeenAt))}</div></td><td>${x.current ? '' : `<button class="btn small danger" data-co-act="revoke-session" data-id="${esc(x.id)}">Sign out</button>`}</td></tr>`).join('')}</tbody></table>`}
     <p class="muted">Sessions end after 12 hours without activity and after 7 days at most.</p></section>
-  ${esignStatusHtml()}
+  ${store.currentRole() === 'custom' ? '' : esignStatusHtml()}
   ${assistantAccessHtml()}`;
 }
 function shortUa(ua) { const m = String(ua || '').match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/); const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : ''; return [m ? m[1].replace('Edg', 'Edge') : 'Browser', os].filter(Boolean).join(' on '); }

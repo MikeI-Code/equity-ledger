@@ -12,6 +12,9 @@ static files (no API), it falls back to the old browser-only mode (localStorage)
 | `app/api/_lib/accounts.js` | HTTP routes `handleAccount(Request, env)`, cookie, CSRF check. |
 | `app/api/_lib/accounts/service.js` | Sign-up/in, lockout, TOTP, sessions, companies, roles, invites, versions, audit. |
 | `app/api/_lib/accounts/ledgerWrites.js` | The only code that overwrites company data: checked save, restore, clear. |
+| `app/api/_lib/accounts/access*.js`, `app/src/accessModel.js` | Custom roles: what may be granted, the filtered view, the narrow saves and their routes. |
+| `app/src/accessPages.js`, `app/src/accessViewHtml.js` | Client: role editor, preview and assignment; the page a custom role member gets. |
+| `app/server/migrations/017_custom_roles.sql` | Postgres: `company_roles`, `memberships.role_id`, `custom` in the role checks. |
 | `app/src/ledgerCheck.js`, `app/src/ledgerRules.js` | What a save may add to the ledger; shared by browser and server. |
 | `app/src/corrections.js`, `app/src/correctionsUi.js` | Correction and stakeholder merge entries: replay and screens. |
 | `app/src/rebase.js` | "Keep my version" after a conflict: my new entries on top of theirs. |
@@ -51,6 +54,13 @@ Signed in: `GET /me`, `POST /password {current, password}`, `POST /2fa/start|ena
 `GET /companies/:id/members`, `POST /companies/:id/invites {email, role}`, `DELETE /companies/:id/invites/:inviteId`,
 `PATCH|DELETE /companies/:id/members/:userId`.
 
+Custom roles (`/companies/:id` +): `GET /roles` (owner, admin); `POST /roles`, `PUT|DELETE /roles/:roleId`,
+`POST /roles/preview`, `POST /access-invites {email, roleId}`, `PUT /members/:userId/access {roleId}` (owner);
+`GET /access`, `GET /access/export.csv`, `POST /access/changes {op, args}` with `If-Match` (custom role members).
+
+API keys (owner, admin): `GET|POST /companies/:id/api-keys`, `DELETE /companies/:id/api-keys/:keyId`; the API they
+open is under `/api/v1` ([API.md](API.md)). Single sign-on: `GET /sso/start`, `GET /sso/callback` (below).
+
 Holder portal admin routes (`/api/portal/publish`, `/invites`, `/revoke`, `/admin/status`, `/requests`) also accept
 the account session plus header `X-Company-Id`, when the user is owner/admin of that company; they then see and change
 only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` still works and acts on the default company.
@@ -60,6 +70,9 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
 - **Isolation.** Every company route looks up the membership server-side; non-members get 404 (same as a missing id),
   so ids cannot be probed. Roles: viewer = read only; admin = edit data, rename, invite/manage admins and viewers;
   owner = all, including restore, clear, delete and owner changes. The last owner cannot leave or be demoted.
+- **Custom roles** are a fourth membership role, `custom`, with a definition per company (stored encrypted). It is
+  not one of the built-in roles, so every route, signing, the assistant connection and the holder portal admin refuse
+  it unless that route was written to admit it. See [Custom roles](#custom-roles).
 - **Passwords** scrypt (shared with the portal), 10+ characters. Unknown emails take the same time and answer.
   5 wrong passwords or codes lock the account for 15 minutes (stored, so it holds across processes); a per-IP limiter
   sits in front.
@@ -91,6 +104,73 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
   server refuses a save that moves it.
 - **History and audit**: the last 20 versions are kept for restore. `audit_log` records who did what and when (sign-ins,
   data version numbers, member changes, and refused saves as rule codes only) and never contains company data.
+
+## Custom roles
+
+An owner names a role, ticks what it may do and, if wanted, limits it to departments or cost centres (the fields on a
+person's record). Only an owner makes, changes or gives out roles; an admin can only remove a custom role member.
+
+| Area | View | Change | Approve |
+| --- | --- | --- | --- |
+| Cap table | holdings and totals | | |
+| People | person records | add and edit | |
+| Awards | awards | draft option grants | approve draft option grants |
+| Exercises | exercises | record a cash exercise | |
+| Documents (whole company only) | every uploaded document | | |
+| Reports | download the view as CSV | | |
+| Fundraising (whole company only) | SAFEs and notes | | |
+| Valuation | fair market values | | |
+| Settings | company profile | address and phone (whole company only) | |
+| Team (whole company only) | who has access | | |
+
+Anything not in the table cannot be granted. A role definition naming something else is refused.
+
+**What the member receives.** `GET /access` builds a new object field by field from the replayed company
+(`accessView.js`). The company record, ledger, notes, who recorded what, consents, envelopes, corrected-away values,
+versions and audit log are never sent. The member's app does not ask for `/data`, and the server refuses it.
+
+**Limited roles.** A role reaches a person who is in any of its departments or cost centres (case and outer spaces are
+ignored). A person with neither recorded is outside every limited role. A limited role gets totals over its own
+people only, no percentages or plan balance, and no certificate or award numbers, because those count other people.
+A draft set containing anyone else is not shown. A person or award out of reach is answered exactly like one that
+does not exist. Such a role cannot change a person's department or cost centre, or anyone's email after adding them.
+
+**Saving.** A whole-company save from a custom role is always refused. The six operations in `accessModel.js`
+(`OPERATIONS`) apply one change to the full record, run the same ledger check and compare-and-set as any save, and
+write `data.role_change` to the audit log with the operation, role id and record ids. A change the check refuses is
+answered with a general message, so that it cannot be used to learn about other records.
+
+**Limits of this.** A limit hides records, not every inference: a role that may see totals can compare them over time,
+and a role limited to one person's department sees that person's numbers as its totals. Approval by a limited role
+does not say whether the plan has enough left; issuing the grant still checks that. A save refused as stale tells the
+member that the company changed, not what changed. The member list and names are not encrypted, as for other roles.
+
+**Deploying.** Run `017_custom_roles.sql` before starting a server with this code: it reads `memberships.role_id`.
+
+## Single sign-on
+
+People can sign in through an OpenID Connect provider (Google Workspace, Microsoft Entra, Okta and the like). It is
+off unless these are set:
+
+| Variable | Meaning |
+|---|---|
+| `OIDC_ISSUER` | The provider's issuer URL, exactly as its discovery document names it |
+| `OIDC_CLIENT_ID` | The application's id at the provider |
+| `OIDC_CLIENT_SECRET` | Its secret; leave empty for a public client |
+| `OIDC_LABEL` | Optional text for the button |
+| `APP_ORIGIN` | Required. The first entry gives the redirect address |
+
+Register `<first APP_ORIGIN>/api/account/sso/callback` as the redirect address at the provider.
+
+- The flow is the authorization code flow with PKCE, state and nonce. The ID token's signature (RS256 or ES256),
+  issuer, audience and expiry are checked. The provider must use https (plain http is allowed only to this machine
+  outside production).
+- Single sign-on never creates an account or gives access. The person must already have accepted an invitation and
+  belong to a company.
+- The first sign-in links the account by an email address the provider marks as verified. After that the provider's
+  issuer and subject are what count. There is no screen to undo a link: remove the member instead.
+- Lockout applies, and someone with two-step sign-in is still asked for their code.
+- Password sign-in stays available. Removing someone at the provider does not remove them here.
 
 ## Key rotation
 

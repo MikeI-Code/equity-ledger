@@ -14,6 +14,7 @@ import { handleAccount, assertAccountConfig } from '../api/_lib/accounts.js';
 import { sharedNotifier } from '../api/_lib/notify.js';
 import { startReminders } from '../api/_lib/reminders.js';
 import { handleMcp } from '../api/_lib/mcp.js';
+import { handleApi } from '../api/_lib/publicApi.js';
 import { handlePackagePublic } from '../api/_lib/packagesPublic.js';
 import { createPublicPortal, publicPortalConfig } from './public-portal.mjs';
 
@@ -53,6 +54,10 @@ http.createServer(async (req, res) => {
     catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); return; }
   }
   const portal = req.url.startsWith('/api/portal'), sign = req.url.startsWith('/api/sign'), account = req.url.startsWith('/api/account'), mcp = /^\/api\/mcp(\/|\?|$)/.test(req.url);
+  if (req.url.startsWith('/api/v1/')) {
+    try { return await sendResponse(res, await handleApi(toRequest(req), process.env)); }
+    catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); return; }
+  }
   if (!portal && !sign && !account && !mcp) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end(); }
     return serveStatic(req, res);

@@ -179,7 +179,44 @@ export interface EntryBase {
   tags?: string[];
 }
 
+/** What was agreed in another currency; the entry's own figure is it converted at `rate` (currency.js). */
+export interface FxRecord {
+  currency: string;
+  original: number;
+  /** Reporting units for one unit of `currency`. */
+  rate: number;
+  rateDate: Day;
+}
+
+export interface FxRate {
+  id: string;
+  currency: string;
+  rate: number;
+  date: Day;
+  source: string;
+  by: string;
+  recorded: Instant;
+}
+
+export interface TenderOffer {
+  id: string;
+  name: string;
+  classId: string;
+  price: number;
+  /** 'company', or the stakeholder id of the buyer. */
+  buyer: string;
+  opensOn: Day;
+  closesOn: Day;
+  maxShares: number;
+  /** 0 for no limit. */
+  perHolderLimit: number;
+  /** Empty for everyone holding the class. */
+  holderIds: string[];
+  cancelled?: boolean;
+}
+
 export interface IssueEntry extends EntryBase {
+  fx?: FxRecord;
   type: 'issue';
   holderId: string;
   classId: string;
@@ -200,6 +237,9 @@ export interface TransferEntry extends EntryBase {
   certId: string;
   toHolderId: string;
   shares: number;
+  pricePerShare?: number;
+  /** The tender offer this settles. */
+  tenderId?: string;
 }
 
 export interface CancelCertEntry extends EntryBase {
@@ -271,6 +311,9 @@ export interface ForfeitEntry extends EntryBase {
 
 export interface RepurchaseEntry extends EntryBase {
   type: 'repurchase';
+  fx?: FxRecord;
+  /** The tender offer this settles; it buys vested shares. */
+  tenderId?: string;
   certId: string;
   shares?: number | null;
   price?: number | null;
@@ -306,6 +349,7 @@ export interface ChangeOfControlEntry extends EntryBase {
 /** A SAFE, or a convertible note when kind is 'note'. */
 export interface SafeEntry extends EntryBase {
   type: 'safe';
+  fx?: FxRecord;
   kind?: 'safe' | 'note';
   holderId: string;
   amount: number;
@@ -852,6 +896,8 @@ export interface CompanyData {
   pools: Pool[];
   ledger: LedgerEntry[];
   fmvs?: Fmv[];
+  fxRates?: FxRate[];
+  tenderOffers?: TenderOffer[];
   drafts?: DraftSet[];
   promised?: Promise83[];
   consents?: Consent[];

@@ -21,6 +21,7 @@ const ROUTES = [
   ['GET', new RegExp(`^/sign/envelopes/${ID}/files/(signed|certificate)$`)],
 ];
 ROUTES.push(['GET', new RegExp(`^/rooms/${ID}/files/${ID}$`)]);
+ROUTES.push(['POST', new RegExp(`^/tenders/${ID}/election$`)]);
 ROUTES.push(['POST', /^\/uploads$/], ['POST', new RegExp(`^/uploads/${ID}/withdraw$`)]);
 const UPLOAD = '/uploads';
 export const holderRoute = (method, path) => ROUTES.some(([m, re]) => m === method && re.test(path));

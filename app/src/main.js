@@ -27,7 +27,10 @@ import { applyDraftToData } from './pendingImport.js';
 import { unusedReserve } from './reserve.js';
 import { dealRoomsPage, installDealRooms, resetDealRooms } from './dealRooms.js';
 import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm, handleGuestForm, uploadInboxHtml, waitingUploads } from './portalAdmin.js';
-import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
+import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke, resumeSecondStep } from './store.js';
+import { ssoLoginHtml } from './ssoClient.js';
+import { CURRENCIES, displayPrefix, setDisplayCurrency } from './currency.js';
+import { restrictedPage } from './accessPages.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
 import { mergedName, lastUndoable, effectiveLedger } from './corrections.js';
@@ -81,7 +84,7 @@ function forgetTyped() { features.reset(); Object.assign(ui, modelInputs(), { sa
 function today() { return todayLocal(); }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (n) => Math.round(n).toLocaleString('en-US');
-const money = (n, d = 0) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const money = (n, d = 0) => displayPrefix() + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const price = sharePrice;
 const pct = (n, d = 2) => (n * 100).toFixed(d) + '%';
 const holderName = (id) => esc(data.stakeholders.find(s => s.id === id)?.name
@@ -100,21 +103,25 @@ function query() { return new URLSearchParams(location.hash.split('?')[1] || '')
 function go(path) { location.hash = '#/' + path; }
 let nextAfterLogin = null;
 
-function render() { const was = beforeRender(app); paneNarrow = null; renderView(); afterRender(app, was); syncPaneDrawer(); refreshStatusDrawer(); if (serverMode() && user) ensureSync(); }
+function render() { const was = beforeRender(app); paneNarrow = null; renderView(); afterRender(app, was); syncPaneDrawer(); refreshStatusDrawer(); if (serverMode() && user) { if (currentRole() === 'custom') stopSync(); else ensureSync(); } }
 function renderView() {
   user = currentUser();
   const [page, arg] = route();
   if (!user) {
     // remember the page asked for and return to it after signing in
     if (page === 'invite' && arg) { rememberInvite(arg); nextAfterLogin = 'invite/' + arg; app.innerHTML = authFrame(invitePage(arg, null)); return; }
+    if (page === 'sso' && arg) { resumeSecondStep(arg); return go('verify'); }
     if (!['login', 'signup', 'verify'].includes(page) && location.hash) nextAfterLogin = location.hash.slice(2);
     document.title = 'Equity Ledger';
     if (page === 'verify' && pendingEmail()) { app.innerHTML = verifyView(arg === 'backup'); return bindVerify(arg === 'backup'); }
-    app.innerHTML = page === 'signup' ? signupView() : loginView(); return bindAuth();
+    app.innerHTML = page === 'signup' ? signupView() : loginView(arg); return bindAuth();
   }
   if (page === 'invite' && arg) { app.innerHTML = authFrame(invitePage(arg, user)); return; }
   data = normalizeData(loadData(user.email));
+  setDisplayCurrency(data?.company?.currency);
   if (page === 'companies') { app.innerHTML = shell('companies', companiesPage()); return; }
+  // a custom role has no company record here, only the view the server builds for it
+  if (currentRole() === 'custom') { app.innerHTML = page === 'security' ? shell(page, security()) : shell('dashboard', restrictedPage()); return; }
   if (!data) { app.innerHTML = shell('Set up', onboardingView()); applyReadOnly(app); return; }
   const views = { decisions: decisionsView, dashboard, captable, employees, issue: issueEquity, waiting: waitingView, draft: draftSet, stakeholders, stakeholder, certificates, grants, grant, safes, ledger, valuation, settings, security, how, safemodel, setup: companySetup, raise: raiseView, rounds: financing, updates: updatesView, dataroom: dataroomView, packages: packagesView, entity: entityView, fundraise: fundraiseView, cofounder: cofounderView, rights: rightsView, board: boardView, sale: saleView, portal: portalView, manage, ...features.pages() };
   const view = views[page] || dashboard;
@@ -127,7 +134,7 @@ function authFrame(inner) {
   return `<div class="auth-page"><div class="auth-tools">${themeToggleHtml()}</div><main class="auth"><div class="auth-card"><div class="brand big"><span class="logo"></span>Equity Ledger</div>${inner}</div>
   </main><footer class="auth-note">${serverMode() ? 'Your account and company data are stored on this server, encrypted at rest. Sessions end after 12 hours without activity.' : 'Accounts live in this browser only. Passwords are stored as salted hashes.'}</footer></div>`;
 }
-function loginView() {
+function loginView(reason) {
   return authFrame(`<h1>Sign in</h1>
   <form id="login" class="stack">
     <label>Email<input name="email" type="email" autocomplete="username" required></label>
@@ -135,6 +142,7 @@ function loginView() {
     <p class="error" id="err" role="alert"></p>
     <button class="btn primary" type="submit">Sign in</button>
   </form>
+  ${ssoLoginHtml(reason)}
   <p class="muted">New here? <a href="#/signup">Create an account</a></p>`);
 }
 function signupView() {
@@ -253,7 +261,9 @@ function shell(page, body) {
   const coName = data?.company?.name || '';
   const past = ui.asOf !== today();
   const dates = data ? milestoneDates(data).slice(0, 14) : [];
-  const rail = navGroups.map(([g, items]) => `<div class="rail-group${items.some(([p]) => p === active) ? ' has-on' : ''}" data-group="${g.toLowerCase()}" role="group" aria-label="${g}">
+  // a custom role has one page of its own besides the account ones
+  const groups = currentRole() === 'custom' ? navGroups.map(([g, items]) => [g, items.filter(([p]) => ['dashboard', 'companies', 'security'].includes(p))]).filter(([, items]) => items.length) : navGroups;
+  const rail = groups.map(([g, items]) => `<div class="rail-group${items.some(([p]) => p === active) ? ' has-on' : ''}" data-group="${g.toLowerCase()}" role="group" aria-label="${g}">
       <a class="rail-ico" href="#/${items[0][0]}" title="${g}" aria-label="${g}">${ICON[g.toLowerCase()]}<span class="rail-gl">${g}</span></a>
       <div class="rail-fly"><p class="rail-flyh">${g}</p>${items.map(([p, l]) => `<a href="#/${p}" ${active === p ? 'class="on" aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</div></div>`).join('');
   const asOf = data ? `<div class="ctx-asof${past ? ' past' : ''}" title="${past ? 'Reading the past: every figure is as it stood on this day' : 'Every figure is read as of this day'}"><span>As of</span><input type="date" name="asof" data-asof value="${ui.asOf}" aria-label="As-of date">
@@ -416,7 +426,6 @@ function onboardingView() {
 // Company setup: a guided onboarding in seven steps, each saved as you go. The certificate of
 // incorporation text can be pasted to fill in the name, state, classes, authorized shares and par.
 const COUNTRIES = ['United States', 'Canada', 'United Kingdom', 'Singapore', 'India', 'Cayman Islands', 'British Virgin Islands', 'Other'];
-const CURRENCIES = ['USD', 'CAD', 'GBP', 'EUR', 'SGD', 'INR'];
 const ENTITY_TYPES = ['C Corp', 'S Corp', 'LLC', 'Public benefit corporation', 'Private limited company', 'Other'];
 const setupUi = { parsed: null, text: '' };
 function companySetup(step) {
@@ -613,7 +622,8 @@ function journeyChart(pts) {
   const W = 1180, H = 210, P = 36, n = pts.length, bw = 12;
   const maxV = Math.max(1, ...pts.map(p => Math.max(p.post, p.raised)));
   const x = (i) => P + (i + 0.5) * (W - 2 * P) / n, y = (v) => H - P - (v / maxV) * (H - 2 * P);
-  const short = (v) => v >= 1e9 ? '$' + (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + (v / 1e3).toFixed(0) + 'K' : '$' + Math.round(v);
+  const short = (v) => displayPrefix() + (v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M'
+    : v >= 1e3 ? (v / 1e3).toFixed(0) + 'K' : String(Math.round(v)));
   return `<svg class="journey" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Post-money valuation and money raised after each financing" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif" font-size="11">
   <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" style="stroke:var(--vz-grid)"/>
   ${pts.map((p, i) => `<rect class="bar" x="${x(i) - bw / 2}" y="${y(p.post)}" width="${bw}" height="${H - P - y(p.post)}" rx="1" style="fill:var(--vz-pref-1)"><title>${esc(p.label)} ${p.date}: post-money ${short(p.post)}</title></rect>
@@ -1589,7 +1599,7 @@ function safemodel() {
       <label>Pre-money valuation<input name="preMoney" type="number" value="${sm.terms.preMoney}"></label>
       <label>Post-money option pool %<input name="targetPoolPct" type="number" step="0.01" value="${sm.terms.targetPoolPct}"></label>
     </form>
-    <div class="kpis tight">${kpi('Post-money valuation', money(r.postMoney, 2))}${kpi('Price per share', '$' + r.price.toFixed(4))}${kpi('SAFE / note %', pct(r.safes.reduce((a, s) => a + s.shares, 0) / r.post))}${kpi('New investors %', pct(r.newShares / r.post))}</div>
+    <div class="kpis tight">${kpi('Post-money valuation', money(r.postMoney, 2))}${kpi('Price per share', displayPrefix() + r.price.toFixed(4))}${kpi('SAFE / note %', pct(r.safes.reduce((a, s) => a + s.shares, 0) / r.post))}${kpi('New investors %', pct(r.newShares / r.post))}</div>
   </section></div>
   <nav class="tabs" aria-label="Results">${[['explore', 'Explore'], ['stakeholders', 'Stakeholder breakdown'], ['classes', 'Share class breakdown']].map(([k, l]) => `<a href="#" data-act="sm-tab" data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>
   ${tab === 'explore' ? `<section class="card">

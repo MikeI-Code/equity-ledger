@@ -24,6 +24,8 @@ const status = (t, now) => t.revokedAt ? 'revoked' : t.expiresAt && t.expiresAt 
 const pub = (t, now, email = '') => ({ id: t.id, name: t.name, scope: t.scope, hint: t.hint, createdAt: t.createdAt, expiresAt: t.expiresAt || null, lastUsedAt: t.lastUsedAt || null, revokedAt: t.revokedAt || null, status: status(t, now), userId: t.userId, email });
 
 // ---------- tokens (managed by a signed-in member) ----------
+// API keys (apiKeys.js) share the table and are never listed, counted or revoked here
+const assistantTokens = async (store, companyId) => (await store.listMcpTokens(companyId)).filter(t => t.kind !== 'api');
 export async function createToken(store, auth, companyId, { name, scope, expiresInDays }, now = Date.now()) {
   const m = await requireRole(store, auth.user.id, companyId, ROLES);
   name = cleanName(name); scope = String(scope || 'read');
@@ -36,7 +38,7 @@ export async function createToken(store, auth, companyId, { name, scope, expires
     if (!Number.isFinite(d) || d < 1 || d > 365) throw bad('Expiry must be between 1 and 365 days, or left empty for no expiry.');
     expiresAt = now + Math.round(d * DAY);
   }
-  const mine = (await store.listMcpTokens(companyId)).filter(t => t.userId === auth.user.id && status(t, now) === 'active');
+  const mine = (await assistantTokens(store, companyId)).filter(t => t.userId === auth.user.id && status(t, now) === 'active');
   if (mine.length >= MAX_TOKENS_PER_USER) throw bad(`You already have ${MAX_TOKENS_PER_USER} active tokens for this company. Revoke one first.`);
   const token = TOKEN_PREFIX + randomToken(32);
   const rec = { key: sha256(token), id: newId('mt'), companyId, userId: auth.user.id, name, scope, hint: token.slice(0, TOKEN_PREFIX.length + 4) + '…', createdAt: now, expiresAt, lastUsedAt: null, revokedAt: null };
@@ -48,12 +50,12 @@ export async function createToken(store, auth, companyId, { name, scope, expires
 export async function listTokens(store, auth, companyId, now = Date.now()) {
   const m = await requireRole(store, auth.user.id, companyId, ROLES);
   const emails = new Map((await store.listMembers(companyId)).map(x => [x.userId, x.email]));
-  const all = (await store.listMcpTokens(companyId)).filter(t => WRITE.includes(m.role) || t.userId === auth.user.id);
+  const all = (await assistantTokens(store, companyId)).filter(t => WRITE.includes(m.role) || t.userId === auth.user.id);
   return { tokens: all.map(t => pub(t, now, emails.get(t.userId) || '')).reverse(), role: m.role };
 }
 export async function revokeToken(store, auth, companyId, tokenId, now = Date.now()) {
   const m = await requireRole(store, auth.user.id, companyId, ROLES);
-  const t = (await store.listMcpTokens(companyId)).find(x => x.id === tokenId);
+  const t = (await assistantTokens(store, companyId)).find(x => x.id === tokenId);
   if (!t || (t.userId !== auth.user.id && !WRITE.includes(m.role))) throw new AccountError(404, 'not_found', 'Token not found.');
   if (!t.revokedAt) { await store.putMcpToken({ ...t, revokedAt: now }); await audit(store, { companyId, userId: auth.user.id, action: 'mcp.token_revoked', detail: { tokenId: t.id, name: t.name } }, now); }
   return { ok: true };
@@ -71,6 +73,8 @@ export async function authenticateToken(store, bearer, now = Date.now()) {
   const user = await store.getUser(t.userId);
   const m = user && await store.getMembership(t.userId, t.companyId);
   if (!m || !(await store.getCompany(t.companyId))) return { ok: false, reason: 'no_longer_member', token: t };
+  // the tools read the whole company, so a token made before the move to a custom role stops working
+  if (!ROLES.includes(m.role)) return { ok: false, reason: 'role_has_no_assistant_access', token: t };
   if (!t.lastUsedAt || now - t.lastUsedAt > 60000) { t.lastUsedAt = now; await store.putMcpToken(t); }
   return { ok: true, token: t, user, role: m.role, canDraft: t.scope === 'draft' && WRITE.includes(m.role) };
 }

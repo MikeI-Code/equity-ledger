@@ -9,7 +9,7 @@
 import { verifyWebhook, seenBefore, forgetSeen, noteWebhook, lastWebhookSeen } from './webhook.js';
 import { originCsrfOk, readCookie } from './accounts.js';
 import { createAccountStore } from './accounts/store.js';
-import { getAuth, validId } from './accounts/service.js';
+import { getAuth, validId, ROLES } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
 import { createSigningStore, signingServerMode } from './signing/store.js';
 import * as sg from './signing/service.js';
@@ -155,6 +155,8 @@ async function getCtx(env, opts) {
 async function authorize(ctx, auth, companyId, write) {
   const m = validId(companyId) ? await ctx.accounts.getMembership(auth.user.id, companyId) : null;
   if (!m) throw new HttpError(403, 'forbidden', 'You are not a member of this company.');
+  // envelopes name their signers, so custom roles have no signing routes
+  if (!ROLES.includes(m.role)) throw new HttpError(403, 'forbidden', 'Your role does not include signatures.');
   if (write && !['owner', 'admin'].includes(m.role)) throw new HttpError(403, 'forbidden', 'You have view-only access to this company.');
   return m;
 }
@@ -164,7 +166,7 @@ async function authorizeEnvelope(ctx, auth, id, write) {
   const row = await ctx.signing.getEnvelope(id);
   if (!row) throw new HttpError(404, 'not_found', 'No such envelope.');
   const m = validId(row.companyId) ? await ctx.accounts.getMembership(auth.user.id, row.companyId) : null;
-  if (!m) throw new HttpError(404, 'not_found', 'No such envelope.');
+  if (!m || !ROLES.includes(m.role)) throw new HttpError(404, 'not_found', 'No such envelope.');
   if (write && !['owner', 'admin'].includes(m.role)) throw new HttpError(403, 'forbidden', 'You have view-only access to this company.');
   return row;
 }

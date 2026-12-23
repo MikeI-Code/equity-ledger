@@ -1,6 +1,7 @@
 // Core equity methods: everything is derived from an append-only ledger of transactions.
 // Pure functions only (no DOM), so they can be tested on their own.
 
+import { replayTenderBuyback } from './tenderReplay.js';
 import { normalizeOcrText } from './ocrText.js';
 import { effectiveLedger, mergedName } from './corrections.js';
 import { keptNumbers, certPrefix, withPrefix, numberedFrom, UNNUMBERED } from './certNumbers.js';
@@ -479,6 +480,12 @@ export function deriveState(data, asOf = todayLocal(), opts = {}) {
       case 'repurchase': {
         // The company buys back unvested restricted shares, by default at the price the holder paid.
         const c = certs.find(x => x.id === e.certId && x.status === 'outstanding');
+        if (e.tenderId) { // a tender offer buys vested shares (tenderReplay.js)
+          const unvested = c?.restricted ? c.shares - restrictedVested(c, e.date, cocs) : 0;
+          const rest = (left) => ({ label: nextCert(clsById[c.classId], e.id + '_r'), restricted: scaled(c, e.shares, true) });
+          note(e, 'repurchase_over', replayTenderBuyback(e, { cert: c, unvested, certs, repurchases, remainder: rest }));
+          break;
+        }
         if (!c || !c.restricted) { note(e, 'repurchase_over', e.shares || 1); break; }
         // a termination recorded with the repurchase (e.terminationReason) counts for acceleration; a qualifying
         // double-trigger departure with no CoC yet cannot be repurchased until the pre-CoC period has passed

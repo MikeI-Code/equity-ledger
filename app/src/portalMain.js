@@ -1,6 +1,8 @@
 // Holder portal page (portal.html). Imports no admin code and holds no company data: everything shown comes
 // from GET /api/portal/me for the signed-in holder. Read-only apart from: accept invite / set password,
 // two-step sign-in, "Sign here", and exercise requests.
+import { tendersHtml, sendElection } from './tenderPortal.js';
+import { displayPrefix, setDisplayCurrency } from './currency.js';
 import './style.css';
 import { dashboardHtml, securityHtml, backupCodesHtml, authHtml, uploadsHtml, roomsHtml } from './portalView.js';
 import { openEmbeddedDrawer } from './signing.js';
@@ -37,7 +39,7 @@ function showDashboard() {
   <header class="top"><div class="brand"><span class="logo"></span><span class="brand-name">Equity Ledger</span></div>
     <div class="company">${s ? `<span class="co-chip" title="${esc(s.company.name)}"><span class="co-avatar" aria-hidden="true">${esc(initials(s.company.name))}</span>${esc(s.company.name)}</span>` : ''}</div>
     <div class="ctx">${themeToggleHtml()}<span class="who-name">${esc(who)}</span><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><button type="button" class="btn ghost small" data-portal-act="logout">Sign out</button></div></header>${vizDefs()}
-  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : roomsHtml(view) + (view.guest ? '' : dashboardHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
+  <main class="content" id="main" tabindex="-1"><div class="head"><h1>${view.guest ? 'Documents' : s ? 'Your holdings in ' + esc(s.company.name) : 'Your holdings'}</h1></div>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${codes ? backupCodesHtml(codes) : ''}${view.mustSetUpTwoStep ? '' : roomsHtml(view) + (view.guest ? '' : dashboardHtml(view) + tendersHtml(view)) + uploadsHtml(view)}${securityHtml(view, setup)}</main>
   <footer class="foot">${view.guest ? 'You see only what you send and what the company shares with you.' : 'Your holdings are private to you.'} The company cannot see your password.</footer></div>`;
   afterRender(app, null);
   if (notice) toast(notice, 'info', 8000);
@@ -46,7 +48,7 @@ function showDashboard() {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // When two-step sign-in is required and there is only one kind to choose, go straight to its set-up card.
-async function fetchView() { view = await api('/me'); if (view.mustSetUpTwoStep && !view.twoStep.canEmail) setup ||= await api('/2fa/start', {}); }
+async function fetchView() { view = await api('/me'); setDisplayCurrency(view.snapshot?.company.currency); if (view.mustSetUpTwoStep && !view.twoStep.canEmail) setup ||= await api('/2fa/start', {}); }
 
 async function load() {
   try { await fetchView(); showDashboard(); }
@@ -96,6 +98,8 @@ document.addEventListener('submit', async (ev) => {
       try { await api('/login', { ...pendingLogin, code: d.code }); pendingLogin = null; await load(); } catch (e) { if (e.status === 429) pendingLogin = null; throw e; }
     } else if (kind === 'exercise') {
       await api('/requests', { grantId: f.dataset.grant, shares: Number(d.shares), note: d.note }); notice = 'Request sent. The company will review it.'; await refresh();
+    } else if (kind === 'tender') {
+      notice = await sendElection(api, f); await refresh();
     } else if (kind === 'upload') {
       const files = [...f.elements.files.files], btn = f.querySelector('button'), say = f.querySelector('[data-up-status]'); let sent = 0;
       f.querySelector('.error').textContent = ''; btn.disabled = true;
@@ -120,7 +124,7 @@ async function refresh() { try { await fetchView(); showDashboard(); } catch (e)
 document.addEventListener('input', (ev) => { // live cost while typing the number of units
   const f = ev.target.closest('[data-portal-form="exercise"]'); if (!f) return;
   const a = view?.snapshot?.awards.find(x => x.id === f.dataset.grant); const out = f.querySelector('[data-cost-for]');
-  if (a && out) out.textContent = '$' + ((Number(f.shares.value) || 0) * a.strike).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  if (a && out) out.textContent = displayPrefix() + ((Number(f.shares.value) || 0) * a.strike).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 });
 
 document.addEventListener('click', async (ev) => {
