@@ -121,7 +121,7 @@ assert(threw, 'malformed key refused');
 // ================= data versions, If-Match, conflicts =================
 r = await A.call('GET', `/companies/${acme}/data`);
 assert(r.status === 200 && r.body.data === null && r.body.version === 1 && r.headers.get('etag') === '"1"', 'new company has empty data at version 1');
-r = await A.call('PUT', `/companies/${acme}/data`, { data: { company: { name: 'Acme' }, ledger: [1] } }, { headers: { 'if-match': '"1"' } });
+r = await A.call('PUT', `/companies/${acme}/data`, { data: { company: { name: 'Acme' }, ledger: [] } }, { headers: { 'if-match': '"1"' } });
 assert(r.status === 200 && r.body.version === 2, 'PUT with If-Match 1 -> version 2');
 r = await A.call('PUT', `/companies/${acme}/data`, { data: { company: { name: 'Acme' }, ledger: [1, 2] } });
 assert(r.status === 428, 'PUT without If-Match refused');

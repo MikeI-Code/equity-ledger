@@ -1,0 +1,120 @@
+// The only code that overwrites a company's data. Three operations, each audited:
+//   putCompanyData     a normal save (owner or admin). It may only add to the ledger: ledgerCheck.js compares it with
+//                      what is stored, and the compare-and-set on the version it was checked against leaves no gap.
+//   restoreVersion     an owner puts an earlier version back. This is the one way history moves backwards.
+//   clearCompanyData   an owner empties the company (earlier versions stay restorable).
+import { requireRole, AccountError, audit, checkData } from './service.js';
+import { encryptJson, decryptJson } from './datakey.js';
+import { checkSave } from '../../../src/ledgerCheck.js';
+
+const WRITE = ['owner', 'admin'];
+const OWNER = ['owner'];
+
+/**
+ * The 422 answer for a save that breaks a ledger rule.
+ * @param {{code: string, message: string, entryId: string}[]} problems
+ * @returns {AccountError}
+ */
+export const refused = (problems) => new AccountError(422, 'ledger_rejected',
+  'Not saved. ' + problems.map((p) => p.message).join(' '), { problems });
+
+/**
+ * What the audit log keeps about a refused save: rule codes only, never company data.
+ * @param {{code: string}[]} problems
+ * @returns {{codes: string[], count: number}}
+ */
+export const refusalDetail = (problems) => (
+  { codes: [...new Set(problems.map((p) => p.code))], count: problems.length }
+);
+
+function expectedVersion(ifMatch) {
+  const expected = Number(ifMatch);
+  if (!Number.isInteger(expected) || expected < 1) {
+    throw new AccountError(428, 'precondition_required', 'Send If-Match with the version you edited.');
+  }
+  return expected;
+}
+
+const conflict = (current) => new AccountError(409, 'version_conflict',
+  'This company was changed elsewhere. Reload to get the latest version.',
+  { version: current?.version ?? null, updatedAt: current?.updatedAt ?? null });
+
+/** The stored record, which must still be at the version the caller edited. */
+async function currentRecord(store, companyId, expected) {
+  const record = await store.getData(companyId);
+  if (!record || record.version !== expected) throw conflict(record);
+  return record;
+}
+
+/** Compare-and-set, then the audit entry. */
+async function write({ store, keys, auth, companyId, now }, expected, data, action, detail = {}) {
+  const bytes = checkData(data);
+  const record = {
+    companyId, version: expected + 1, ...encryptJson(keys, companyId, data), updatedAt: now, updatedBy: auth.user.id,
+  };
+  if (!(await store.casData(companyId, expected, record))) throw conflict(await store.getData(companyId));
+  const entry = { companyId, userId: auth.user.id, action, detail: { version: record.version, bytes, ...detail } };
+  await audit(store, entry, now);
+  return { version: record.version, updatedAt: now };
+}
+
+/**
+ * Save the company's data over the version the caller edited.
+ * @param {object} store account store
+ * @param {object} keys data encryption keys
+ * @param {object} auth signed-in user and session
+ * @param {string} companyId
+ * @param {{data: object|null, ifMatch: number|string}} change
+ * @param {number} [now]
+ * @returns {Promise<{version: number, updatedAt: number}>}
+ */
+export async function putCompanyData(store, keys, auth, companyId, { data, ifMatch }, now = Date.now()) {
+  await requireRole(store, auth.user.id, companyId, WRITE);
+  const expected = expectedVersion(ifMatch);
+  checkData(data);
+  const record = await currentRecord(store, companyId, expected);
+  const problems = checkSave(decryptJson(keys, companyId, record), data);
+  if (problems.length) {
+    const detail = { version: expected, ...refusalDetail(problems) };
+    await audit(store, { companyId, userId: auth.user.id, action: 'data.refused', detail }, now);
+    throw refused(problems);
+  }
+  return write({ store, keys, auth, companyId, now }, expected, data, 'data.updated');
+}
+
+/**
+ * Put an earlier version back as the newest one. Owners only: it can take entries out of the ledger.
+ * @param {object} store account store
+ * @param {object} keys data encryption keys
+ * @param {object} auth signed-in user and session
+ * @param {string} companyId
+ * @param {number} version the version to bring back
+ * @param {number} [ifMatch] the current version, when the caller knows it
+ * @param {number} [now]
+ * @returns {Promise<{version: number, updatedAt: number}>}
+ */
+export async function restoreVersion(store, keys, auth, companyId, version, ifMatch, now = Date.now()) {
+  await requireRole(store, auth.user.id, companyId, OWNER);
+  const old = await store.getVersion(companyId, Number(version));
+  if (!old) throw new AccountError(404, 'not_found', 'That version is no longer kept.');
+  const current = await store.getData(companyId);
+  const expected = expectedVersion(ifMatch ?? current?.version);
+  const data = decryptJson(keys, companyId, old);
+  return write({ store, keys, auth, companyId, now }, expected, data, 'data.restored', { restored: Number(version) });
+}
+
+/**
+ * Empty the company. Owners only.
+ * @param {object} store account store
+ * @param {object} keys data encryption keys
+ * @param {object} auth signed-in user and session
+ * @param {string} companyId
+ * @param {number} ifMatch the current version
+ * @param {number} [now]
+ * @returns {Promise<{version: number, updatedAt: number}>}
+ */
+export async function clearCompanyData(store, keys, auth, companyId, ifMatch, now = Date.now()) {
+  await requireRole(store, auth.user.id, companyId, OWNER);
+  const expected = expectedVersion(ifMatch);
+  return write({ store, keys, auth, companyId, now }, expected, null, 'data.cleared');
+}

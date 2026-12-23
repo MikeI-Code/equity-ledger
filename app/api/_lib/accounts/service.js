@@ -10,6 +10,8 @@ import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify, 
 import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { encryptJson, decryptJson } from './datakey.js';
 import { ConflictError } from './store.js';
+import { checkNewCompany } from '../../../src/ledgerCheck.js';
+import { refused, refusalDetail } from './ledgerWrites.js';
 
 export class AccountError extends Error {
   constructor(status, code, message, extra) { super(message); this.status = status; this.code = code; if (extra) this.extra = extra; }
@@ -31,7 +33,7 @@ const validEmail = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length <= 25
 export const validId = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{4,64}$/.test(s);
 const checkPassword = (p) => { if (typeof p !== 'string' || p.length < MIN_PASSWORD) throw bad(`Use at least ${MIN_PASSWORD} characters for the password.`); if (p.length > 200) throw bad('That password is too long.'); };
 const cleanName = (s, max = 120) => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
-const audit = (store, a, now) => store.addAudit({ companyId: a.companyId || null, userId: a.userId || null, action: a.action, detail: a.detail || {}, at: now });
+export const audit = (store, a, now) => store.addAudit({ companyId: a.companyId || null, userId: a.userId || null, action: a.action, detail: a.detail || {}, at: now });
 const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name });
 
 // ---------- sign-up ----------
@@ -200,7 +202,7 @@ const WRITE = ['owner', 'admin'];
 
 export const listCompanies = async (store, auth) => ({ companies: (await store.listUserCompanies(auth.user.id)).map(c => ({ id: c.id, name: c.name, role: c.role, createdAt: c.createdAt })) });
 
-function checkData(value) {
+export function checkData(value) {
   if (value !== null && (typeof value !== 'object' || Array.isArray(value))) throw bad('Company data must be a JSON object.');
   const size = Buffer.byteLength(JSON.stringify(value ?? null));
   if (size > MAX_DATA_BYTES) throw new AccountError(413, 'payload_too_large', 'Company data is too large (5 MB limit).');
@@ -211,6 +213,11 @@ export async function createCompany(store, keys, auth, { name, data }, now = Dat
   if (!name) throw bad('Give the company a name.');
   if ((await store.listUserCompanies(auth.user.id)).length >= 200) throw bad('Too many companies on this account.');
   const bytes = checkData(data ?? null);
+  const problems = checkNewCompany(data ?? null);
+  if (problems.length) {
+    await audit(store, { userId: auth.user.id, action: 'data.refused', detail: refusalDetail(problems) }, now);
+    throw refused(problems);
+  }
   const id = newId('co');
   const enc = encryptJson(keys, id, data ?? null);
   await store.insertCompany({ id, name, createdAt: now, createdBy: auth.user.id }, { userId: auth.user.id, companyId: id, role: 'owner', createdAt: now },
@@ -241,31 +248,11 @@ export async function getCompanyData(store, keys, auth, companyId) {
   if (!rec) throw new AccountError(404, 'not_found', 'Company not found.');
   return { data: decryptJson(keys, companyId, rec), version: rec.version, updatedAt: rec.updatedAt, role: m.role };
 }
-// PUT with If-Match: expected version. Mismatch -> 409 with the server's current version (the client says "changed elsewhere").
-export async function putCompanyData(store, keys, auth, companyId, { data, ifMatch }, now = Date.now(), action = 'data.updated') {
-  await requireRole(store, auth.user.id, companyId, WRITE);
-  const expected = Number(ifMatch);
-  if (!Number.isInteger(expected) || expected < 1) throw new AccountError(428, 'precondition_required', 'Send If-Match with the version you edited.');
-  const bytes = checkData(data);
-  const rec = { companyId, version: expected + 1, ...encryptJson(keys, companyId, data), updatedAt: now, updatedBy: auth.user.id };
-  if (!(await store.casData(companyId, expected, rec))) {
-    const cur = await store.getData(companyId);
-    throw new AccountError(409, 'version_conflict', 'This company was changed elsewhere. Reload to get the latest version.', { version: cur?.version ?? null, updatedAt: cur?.updatedAt ?? null });
-  }
-  await audit(store, { companyId, userId: auth.user.id, action, detail: { version: rec.version, bytes } }, now);
-  return { version: rec.version, updatedAt: now };
-}
+// Every write of company data goes through ledgerWrites.js, which checks it inside the same compare-and-set.
+export { putCompanyData, restoreVersion, clearCompanyData } from './ledgerWrites.js';
 export async function listVersions(store, auth, companyId) {
   await requireRole(store, auth.user.id, companyId, WRITE);
   return { versions: await store.listVersions(companyId) };
-}
-export async function restoreVersion(store, keys, auth, companyId, version, ifMatch, now = Date.now()) {
-  await requireRole(store, auth.user.id, companyId, WRITE);
-  const old = await store.getVersion(companyId, Number(version));
-  if (!old) throw new AccountError(404, 'not_found', 'That version is no longer kept.');
-  const data = decryptJson(keys, companyId, old);
-  const cur = await store.getData(companyId);
-  return putCompanyData(store, keys, auth, companyId, { data, ifMatch: ifMatch ?? cur.version }, now, 'data.restored');
 }
 export async function listAudit(store, auth, companyId) {
   await requireRole(store, auth.user.id, companyId, WRITE);
