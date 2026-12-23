@@ -8,6 +8,7 @@ import {
   approvalOf, consentOfSet, consentStanding, passedConsents, setFingerprint, unapprovedOfSet,
 } from './approvals.js';
 import { forgetDraft, input, once, problemBox, record, refuse, select, text, formValues } from './formKit.js';
+import { sayWhenSaved } from './saveOutcome.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -120,7 +121,7 @@ function onSendToBoard(/** @type {PageContext} */ ctx, /** @type {HTMLElement} *
   set.consentId = consent.id;
   if (set.status !== 'issued') set.status = 'awaiting';
   touch(ctx, set);
-  ctx.toast('Sent to the board. Record each answer on the consent.');
+  void sayWhenSaved(ctx, 'Sent to the board. Record each answer on the consent.');
 }
 
 function onBoardApproved(/** @type {PageContext} */ ctx, /** @type {HTMLElement} */ control) {

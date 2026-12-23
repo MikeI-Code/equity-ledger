@@ -2,6 +2,10 @@
 // Shared pieces of the administrator forms: what was typed is kept while a form is refused or previewed, refusals are
 // shown beside the form, and a change the server turns down is taken back out of the open company.
 
+import { savedWords } from './saveOutcome.js';
+
+export { savedWords };
+
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
 /** @typedef {Record<string, string | string[]>} Values */
@@ -150,15 +154,6 @@ export function refuse(ctx, submission, key, problems) {
 
 /** Save states in which nothing gets written until the person does something about it. */
 const STUCK = ['conflict', 'error'];
-
-/**
- * What to say after a change: when the server could not be reached it is still only in this tab.
- * @param {PageContext} ctx
- * @param {string} done what to say when it is saved
- * @returns {string}
- */
-export const savedWords = (ctx, done) => (ctx.syncStatus().state === 'offline'
-  ? 'Not saved yet. The change is kept in this tab and will be retried.' : done);
 
 /**
  * Makes a change to the open company and saves it. When the save is turned down the change is taken back, so that

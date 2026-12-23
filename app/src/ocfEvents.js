@@ -3,6 +3,7 @@
 import { deriveState, todayLocal, addDays } from './model.js';
 import { effectiveLedger } from './corrections.js';
 import { mark } from './ocfMarkers.js';
+import { closingDate } from './exerciseWindow.js';
 
 /** @typedef {import('./types.js').CompanyData} CompanyData */
 /** @typedef {import('./types.js').ExerciseWindow} ExerciseWindow */
@@ -14,23 +15,35 @@ const OCF_REASONS = /** @type {const} */ ({
 });
 
 /**
- * Options that lapsed when an exercise window closed. OCF has no entry for a lapse, so it is written as the
- * cancellation it amounts to, dated the day after the window closed.
+ * Vested units that lapsed when an exercise window closed. Units a later sale sped up have a window of their own,
+ * so one award can lapse twice.
  * @param {CompanyData} data
  * @param {string} [asOf]
  * @returns {Record<string, unknown>[]}
  */
 export function lapseTransactions(data, asOf) {
-  return deriveState(data, asOf || todayLocal()).grants.flatMap((g) => {
+  const day = asOf || todayLocal();
+  const state = deriveState(data, day);
+  const lapsedOn = (/** @type {string} */ id, /** @type {string} */ date) => (
+    deriveState(data, date).grants.find((x) => x.id === id)?.windowLapsed || 0
+  );
+  return state.grants.flatMap((/** @type {Record<string, any>} */ g) => {
     if (!g.windowLapsed || !g.windowClosesOn) return [];
+    const lapse = (/** @type {string} */ id, /** @type {string} */ date, /** @type {number} */ units) => (units > 0 ? [{
+      object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id, date, security_id: 'sec_' + g.id,
+      quantity: String(units), reason_text: 'Exercise window closed: vested options lapsed',
+      comments: [mark('derived', { by: 'lapse' })],
+    }] : []);
+    const later = g.accelerated && g.accelDate > g.terminatedOn
+      ? closingDate(g, data.pools.find((p) => p.id === g.poolId),
+        { date: g.accelDate, reason: g.terminationReason, exercisableUntil: g.exercisableUntil }) : '';
     // counted in the shares of the day it lapsed, not of today: a later split is exported on its own
-    const date = addDays(g.windowClosesOn, 1);
-    const then = deriveState(data, date).grants.find((x) => x.id === g.id);
-    return [{
-      object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + g.id + '_lapse', date,
-      security_id: 'sec_' + g.id, quantity: String(then?.windowLapsed || g.windowLapsed),
-      reason_text: 'Exercise window closed: vested options lapsed', comments: [mark('derived', { by: 'lapse' })],
-    }];
+    const first = addDays(g.windowClosesOn, 1);
+    const second = later > g.windowClosesOn && later < day ? addDays(later, 1) : '';
+    return [
+      ...lapse(`tx_${g.id}_lapse`, first, lapsedOn(g.id, first)),
+      ...(second ? lapse(`tx_${g.id}_lapse_sale`, second, lapsedOn(g.id, second) - lapsedOn(g.id, later)) : []),
+    ];
   });
 }
 
@@ -90,18 +103,33 @@ export function departedGrants(data, events, e) {
 }
 
 /**
- * Units of a grant that ending service cancelled: the ledger read with and without the departure, so that splits,
- * results, early exercises, forfeits and acceleration are all counted.
+ * The day the ledger cancels what a departure ends. Usually the day of the departure. Under a double trigger the
+ * unvested units wait for a sale: they are settled on the day of the sale, or the day after the wait ends without one.
+ */
+function settledOn(/** @type {CompanyData} */ data, /** @type {Record<string, any>} */ e) {
+  const until = deriveState(data, e.date).grants.find((g) => g.id === e.grantId)?.pendingUntil;
+  if (!until) return String(e.date);
+  const sale = deriveState(data, until).changesOfControl.find((c) => c.date > e.date);
+  return sale ? sale.date : addDays(until, 1);
+}
+
+/**
+ * Units of a grant that ending service cancelled, and when: the ledger read with and without the departure, so that
+ * splits, results, early exercises, forfeits and acceleration are all counted.
  * @param {CompanyData} data
  * @param {Record<string, any>} e the terminate entry
- * @returns {number}
+ * @param {string} [asOf] what is still waiting on this day has not been cancelled
+ * @returns {{ date: string, units: number }} units is 0 when nothing was cancelled by then
  */
-export function cancelledByDeparture(data, e) {
+export function cancelledByDeparture(data, e, asOf) {
+  const date = settledOn(data, e);
+  // only a settlement put off by the wait can be still to come; other departures are written as recorded
+  if (date > e.date && date > (asOf || todayLocal())) return { date, units: 0 };
   const ledger = /** @type {Record<string, any>[]} */ (effectiveLedger(data));
   const at = (/** @type {Record<string, any>[]} */ entries) => deriveState(
-    { ...data, ledger: /** @type {any} */ (entries) }, e.date,
+    { ...data, ledger: /** @type {any} */ (entries) }, date,
   ).grants.find((g) => g.id === e.grantId)?.cancelled || 0;
-  return at(ledger) - at(ledger.filter((x) => x.id !== e.id));
+  return { date, units: at(ledger) - at(ledger.filter((x) => x.id !== e.id)) };
 }
 
 /**
@@ -110,16 +138,17 @@ export function cancelledByDeparture(data, e) {
  * @param {CompanyData} data
  * @param {Record<string, any>} e the repurchase entry
  * @param {string | undefined} grantId the option the shares were bought from
+ * @param {string} [asOf]
  * @returns {Record<string, unknown>[]}
  */
-export function sourceCancellations(data, e, grantId) {
+export function sourceCancellations(data, e, grantId, asOf) {
   if (!e.terminated || !grantId) return [];
-  const gone = cancelledByDeparture(data, { id: e.id, date: e.date, grantId });
-  if (!(gone > 0)) return [];
+  const gone = cancelledByDeparture(data, { id: e.id, date: e.date, grantId }, asOf);
+  if (!(gone.units > 0)) return [];
   return [{
-    object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: `tx_${e.id}_${grantId}`, date: e.date,
-    security_id: 'sec_' + grantId, quantity: String(gone), reason_text: 'Service ended: unvested options cancelled',
-    comments: [mark('derived', { by: 'departure' })],
+    object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: `tx_${e.id}_${grantId}`, date: gone.date,
+    security_id: 'sec_' + grantId, quantity: String(gone.units),
+    reason_text: 'Service ended: unvested options cancelled', comments: [mark('derived', { by: 'departure' })],
   }];
 }
 

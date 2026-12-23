@@ -39,14 +39,19 @@ const editable = (/** @type {Entry} */ entry, /** @type {Data | undefined} */ da
 const fixable = (/** @type {Entry} */ entry) => !['correction', 'holder_merge'].includes(entry.type);
 
 /**
- * A marker for the ledger list: whether an entry has been voided or replaced.
+ * The markers of the ledger list: whether an entry has been voided or replaced. The corrections are read once for the
+ * whole list, not once for each of its rows.
  * @param {Data} data
- * @param {Entry} entry
- * @returns {string} HTML
+ * @returns {(entry: Entry) => string} HTML for one entry
  */
-export function correctionTag(data, entry) {
-  if (isVoided(data, entry.id)) return ' <span class="tag bad">Voided</span>';
-  return activeCorrections(data.ledger).has(entry.id) ? ' <span class="tag info">Corrected</span>' : '';
+export function correctionMarks(data) {
+  const inForce = activeCorrections(data.ledger);
+  return (entry) => {
+    const change = inForce.get(entry.id);
+    if (!change) return '';
+    return change.action === 'void' ? ' <span class="tag bad">Voided</span>'
+      : ' <span class="tag info">Corrected</span>';
+  };
 }
 
 /**

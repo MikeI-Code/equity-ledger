@@ -155,4 +155,41 @@ const before = (await saved()).version;
 store.saveData(email, start);
 assert(store.syncStatus().state === 'readonly' && (await saved()).version === before, 'a viewer saves nothing');
 
+// a first company that could not be created is still unsaved: closing the tab asks, and signing out refuses
+/** @type {(() => unknown)[]} */
+const held = [];
+jar.cookie = '';
+globalThis.window = /** @type {any} */ ({
+  addEventListener: (/** @type {string} */ type, /** @type {any} */ listener) => {
+    if (type === 'beforeunload') held.push(listener);
+  },
+});
+await store.initStore();
+jar.cookie = '';
+const third = await call(jar, '/api/account/signup', {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ name: 'Cy', email: 'cy@example.test', password: 'password-12345' }),
+});
+assert(third.status < 300, 'a third account');
+await store.signOut({ discard: true });
+await store.signUp({ name: 'Di', email: 'di@example.test', password: 'password-12345' });
+const reach = globalThis.fetch;
+globalThis.fetch = /** @type {any} */ ((/** @type {string} */ url, /** @type {any} */ init) => (
+  String(url).endsWith('/companies') && init?.method === 'POST' ? Promise.reject(new TypeError('offline'))
+    : reach(url, init)
+));
+store.saveData('di@example.test', start);
+for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r));
+let asked = false;
+const closing = /** @type {any} */ (held[0]);
+closing?.({ preventDefault: () => { asked = true; } });
+assert(store.syncStatus().state === 'offline' && asked, 'a company that was not created holds the tab open');
+let refusal = '';
+try {
+  await store.signOut();
+} catch (e) {
+  refusal = String(/** @type {any} */ (e).code);
+}
+assert(refusal === 'unsaved', 'signing out asks first');
+
 process.exit(failed ? 1 : 0);

@@ -8,6 +8,8 @@ import { previewEntries } from './ledgerCheck.js';
 import {
   input, select, checkbox, problemBox, forgetDraft, formValues, text, list, refuse, commitEntries,
 } from './formKit.js';
+import { publishHolders } from './publishHolders.js';
+import { savedWords } from './saveOutcome.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -169,7 +171,14 @@ async function onSettle(/** @type {HTMLElement} */ button) {
     } else {
       const refused = await commitEntries(ctx, fresh.made.entries);
       message = refused.join(' ');
-      if (!refused.length) preview = null;
+      if (!refused.length) {
+        preview = null;
+        // the buyer is left out by publishHolders unless they have a portal page
+        const concerned = [...fresh.made.rows.map((r) => String(r.holderId)), ...(offer.buyer ? [offer.buyer] : [])];
+        if (!await publishHolders(ctx, concerned)) {
+          message = `${savedWords(ctx, '')} Holder pages are not updated: publish them from Holder portal once saved.`;
+        }
+      }
     }
   } catch (e) {
     message = 'Not recorded: ' + /** @type {Error} */ (e).message;

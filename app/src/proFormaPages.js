@@ -4,6 +4,7 @@ import { uid } from './model.js';
 import { toCsv } from './valuation.js';
 import { proForma, proFormaChoices, proFormaRows } from './proForma.js';
 import { formValues, list, text } from './formKit.js';
+import { sayWhenSaved } from './saveOutcome.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -163,7 +164,7 @@ function saveTerms(/** @type {PageContext} */ ctx, /** @type {Submission} */ { f
   });
   ctx.save();
   ctx.render();
-  ctx.toast('Saved.');
+  void sayWhenSaved(ctx, 'Saved.');
   return false;
 }
 

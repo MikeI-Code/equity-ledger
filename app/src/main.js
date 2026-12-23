@@ -41,7 +41,7 @@ import { mergedName, lastUndoable, effectiveLedger } from './corrections.js';
 import { importCompanyFile } from './companyImport.js';
 import { signed } from './attribution.js';
 import { withPrefix } from './certNumbers.js';
-import { installCorrections, undoLast, correctionTag, correctionDetail, correctionPanel } from './correctionsUi.js';
+import { installCorrections, undoLast, correctionMarks, correctionDetail, correctionPanel } from './correctionsUi.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
 import { splitHtml, installPane, showPaneDrawer, isNarrow } from './pane.js';
@@ -57,13 +57,15 @@ import { createRegistry, liveContext, settleSubmit } from './registry.js';
 import { appFeatures } from './features.js';
 import { grantCard } from './grantPages.js';
 import { personCard, RELATIONSHIPS } from './personPages.js';
-import { tagList, tagPanel } from './tagPages.js';
+import { tagLists, tagPanel } from './tagPages.js';
+import { unlessUnsaved } from './leaving.js';
 import { personDetails } from './awardViews.js';
 import { awardForms, awardLinks, exerciseForm } from './awardPages.js';
 import { consentSetup } from './governancePages.js';
 import { draftBoardCard } from './approvalPages.js';
 import { withApproval } from './approvals.js';
 import { comp } from './compliancePages.js';
+import { confirmSaved, savedWords, sayWhenSaved as confirmed } from './saveOutcome.js';
 
 const app = document.getElementById('app');
 installUi();
@@ -1002,7 +1004,7 @@ app.addEventListener('click', async (ev) => {
   if (b.dataset.wait === 'cancel') {
     const reason = await promptDialog(`Cancel the promise to ${who}?`, { text: 'It stays in the history as cancelled. Check what the agreement says before you do this.', label: 'Reason (optional)', confirmLabel: 'Cancel the promise', cancelLabel: 'Keep it', danger: true });
     if (reason === null) return;
-    raw.cancelledOn = today(); raw.cancelReason = reason.trim(); save(); render(); toast('Promise cancelled.'); return;
+    raw.cancelledOn = today(); raw.cancelReason = reason.trim(); save(); render(); await sayWhenSaved('Promise cancelled.'); return;
   }
   if (p.status === 'waiting' && !await confirmDialog(`${who} is still in the waiting period`, { text: `It ends on ${p.eligibleOn}. Prepare the equity now anyway?`, confirmLabel: 'Prepare anyway' })) return;
   const f = fmvAt(data, today()), opt = p.form !== 'shares';
@@ -1010,7 +1012,7 @@ app.addEventListener('click', async (ev) => {
   if (price === null) return;
   if (!(+price > 0)) return toast('Enter a price above zero.', 'error');
   const set = promiseDraft(data, raw, { id: uid('draft'), price: +price });
-  drafts().push(set); raw.draftId = set.id; save(); go('draft/' + set.id); toast('Draft set created. Approve it, then issue it to the ledger.');
+  drafts().push(set); raw.draftId = set.id; save(); go('draft/' + set.id); void sayWhenSaved('Draft set created. Approve it, then issue it to the ledger.');
 });
 function draftSet(id) {
   const s = drafts().find(x => x.id === id); if (!s) return '<p>Draft set not found. <a href="#/issue">Back to Issue equity</a></p>';
@@ -1129,8 +1131,9 @@ function certVesting(c) {
 }
 function certTable(certs) {
   if (!certs.length) return '<p class="muted">None.</p>';
+  const issued = new Set(effectiveLedger(data).filter(e => e.type === 'issue').map(e => e.id));
   return `<div class="scroll"><table><thead><tr><th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Cost</th><th>Issued</th><th>Source</th><th>Vesting</th><th></th></tr></thead><tbody>
-  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(multiplyMoney(c.shares, c.price), 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && effectiveLedger(data).some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
+  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(multiplyMoney(c.shares, c.price), 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && issued.has(c.id) ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function certificates() {
@@ -1268,7 +1271,7 @@ function manage() {
     body = `<form class="row searchbar" data-form="secsearch"><input type="hidden" name="tab" value="${esc(tab)}"><input name="q" type="search" placeholder="Filter by holder, ID, type or status" value="${esc(text)}" aria-label="Filter securities"><button class="btn">Filter</button>${text ? `<a class="btn ghost" href="${href(tab)}">Clear</a>` : ''}
       <details class="pop"><summary class="btn">Columns (${cols.length} of ${SEC_COLUMNS.length})</summary><div class="pop-body">${SEC_COLUMNS.map(([k, l]) => `<label class="check"><input type="checkbox" data-seccol="${k}" ${chosen.has(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}<button type="button" class="btn ghost small" data-act="sec-cols-reset">Reset columns</button></div></details></form>
     <section class="card scroll"><table><thead><tr>${cols.map(([k, l]) => `<th class="${SEC_NUM.includes(k) ? 'r' : ''}">${esc(l)}</th>`).join('')}<th>Actions</th></tr></thead><tbody>
-    ${list.map(r => `<tr>${cols.map(([k]) => `<td class="${SEC_NUM.includes(k) ? 'r' : ''}">${secCell(k, r)}</td>`).join('')}<td>${r.actions.map(a => `<button class="btn small ${a.key === 'cancelcert' || a.key === 'forfeit' ? 'danger' : ''}" data-act="${r.kind === 'cert' && ['transfer', 'cancelcert'].includes(a.key) ? a.key : 'sec-' + a.key}" data-id="${esc(r.id)}">${esc(a.label)}</button>`).join(' ')}${awardLinks(context, r)}</td></tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="muted">No securities match.</td></tr>`}</tbody></table></section>
+    ${list.map(r => `<tr>${cols.map(([k]) => `<td class="${SEC_NUM.includes(k) ? 'r' : ''}">${secCell(k, r)}</td>`).join('')}<td>${r.actions.map(a => `<button class="btn small ${a.key === 'cancelcert' || a.key === 'forfeit' ? 'danger' : ''}" data-act="${r.kind === 'cert' && ['transfer', 'cancelcert'].includes(a.key) ? a.key : 'sec-' + a.key}" data-id="${esc(r.id)}">${esc(a.label)}</button>`).join(' ')}${awardLinks(context, r, st)}</td></tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="muted">No securities match.</td></tr>`}</tbody></table></section>
     <p class="muted">Transfer and cancel work on share certificates. Repurchase buys back unvested restricted shares. Exercise and settle turn awards into shares (SARs pay out the gain). Cancel / give up returns awards to the plan. Every action is added to the <a href="#/ledger">ledger</a>; nothing is overwritten.</p>`;
   }
   return `<div class="head"><h1>Manage equity</h1>${asOfBar()}</div>
@@ -1431,7 +1434,8 @@ function txDetail(t) {
   }
 }
 function ledgerTable(list, { select = false } = {}) {
-  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}${correctionTag(data, t)}${tagList(data, t)}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  const marks = correctionMarks(data), tagsOf = tagLists(data);
+  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}${marks(t)}${tagsOf(t)}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function ledger() {
   const list = [...data.ledger].sort((a, b) => b.date.localeCompare(a.date));
@@ -1749,7 +1753,7 @@ function rightsView() {
 
 // The valuation workbench lives in valuationUi.js; this gives it the page's helpers.
 function valCtx() {
-  return { data, user, asOf: ui.asOf, today, asOfBar, save, render: () => render(), toast, sure, openModal: (o) => openModal({ root: app, ...o }), closeOverlays, showHtml, downloadBytes };
+  return { data, user, asOf: ui.asOf, today, asOfBar, save, render: () => render(), flush: storeFlush, syncStatus, toast, sure, openModal: (o) => openModal({ root: app, ...o }), closeOverlays, showHtml, downloadBytes };
 }
 function valuation() { return valuationPage(valCtx()); }
 function downloadBytes(name, bytes, type) {
@@ -1840,8 +1844,9 @@ for (const type of /** @type {const} */ (['click', 'change', 'input'])) app.addE
 app.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   ev.preventDefault();
-  handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded, current: () => data, by: user.email }).then(r => {
-    if (r?.message) { if (location.hash.startsWith('#/documents')) toast(r.message); else ui.portalMsg = r.message; } if (r?.changed) save(); if (r?.documents) uploads.key = null;
+  handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded, current: () => data, by: user.email, save }).then(async r => {
+    if (r?.changed) { save(); if (!await confirmSaved({ flush: storeFlush, syncStatus })) r.message = `${r.message} ${savedWords({ syncStatus }, '')}`; }
+    if (r?.message) { if (location.hash.startsWith('#/documents')) toast(r.message); else ui.portalMsg = r.message; } if (r?.documents) uploads.key = null;
     if (r?.reload) return reloadPortal(); render();
   }).catch(e => { ui.portalMsg = e.message; render(); });
 });
@@ -1863,6 +1868,10 @@ function pollSignatures() { // browser-only mode; server mode has the live loop 
   refreshSignatures(data).then(r => { if (r.updated.length) { save(); render(); } }).catch(() => {});
 }
 if (!signPoll) signPoll = setInterval(pollSignatures, 60000);
+async function leaveAccount() {
+  if (!await unlessUnsaved((how) => Promise.resolve(signOut(how)))) return;
+  stopSync(); forgetTyped(); resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render();
+}
 app.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act;
@@ -1870,7 +1879,7 @@ app.addEventListener('click', async (ev) => {
   if (act.startsWith('val-') && await handleValuationAct(act, b, valCtx())) return;
   const featureAction = features.action(act);
   if (featureAction) return featureAction(b, ev);
-  if (act === 'signout') { stopSync(); Promise.resolve(signOut()).finally(() => { forgetTyped(); resetAccountUi(); resetDealRooms(); portalLoaded = null; data = null; go('login'); render(); }); }
+  if (act === 'signout') void leaveAccount();
   else if (act === 'menu') { const side = document.getElementById('side'); const open = side?.classList.toggle('open'); app.querySelector('.menu')?.setAttribute('aria-expanded', String(!!open)); if (open) side.querySelector('a.on, a')?.focus(); }
   else if (act === 'dash-custom') { const hidden = new Set(data.dashboard?.hidden || []); openDrawer({ title: 'Customize the overview', root: app, sticky: true, html: `<p class="muted">Choose what the overview shows. Changes apply straight away and are saved with the company.</p><div class="stack">${DASH_WIDGETS.map(([k, l]) => `<label class="check"><input type="checkbox" data-dashw="${k}" ${hidden.has(k) ? '' : 'checked'}> ${l}</label>`).join('')}</div>` }); }
   else if (act === 'sample') { data = signed(sampleCompany(), user.email, new Date().toISOString()); save(); go('dashboard'); render(); }
@@ -1935,7 +1944,7 @@ app.addEventListener('click', async (ev) => {
     else { const d = (data.documents || []).find(x => x.id === id); const t = d && TEMPLATES.find(x => x.id === d.templateId); if (!t) return; html = renderTemplate(data, t, d.values); title = d.title; parties = { party: d.values?.party }; }
     b.disabled = true; b.textContent = 'Sending…';
     sendForSignature(data, { kind: k, docId: doc, recordId: id, html, title, parties, delivery: b.dataset.delivery || 'email' })
-      .then((r) => { applySignuDoc(data, r.envelope); /* a live update may have re-read data while sending */ save(); render(); toast(`Sent "${title}" for signature.`); if (serverMode()) requestRefresh(); })
+      .then((r) => { applySignuDoc(data, r.envelope); /* a live update may have re-read data while sending */ save(); render(); void sayWhenSaved(`Sent "${title}" for signature.`, { already: 'The document was sent.' }); if (serverMode()) requestRefresh(); })
       .catch(e => { ui.esignMsg = 'Not sent: ' + e.message; render(); toast('Not sent: ' + e.message, 'error'); });
   }
   else if (act === 'pkt-doc' || act === 'esign-copy' || act === 'pkt-step' || act === 'pkt-sendall' || act === 'pkt-void') {
@@ -2212,7 +2221,7 @@ app.addEventListener('submit', async (ev) => {
       const list = data.promised || (data.promised = []), i = list.findIndex(x => x.id === f.dataset.id);
       if (f.dataset.id && (i < 0 || !['waiting', 'ready'].includes(promisedEquity(data, today())[i].status))) return alert('This promise can no longer be edited.');
       if (i >= 0) { const { id, created, by, every, acceleration, accelPct, importedFrom } = list[i]; list[i] = { id, created, by, ...p, every: every || 1, ...(acceleration ? { acceleration, accelPct } : {}), ...(importedFrom ? { importedFrom } : {}) }; } else list.push({ id: uid('prm'), created: new Date().toISOString(), by: user.email, ...p });
-      save(); toast(i >= 0 ? 'Saved.' : 'Added to equity in waiting.'); if (i >= 0) { go('waiting'); return; } break;
+      save(); void sayWhenSaved(i >= 0 ? 'Saved.' : 'Added to equity in waiting.'); if (i >= 0) { go('waiting'); return; } break;
     }
     case 'dr-new': {
       const s = { id: uid('draft'), name: d.name.trim(), kind: d.kind === 'shares' ? 'shares' : 'options', status: 'draft', rows: [], created: new Date().toISOString(), updated: new Date().toISOString() };
@@ -2250,11 +2259,13 @@ app.addEventListener('submit', async (ev) => {
     case 'transfer': addTx({ type: 'transfer', date: d.date, certId: f.dataset.id, toHolderId: d.toHolderId, shares: +d.shares }); break;
     default: return;
   }
-  formSaved(kind);
+  await formSaved(kind);
 });
-function formSaved(kind) {
+// every message that a change was made goes through here: it is said only once the server has the change
+const sayWhenSaved = (done, how) => confirmed({ flush: storeFlush, syncStatus, toast }, done, how);
+async function formSaved(kind) {
   render();
-  if (!QUIET_FORMS.has(kind)) toast(SAVED[kind] || features.savedText(kind) || 'Saved.');
+  if (!QUIET_FORMS.has(kind)) await sayWhenSaved(SAVED[kind] || features.savedText(kind) || 'Saved.');
 }
 
 function transferDialog(certId) {
@@ -2314,7 +2325,7 @@ function pkgCtx() {
   const cur = serverMode() ? currentCompany() : null;
   return {
     data, user, role: serverMode() ? currentRole() : 'owner', serverMode: serverMode(), companyId: cur?.id, root: app, asOfBar,
-    save, render: () => render(), toast, sure, openModal: (o) => openModal({ root: app, ...o }), openDrawer: (o) => openDrawer({ root: app, ...o }), closeOverlays, downloadBytes,
+    save, render: () => render(), flush: storeFlush, syncStatus, toast, sure, openModal: (o) => openModal({ root: app, ...o }), openDrawer: (o) => openDrawer({ root: app, ...o }), closeOverlays, downloadBytes,
     catalogCtx: pkgCatalogCtx, ensureUploads, uploadsLoading: () => uploads.list === null && !uploads.error, printPage: openPackagePage,
     api: cur ? { list: (pid) => pkgShareList(cur.id, pid), create: (b) => pkgShareCreate(cur.id, b), file: (sid, bytes) => pkgShareFile(cur.id, sid, bytes), revoke: (sid) => pkgShareRevoke(cur.id, sid) } : null,
   };
@@ -2380,7 +2391,9 @@ function startOcfImport(pending = null) {
   if (!user || !data) return;
   openOcfImport({
     data, user, canWrite: storeCanWrite(), serverMode: serverMode(),
-    newCompany: async (name, co) => { await storeCreateCompany(name, co); forgetTyped(); resetAccountUi(); portalLoaded = null; ui.expanded.clear(); go('dashboard'); render(); },
+    newCompany: async (name, co) => {
+      if (!await unlessUnsaved((how) => storeCreateCompany(name, co, how))) throw new Error('No company was created.');
+      forgetTyped(); resetAccountUi(); portalLoaded = null; ui.expanded.clear(); go('dashboard'); render(); },
     merge: async (draft, meta) => {
       applyDraftToData(data, draft, meta, { by: user.email, format: meta.format });
       save(); render();

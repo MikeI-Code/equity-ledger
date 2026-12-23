@@ -6,7 +6,7 @@ import { grantNoticeDoc } from './docs.js';
 import { sendForSignature } from './signing.js';
 import { makeDocument, templateForPurpose, templatesInUse } from './wordDocs.js';
 import { wordStore } from './wordStore.js';
-import { portalCall, publishSnapshots } from './portalAdmin.js';
+import { portalCall } from './portalAdmin.js';
 import { NOTICE_TYPES } from './offerTerms.js';
 import {
   answerEntry, extensionProblem, isRecorded, isWaiting, offerEntry, offerOverview, problemsWith,
@@ -15,6 +15,9 @@ import {
   commitEntries, forgetDraft, formValues, input, isBusy, list, once, problemBox, refuse, savedWords, select, text,
 } from './formKit.js';
 import { isInvited } from './portalHolderIds.js';
+import { signedOfferHtml } from './offerPortalView.js';
+import { publishHolders } from './publishHolders.js';
+import { confirmSaved } from './saveOutcome.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -30,6 +33,7 @@ const STATUS = /** @type {Record<string, [string, string]>} */ ({
  * @property {'none' | 'loading' | 'ready' | 'error'} state
  * @property {boolean} signing
  * @property {Row[]} answers
+ * @property {Row[]} [accepted] acceptances with the terms as stored
  * @property {string} message
  */
 
@@ -50,7 +54,9 @@ async function load(/** @type {PageContext} */ ctx) {
   try {
     const out = /** @type {Row} */ (await portalCall('/admin/offers'));
     if (asked !== opened) return undefined;
-    server = { state: 'ready', signing: !!out.signing, answers: out.answers || [], message: '' };
+    server = {
+      state: 'ready', signing: !!out.signing, answers: out.answers || [], accepted: out.accepted || [], message: '',
+    };
   } catch (e) {
     if (asked !== opened) return undefined;
     server = { state: 'error', signing: false, answers: [], message: /** @type {Error} */ (e).message };
@@ -82,6 +88,13 @@ function answersCard(/** @type {PageContext} */ ctx) {
     <div class="row"><button type="button" class="btn primary" data-act="offers-record">Record
     ${server.answers.length} answer${server.answers.length === 1 ? '' : 's'}</button></div>
     ${problemBox('offers-record')}</section>`;
+}
+
+function acceptedCard(/** @type {PageContext} */ ctx) {
+  if (!server.accepted?.length) return '';
+  return `<section class="card scroll"><h2>Accepted in the portal</h2>${server.accepted.map((a) => (
+    `<div class="request"><p>${ctx.esc(a.holderName)} · ${ctx.esc(a.grantLabel)}</p>${signedOfferHtml(a.signed)}</div>`
+  )).join('')}</section>`;
 }
 
 const answeredIds = () => new Set(server.answers.map((a) => a.grantId));
@@ -160,18 +173,8 @@ function offersView(/** @type {PageContext} */ ctx) {
   return `<div class="head"><h1>Offers &amp; approvals</h1>
     <button type="button" class="btn small" data-act="offers-refresh">Refresh</button></div>
     <p class="muted">${ctx.num(open)} offer${open === 1 ? '' : 's'} waiting for an answer.</p>${serverNote(ctx)}
-    ${answersCard(ctx)}${offersCard(ctx, offers)}${offerForm(ctx, offerable)}${approvalsCard(ctx, unapproved)}`;
-}
-
-/** Publishes the holders concerned, so their page matches. The entry is already saved, so a failure only says so. */
-async function publish(/** @type {PageContext} */ ctx, /** @type {string[]} */ holderIds) {
-  const invited = holderIds.filter((id) => isInvited(ctx.data, id));
-  if (!invited.length) return;
-  try {
-    await publishSnapshots(ctx.data, ctx.today(), [...new Set(invited)]);
-  } catch (e) {
-    ctx.toast(`Saved, but not published to the portal: ${/** @type {Error} */ (e).message}`, 'error');
-  }
+    ${answersCard(ctx)}${offersCard(ctx, offers)}${offerForm(ctx, offerable)}${
+  approvalsCard(ctx, unapproved)}${acceptedCard(ctx)}`;
 }
 
 /** Tells the holders. Says so plainly when nothing on the server sends messages. */
@@ -200,18 +203,23 @@ async function companyNotice(/** @type {PageContext} */ ctx, /** @type {string} 
   return made;
 }
 
-/** Sends the grant notice for the holder to sign in the portal. Returns the envelope id. */
-async function sendNotice(/** @type {PageContext} */ ctx, /** @type {string} */ grantId) {
+/** The grant notice of an award, made before anything is recorded so that a template problem stops the offer. */
+async function noticeFor(/** @type {PageContext} */ ctx, /** @type {string} */ grantId) {
   const state = deriveState(ctx.data, ctx.today());
   const g = state.grants.find((x) => x.id === grantId);
   if (!g) throw new Error('That award is no longer on the ledger.');
   const plan = ctx.data.pools.find((p) => p.id === g.poolId)?.name;
   const own = await companyNotice(ctx, g.id);
   const html = own?.html || grantNoticeDoc(ctx.data, g, vestingSchedule(g, state.changesOfControl), plan);
-  const sent = await sendForSignature(ctx.data, {
+  return {
     kind: 'grant', docId: g.id, recordId: g.id, html, title: own?.title || `Grant notice ${g.label}`,
-    parties: { party: g.holderId }, delivery: 'embedded',
-  });
+    parties: { party: g.holderId }, delivery: /** @type {const} */ ('embedded'),
+  };
+}
+
+/** Sends a grant notice for the holder to sign in the portal. Returns the envelope id. */
+async function sendNotice(/** @type {PageContext} */ ctx, /** @type {Row} */ notice) {
+  const sent = await sendForSignature(ctx.data, /** @type {any} */ (notice));
   return String(sent.envelope.id);
 }
 
@@ -228,22 +236,59 @@ async function offerAward(/** @type {PageContext} */ ctx, /** @type {Submission}
     text: `It counts as accepted now. Once offered, it is cancelled if it is not accepted by ${expiresOn}.`,
   })) return false;
   const templates = templatesInUse(ctx.data);
-  let envelopeId = '';
+  let notice = null;
   if (noticeNeeded(award)) {
     try {
-      envelopeId = await sendNotice(ctx, grantId);
+      notice = await noticeFor(ctx, grantId);
     } catch (e) {
       const why = /** @type {Error} */ (e).message;
-      return refuse(ctx, submission, 'offer-new', [`Not offered. The grant notice was not sent: ${why}`]);
+      return refuse(ctx, submission, 'offer-new', [`Not offered. The grant notice could not be made: ${why}`]);
     }
   }
-  const problems = await commitEntries(ctx, [{ ...first, templates, ...(envelopeId ? { envelopeId } : {}) }]);
-  if (problems.length) return refuse(ctx, submission, 'offer-new', problems);
+  // the versions the notice was made from are recorded with the offer, so the holder is shown the same wording
+  const offered = { ...first, templates };
+  const problems = await commitEntries(ctx, [offered]);
+  if (problems.length) {
+    const next = `use "${notice ? 'Send notice to sign' : 'Send reminder'}" on this page.`;
+    return refuse(ctx, submission, 'offer-new', notRecorded(ctx, problems, next));
+  }
   forgetDraft('offer-new');
-  await publish(ctx, [award.holderId]);
-  const told = await notify(ctx, [grantId], false);
+  const told = await announce(ctx, offered, award.holderId, notice);
   ctx.render();
-  return ctx.toast(`${savedWords(ctx, 'Offered.')} ${told}`);
+  return ctx.toast(told);
+}
+
+/** What is left to say and do when an offer is in this tab only. */
+const heldBack = (/** @type {PageContext} */ ctx, /** @type {string} */ next) => (
+  `${savedWords(ctx, '')} Nothing was sent to holders. Once it is saved, ${next}`
+);
+
+/** Why a save was turned down; after a conflict the offer may still be kept, and nobody has been told of it. */
+const notRecorded = (/** @type {PageContext} */ ctx, /** @type {string[]} */ problems, /** @type {string} */ next) => (
+  ctx.syncStatus().state === 'conflict'
+    ? [...problems, `Nothing was sent to holders. Once it is saved, ${next}`] : problems
+);
+
+/** After an offer is recorded: the notice to sign, the holder's page and the message, each only once it is saved. */
+async function announce(/** @type {PageContext} */ ctx, /** @type {Row} */ offered, /** @type {string} */ holderId,
+  /** @type {Row | null} */ notice) {
+  const again = `use "${notice ? 'Send notice to sign' : 'Send reminder'}" on this page.`;
+  if (!await confirmSaved(ctx)) return heldBack(ctx, again);
+  if (notice) {
+    let envelopeId;
+    try {
+      envelopeId = await sendNotice(ctx, notice);
+    } catch (e) {
+      return `Offered, but the grant notice was not sent: ${/** @type {Error} */ (e).message} To try again, ${again}`;
+    }
+    const entry = offerEntry(ctx.user.email, ctx.today(), {
+      grantId: offered.grantId, expiresOn: offered.expiresOn, envelopeId, templates: offered.templates,
+    });
+    const problems = await commitEntries(ctx, [entry]);
+    if (problems.length) return `The grant notice was sent but not recorded: ${problems.join(' ')}`;
+  }
+  if (!await publishHolders(ctx, [holderId])) return heldBack(ctx, again);
+  return `Offered. ${await notify(ctx, [offered.grantId], false)}`;
 }
 
 function saveOffer(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
@@ -268,12 +313,15 @@ async function extend(/** @type {PageContext} */ ctx, /** @type {Submission} */ 
   if (problems.length) return refuse(ctx, submission, 'offer-bulk', problems);
   const entries = chosen.map((o) => offerEntry(ctx.user.email, ctx.today(), { grantId: o.id, expiresOn: date }));
   const refused = await commitEntries(ctx, entries);
-  if (refused.length) return refuse(ctx, submission, 'offer-bulk', refused);
+  if (refused.length) {
+    return refuse(ctx, submission, 'offer-bulk', notRecorded(ctx, refused, 'use "Send reminder" on this page.'));
+  }
   forgetDraft('offer-bulk');
-  await publish(ctx, chosen.map((o) => o.holderId));
-  const told = await notify(ctx, chosen.map((o) => o.id), false);
+  const told = await publishHolders(ctx, chosen.map((o) => o.holderId))
+    ? `Extended ${chosen.length} to ${date}. ${await notify(ctx, chosen.map((o) => o.id), false)}`
+    : heldBack(ctx, 'use "Send reminder" on this page.');
   ctx.render();
-  return ctx.toast(`${savedWords(ctx, `Extended ${chosen.length} to ${date}.`)} ${told}`);
+  return ctx.toast(told);
 }
 
 function saveBulk(/** @type {PageContext} */ ctx, /** @type {Submission} */ submission) {
@@ -309,11 +357,12 @@ async function recordAnswers(/** @type {PageContext} */ ctx) {
     if (why.length) problems.push(`${answer.grantLabel}, ${answer.holderName}: ${why.join(' ')}`);
     else holders.push(answer.holderId);
   }
-  await publish(ctx, holders);
+  const published = await publishHolders(ctx, holders);
   // the server marks an answer recorded once it finds the entry in the saved records
   await load(ctx);
   if (problems.length) ctx.alert(problems.join('\n'));
-  else ctx.toast(savedWords(ctx, `Recorded ${holders.length} answer${holders.length === 1 ? '' : 's'}.`));
+  else if (published) ctx.toast(`Recorded ${holders.length} answer${holders.length === 1 ? '' : 's'}.`);
+  else ctx.toast(savedWords(ctx, ''), 'error');
   ctx.render();
 }
 
@@ -340,14 +389,14 @@ async function resendNotice(/** @type {PageContext} */ ctx, /** @type {string} *
   if (!offer || !isWaiting(offer)) return;
   try {
     const templates = templatesInUse(ctx.data);
-    const envelopeId = await sendNotice(ctx, grantId);
+    const envelopeId = await sendNotice(ctx, await noticeFor(ctx, grantId));
     const entry = offerEntry(ctx.user.email, ctx.today(),
       { grantId, expiresOn: offer.expiresOn, envelopeId, templates });
     const problems = await commitEntries(ctx, [entry]);
     if (problems.length) return ctx.alert(problems.join('\n'));
-    await publish(ctx, [offer.holderId]);
+    const published = await publishHolders(ctx, [offer.holderId]);
     ctx.render();
-    ctx.toast(savedWords(ctx, 'Grant notice sent.'));
+    ctx.toast(published ? 'Grant notice sent.' : `The grant notice was sent. ${savedWords(ctx, '')}`);
   } catch (e) {
     ctx.toast(`Not sent: ${/** @type {Error} */ (e).message}`, 'error');
   }

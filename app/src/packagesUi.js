@@ -6,6 +6,7 @@ import { DATA_ROOM_PRESET } from './model.js';
 import * as P from './packages.js';
 import { buildCatalog, resolveItems } from './packageSources.js';
 import { ICON } from './ui.js';
+import { sayWhenSaved } from './saveOutcome.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const day = (v) => (v ? String(v).slice(0, 10) : '');
@@ -205,7 +206,7 @@ export async function handlePackagesAct(act, el, ctx) {
     else if (act === 'pkg-select-shown') { readForm(ctx); for (const e of P.filterEntries(buildCatalog(ctx.catalogCtx(true)).entries, pk.filters)) pk.sel.add(e.ref); ctx.render(); }
     else if (act === 'pkg-clear') { readForm(ctx); pk.sel = new Set(); ctx.render(); }
     else if (act === 'pkg-filter-clear') { readForm(ctx); pk.filters = {}; ctx.render(); }
-    else if (act === 'pkg-save') { const p = saveFromForm(ctx); ctx.save(); pk.editing = null; pk.form = blankForm(); pk.sel = new Set(); ctx.toast(`Saved "${p.name}".`, 'ok'); ctx.render(); }
+    else if (act === 'pkg-save') { const p = saveFromForm(ctx); ctx.save(); pk.editing = null; pk.form = blankForm(); pk.sel = new Set(); ctx.render(); await sayWhenSaved(ctx, `Saved "${p.name}".`, { kind: 'ok' }); }
     else if (act === 'pkg-download') { const p = saveFromForm(ctx); await download(ctx, p, el); }
     else if (act === 'pkg-redownload') { const p = find(el.dataset.id); if (p) await download(ctx, p, el); }
     else if (act === 'pkg-edit') { const p = find(el.dataset.id); if (p) { loadRecord(p); ctx.render(); ctx.root.querySelector('[data-form="pkg"]')?.scrollIntoView({ block: 'center' }); } }
@@ -223,7 +224,7 @@ export async function handlePackagesAct(act, el, ctx) {
       await ctx.api.revoke(el.dataset.share);
       const s = (p.shares || []).find(x => x.id === el.dataset.share); if (s) s.revokedAt = new Date().toISOString();
       P.logEvent(ctx.data, p.id, actorOf(ctx), 'share_revoked', { shareId: el.dataset.share });
-      ctx.save(); ctx.toast('Link revoked.', 'ok'); ctx.closeOverlays(); ctx.render(); await openDetails(ctx, p);
+      ctx.save(); await sayWhenSaved(ctx, 'Link revoked.', { kind: 'ok', already: 'The link no longer works.' }); ctx.closeOverlays(); ctx.render(); await openDetails(ctx, p);
     }
     else if (act === 'pkg-copy') { try { await navigator.clipboard.writeText(el.dataset.link); ctx.toast('Link copied.', 'ok'); } catch { ctx.root.querySelector('[data-pkglink]')?.select(); ctx.toast('Select the link and copy it.', 'info'); } }
     else return false;

@@ -10,6 +10,7 @@ import { inBatches } from './holderPublish.js';
 import { confirmDialog, promptDialog } from './ui.js';
 import { saveBlob } from './docStore.js';
 import { previewEntries } from './ledgerCheck.js';
+import { requireSaved } from './saveOutcome.js';
 
 const API = () => (globalThis.EQUITY_PORTAL_API || '/api/portal');
 const TOKEN_KEY = 'el_portal_admin_token';
@@ -39,6 +40,7 @@ export const portalCall = (path, body) => (body === undefined ? call(path) : pos
 // ---------- server calls ----------
 // Publish holder snapshots. Default: everyone who has been invited. -> {published}
 export async function publishSnapshots(data, asOf = today(), holderIds) {
+  await requireSaved('Nothing was published');
   const snapshots = snapshotsForPublish(data, asOf, { holderIds });
   let published = 0;
   for (const batch of inBatches(snapshots)) published += (await post('/publish', { snapshots: batch })).published;
@@ -54,6 +56,7 @@ export async function inviteHolder(data, holderId, asOf = today()) {
   const st = deriveState(data, asOf);
   const access = accessStatus(data, st, s);
   if (access.code === 'none') throw new Error(`${s.name} holds nothing yet, so there is nothing to show them.`);
+  await requireSaved('Nobody was invited');
   const inv = await post('/invites', { holderId, email: s.email, name: s.name });
   await post('/publish', { snapshots: [{ holderId, snapshot: holderSnapshot(data, holderId, asOf) }] });
   s.invitedOn = today(); s.portalInvited = true;
@@ -175,7 +178,7 @@ export function portalAdminHtml(data, loaded = {}, { asOf = today() } = {}) {
 
 // One handler for every data-portal-act button and the token form. -> {message, changed, link?, reload}
 // `changed` means `data` was modified: save it. `reload` means re-run loadPortalAdmin() and re-render.
-export async function handlePortalAction(data, el, { asOf = today(), loaded, current = () => data, by } = {}) {
+export async function handlePortalAction(data, el, { asOf = today(), loaded, current = () => data, by, save = () => {} } = {}) {
   const act = el.dataset.portalAct, id = el.dataset.id;
   try {
     if (act === 'refresh') return { message: '', changed: false, reload: true };
@@ -216,6 +219,7 @@ export async function handlePortalAction(data, el, { asOf = today(), loaded, cur
       if (act === 'decline') { const note = await promptDialog('Decline this request?', { label: 'Reason (the holder will see it)', confirmLabel: 'Decline', danger: true }); if (note === null) return { message: '', changed: false }; await declineRequest(req, note); return { message: 'Declined.', changed: false, reload: true }; }
       if (!await confirmDialog(`Approve ${num(req.shares)} units of ${req.grantLabel} for ${req.holderName}?`, { text: 'This records the exercise on the ledger.', confirmLabel: 'Approve and record' })) return { message: '', changed: false };
       await approveRequest(current(), req, { current, by });
+      save(); // the holder's page shows only what the server holds, so the entry is sent before it is published
       try { await publishSnapshots(current(), asOf, [req.holderId]); } catch { /* the numbers update on the next publish */ }
       return { message: 'Approved and recorded on the ledger.', changed: true, reload: true };
     }

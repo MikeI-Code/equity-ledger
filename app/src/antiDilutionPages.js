@@ -9,6 +9,7 @@ import { roundPrice } from './money.js';
 import {
   forgetDrafts, formValues, input, once, problemBox, record, refuse, select, text,
 } from './formKit.js';
+import { sayWhenSaved } from './saveOutcome.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -116,7 +117,7 @@ function saveTerms(ctx, submission) {
   }
   ctx.save();
   ctx.render();
-  ctx.toast('Terms saved.');
+  void sayWhenSaved(ctx, 'Terms saved.');
   return false;
 }
 

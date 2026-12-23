@@ -3,6 +3,7 @@
 // save, and only then have the server mark the request completed. Every step may be repeated after a failure.
 import { portalCall } from './portalAdmin.js';
 import { commitEntries } from './formKit.js';
+import { confirmSaved, savedWords } from './saveOutcome.js';
 import { isRecorded } from './offerRows.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
@@ -42,12 +43,14 @@ export async function recordRequest(ctx, id, payment) {
   if (openCompany() !== company) {
     return ['Another company is open now. Open the company of this request and record it there.'];
   }
-  if (isRecorded(ctx.data, out.entry.id)) {
-    await ctx.flush();
-  } else {
+  if (!isRecorded(ctx.data, out.entry.id)) {
     const entry = { ...out.entry, recorded: new Date().toISOString(), by: ctx.user.email };
     const problems = await commitEntries(ctx, [entry]);
     if (problems.length) return problems;
+  }
+  if (!await confirmSaved(ctx)) {
+    return [`${savedWords(ctx, '')} The request is not marked completed and the holder's page is not updated. Once the `
+      + 'entry is saved, record it again to finish.'];
   }
   try {
     await requestStep(id, 'complete');

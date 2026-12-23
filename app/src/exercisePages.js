@@ -1,7 +1,7 @@
 // @ts-check
 // Exercises and cash-outs: what holders asked for, approval, payment, recording the shares or the payout, and the
 // company's settings for all of it. The app records payments; it never moves money.
-import { portalCall, publishSnapshots } from './portalAdmin.js';
+import { portalCall } from './portalAdmin.js';
 import { recordRequest, requestStep } from './exerciseFlow.js';
 import { CASH_OUT_TYPES, election83bDue, exerciseSettings } from './exerciseTerms.js';
 import { multiplyMoney } from './money.js';
@@ -10,7 +10,8 @@ import {
   checkbox, commit, draftOf, forgetDraft, forgetDrafts, formValues, input, isBusy, list, once, problemBox, refuse,
   savedWords, text,
 } from './formKit.js';
-import { isInvited } from './portalHolderIds.js';
+import { signedExerciseHtml } from './exercisePortalView.js';
+import { publishHolders } from './publishHolders.js';
 
 /** @typedef {import('./pageContext.js').PageContext} PageContext */
 /** @typedef {import('./registry.js').Submission} Submission */
@@ -137,7 +138,7 @@ function actions(/** @type {PageContext} */ ctx, /** @type {Row} */ r) {
 function requestRow(/** @type {PageContext} */ ctx, /** @type {Row} */ r) {
   const [tag, words] = STATUS[r.status] || ['', r.status];
   return `<tr><td>${ctx.esc(r.holderName)}<div class="muted">${ctx.esc(r.grantLabel)}</div></td>
-    <td>${asked(ctx, r)}<div class="muted">${details(ctx, r)}</div></td>
+    <td>${asked(ctx, r)}<div class="muted">${details(ctx, r)}</div>${signedExerciseHtml(r.signed)}</td>
     <td><span class="tag ${tag}">${words}</span></td><td>${actions(ctx, r)}</td></tr>`;
 }
 
@@ -257,16 +258,6 @@ function submitSettings(/** @type {PageContext} */ ctx, /** @type {Submission} *
 }
 
 // ---------- actions ----------
-/** Publishes the holder's page after a change, when they are invited. */
-async function publish(/** @type {PageContext} */ ctx, /** @type {string} */ holderId) {
-  if (!isInvited(ctx.data, holderId)) return;
-  try {
-    await publishSnapshots(ctx.data, ctx.today(), [holderId]);
-  } catch (e) {
-    ctx.toast(`Saved, but not published to the portal: ${/** @type {Error} */ (e).message}`, 'error');
-  }
-}
-
 /** Runs one step, shows why it failed beside the request, and reads the list again. */
 async function step(/** @type {PageContext} */ ctx, /** @type {Submission | null} */ submission,
   /** @type {string} */ key, /** @type {() => Promise<string[] | void>} */ run, /** @type {string} */ done) {
@@ -316,8 +307,8 @@ function submitRecord(/** @type {PageContext} */ ctx, /** @type {Submission} */ 
     if (!await ctx.sure(question, { text: `This is written to the ledger, dated ${receivedOn}.${early}` })) return;
     const done = isCashOut(r) ? 'Payout recorded.' : 'Shares issued.';
     const ok = await step(ctx, submission, key,
-      () => recordRequest(ctx, id, { receivedOn, reference: text(values, 'reference') }), savedWords(ctx, done));
-    if (ok) await publish(ctx, r.holderId);
+      () => recordRequest(ctx, id, { receivedOn, reference: text(values, 'reference') }), done);
+    if (ok) await publishHolders(ctx, [r.holderId]);
   });
   return false;
 }

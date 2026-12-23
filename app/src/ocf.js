@@ -129,9 +129,9 @@ export function toOCF(data, { asOf } = {}) {
         for (const one of departedGrants(data, events, e)) {
           const g = events.find(x => x.type === 'grant' && x.id === one.grantId);
           if (!g) continue;
-          const unvested = cancelledByDeparture(data, one);
+          const gone = cancelledByDeparture(data, one, asOf);
           const id = e.grantId ? 'tx_' + e.id : `tx_${e.id}_${g.id}`;
-          if (unvested > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id, date: e.date, security_id: SEC_ID(g.id), quantity: num(unvested), reason_text: 'Service ended: unvested options cancelled', comments: [mark('derived', { by: 'departure' })] });
+          if (gone.units > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id, date: gone.date, security_id: SEC_ID(g.id), quantity: num(gone.units), reason_text: 'Service ended: unvested options cancelled', comments: [mark('derived', { by: 'departure' })] });
         }
         break;
       }
@@ -147,7 +147,7 @@ export function toOCF(data, { asOf } = {}) {
         break;
       }
       case 'repurchase': {
-        tx.push(...sourceCancellations(data, e, certById[e.certId]?.earlyFrom));
+        tx.push(...sourceCancellations(data, e, certById[e.certId]?.earlyFrom, asOf));
         tx.push(...repurchaseTransactions(e, { certs: certById, repurchases: st.repurchases, offers: data.tenderOffers }, currency));
         break;
       }

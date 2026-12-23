@@ -71,13 +71,34 @@ function answerHtml(/** @type {Row} */ offer) {
 }
 
 /**
+ * The terms and documents a holder accepted, as stored with the answer.
+ * @param {Row | null | undefined} signed
+ * @returns {string} empty when no terms were kept
+ */
+export function signedOfferHtml(signed) {
+  const t = signed?.terms;
+  if (!t) return '';
+  return `<details class="signed-copy"><summary>View what was signed</summary><p class="muted">Accepted by ${
+    esc(signed.name)} on ${esc(String(signed.at || '').slice(0, 10))}.</p>${
+    termsHtml({ ...t, schedule: t.schedule || [], conditions: t.conditions || [] })}${
+    companyDocumentsHtml(t.documents)}</details>`;
+}
+
+function acceptancesHtml(/** @type {Row[]} */ list) {
+  if (!list.length) return '';
+  return `<section class="card scroll"><h2>Offers you accepted</h2>${list.map((a) => (
+    `<div class="request"><p><b>${esc(a.grantLabel)}</b></p>${signedOfferHtml(a.signed)}</div>`)).join('')}</section>`;
+}
+
+/**
  * @param {Row} view what /me returned
- * @returns {string} HTML, empty when nothing is offered
+ * @returns {string} HTML, empty when nothing is offered or was accepted
  */
 export function offersHtml(view) {
-  return (view.offers || []).map((/** @type {Row} */ o) => `<section class="card scroll">
+  const open = (view.offers || []).map((/** @type {Row} */ o) => `<section class="card scroll">
     <h2>Award offered to you: ${esc(o.terms.grantNumber)}</h2>
     <p class="muted">${o.acceptBy ? `Accept by ${esc(o.acceptBy)}. After that the offer closes. ` : ''}This is not tax
     or legal advice. Ask your own adviser if you are unsure.</p>
     ${termsHtml(o.terms)}${companyDocumentsHtml(o.terms.documents)}${answerHtml(o)}</section>`).join('');
+  return open + acceptancesHtml(view.acceptances || []);
 }

@@ -5,6 +5,7 @@ import { deriveState, fmvAt, fmvExpiry, uid } from './model.js';
 import * as V from './valuation.js';
 import { valuationReportHtml } from './valuationReport.js';
 import { zipStore } from './zipWrite.js';
+import { sayWhenSaved } from './saveOutcome.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n, d = 0) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -360,7 +361,7 @@ export async function handleValuationAct(act, el, ctx) {
   const find = (id) => (ctx.data.valuationRuns || []).find(r => r.id === id);
   if (act === 'val-scn-add') { vs.inputs.pwerm.scenarios.push({ name: 'New scenario', probability: 0, years: 3, exitValue: 50000000, type: 'ma' }); compute(ctx); ctx.render(); }
   else if (act === 'val-scn-del') { vs.inputs.pwerm.scenarios.splice(+el.dataset.i, 1); compute(ctx); ctx.render(); }
-  else if (act === 'val-save') { if (!vs.result) return true; const had = !!vs.savedId; saveCurrent(ctx); ctx.toast(had ? 'This run is already saved.' : 'Run saved.', 'info'); ctx.render(); }
+  else if (act === 'val-save') { if (!vs.result) return true; const had = !!vs.savedId; saveCurrent(ctx); await sayWhenSaved(ctx, had ? 'This run is already saved.' : 'Run saved.', { kind: 'info' }); ctx.render(); }
   else if (act === 'val-report') { const run = currentRun(ctx); if (run) ctx.showHtml(valuationReportHtml(ctx.data, run, { preparedOn: ctx.today() }), 'valuation-draft-report'); }
   else if (act === 'val-package') { const run = currentRun(ctx); if (run) downloadPackage(ctx, run); }
   else if (act === 'val-record') {
@@ -384,21 +385,21 @@ export function handleValuationForm(kind, d, f, ctx, err) {
     const run = (ctx.data.valuationRuns || []).find(r => r.id === f.dataset.run); if (!run) return err('That run is no longer saved.'), true;
     try { V.recordRunAsFmv(ctx.data, run, { type: d.type, value: d.value, date: d.date, appraiser: d.appraiser, reportDate: d.reportDate, note: d.note, id: uid('fmv'), by: ctx.user.email, recordedAt: new Date().toISOString() }); }
     catch (e) { err(e instanceof V.ValuationError ? e.message : 'Could not record the value.'); return true; }
-    ctx.save(); ctx.closeOverlays(); ctx.toast(`Recorded as: ${V.fmvTypeLabel(ctx.data.fmvs[ctx.data.fmvs.length - 1])}.`, 'info'); ctx.render(); return true;
+    ctx.save(); ctx.closeOverlays(); void sayWhenSaved(ctx, `Recorded as: ${V.fmvTypeLabel(ctx.data.fmvs[ctx.data.fmvs.length - 1])}.`, { kind: 'info' }); ctx.render(); return true;
   }
   if (kind === 'val-event') {
     try { V.recordValuationEvent(ctx.data, { type: d.type, date: d.date, note: d.note, id: uid('vev'), by: ctx.user.email, recordedAt: new Date().toISOString() }); }
     catch (e) { ctx.toast(e instanceof V.ValuationError ? e.message : 'Could not record the event.', 'error'); return true; }
-    ctx.save(); ctx.toast('Event recorded.', 'info'); ctx.render(); return true;
+    ctx.save(); void sayWhenSaved(ctx, 'Event recorded.', { kind: 'info' }); ctx.render(); return true;
   }
   if (kind === 'val-ipo') {
     try { V.setIpoSetting(ctx.data, { approaching: d.approaching === 'on', months: +d.months }); } catch (e) { ctx.toast(e.message, 'error'); return true; }
-    ctx.save(); ctx.toast('Saved.', 'info'); ctx.render(); return true;
+    ctx.save(); void sayWhenSaved(ctx, 'Saved.', { kind: 'info' }); ctx.render(); return true;
   }
   if (kind === 'val-package-info') {
     const s = ctx.data.valuationSettings || (ctx.data.valuationSettings = {});
     s.package = { forecastConfirmed: d.forecast === 'yes' ? true : d.forecast === 'no' ? false : null, optionsNext12Months: d.options12 === '' || d.options12 == null ? null : +d.options12, comparables: V.splitList(d.comparables), saleOrIpoTiming: String(d.timing || '').trim(), significantEvents: String(d.events || '').trim() === V.defaultSignificantEvents(ctx.data, ctx.asOf).trim() ? null : String(d.events || '') };
-    ctx.save(); ctx.toast(s.package.forecastConfirmed === null ? 'Saved. Answer the forecast question before preparing a package.' : 'Answers saved.', 'info'); ctx.render(); return true;
+    ctx.save(); void sayWhenSaved(ctx, s.package.forecastConfirmed === null ? 'Saved. Answer the forecast question before preparing a package.' : 'Answers saved.', { kind: 'info' }); ctx.render(); return true;
   }
   if (kind === 'val-revenue') {
     const s = ctx.data.valuationSettings || (ctx.data.valuationSettings = {}); (s.revenue || (s.revenue = [])).push({ date: d.date, amount: +d.amount }); s.revenue.sort((a, b) => a.date.localeCompare(b.date)); ctx.save(); ctx.render(); return true;

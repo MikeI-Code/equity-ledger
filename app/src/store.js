@@ -59,7 +59,7 @@ export async function initStore() {
     S.mode = 'server'; S.config = cfg;
   } catch { return (S.mode = 'local'); }
   try { await afterSignIn(); } catch (e) { if (e.status !== 401) setStatus('offline', e.message); S.user = null; }
-  window.addEventListener('beforeunload', (ev) => { if (S.dirty || S.inflight) { flush(); ev.preventDefault(); ev.returnValue = ''; } });
+  window.addEventListener('beforeunload', (ev) => { if (S.dirty || S.inflight || S.creating) { flush(); ev.preventDefault(); ev.returnValue = ''; } });
   window.addEventListener('online', () => { if (S.dirty) flush(); });
   return S.mode;
 }
@@ -71,7 +71,7 @@ async function afterSignIn() {
   const pick = S.companies.find(c => c.id === want) || S.companies[0];
   if (pick) await selectCompany(pick.id); else clearCompany();
 }
-function clearCompany() { S.companyId = null; S.role = null; S.json = null; S.base = null; S.version = 0; S.dirty = false; S.historyImport = false; globalThis.EQUITY_COMPANY_ID = undefined; }
+function clearCompany() { S.companyId = null; S.role = null; S.json = null; S.base = null; S.version = 0; S.dirty = false; S.conflict = null; S.historyImport = false; globalThis.EQUITY_COMPANY_ID = undefined; }
 export async function refreshCompanies() { S.companies = (await api('GET', '/companies')).companies; return S.companies; }
 export const companies = () => S.companies;
 export const currentCompany = () => S.companies.find(c => c.id === S.companyId) || null;
@@ -79,8 +79,12 @@ export const currentRole = () => S.role;
 // No company open yet counts as writable: the first save creates one (onboarding).
 export const canWrite = () => !serverMode() || !S.companyId || S.role === 'owner' || S.role === 'admin';
 
-export async function selectCompany(id) {
-  await saveBeforeLeaving();
+/**
+ * @param {string} id
+ * @param {{ discard?: boolean }} [how] discard: the person agreed to lose what is not saved
+ */
+export async function selectCompany(id, how) {
+  await saveBeforeLeaving(how);
   // a custom role never receives the company record, only the view the server builds for it (accessPages.js)
   const limited = S.companies.find(c => c.id === id)?.role === 'custom';
   const r = limited ? { role: 'custom', version: 0, data: null }
@@ -98,11 +102,13 @@ export async function reloadCompany() { S.dirty = false; S.conflict = null; retu
 /**
  * @param {string} name
  * @param {object | null} [data]
+ * @param {{ discard?: boolean }} [how]
  */
-export async function createCompany(name, data = null) {
+export async function createCompany(name, data = null, how = {}) {
+  await saveBeforeLeaving(how); // asked before anything is made on the server
   const r = await api('POST', '/companies', { name, data });
   await refreshCompanies();
-  await selectCompany(r.company.id);
+  await selectCompany(r.company.id, how);
   return r.company;
 }
 export async function renameCompany(id, name) { await api('PATCH', `/companies/${encodeURIComponent(id)}`, { name }); await refreshCompanies(); }
@@ -121,12 +127,13 @@ export const membersOf = (id) => api('GET', `/companies/${encodeURIComponent(id)
 export const inviteMember = (id, email, role) => api('POST', `/companies/${encodeURIComponent(id)}/invites`, { email, role });
 export const revokeInvite = (id, inviteId) => api('DELETE', `/companies/${encodeURIComponent(id)}/invites/${encodeURIComponent(inviteId)}`);
 export const changeRole = (id, userId, role) => api('PATCH', `/companies/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, { role });
-export async function removeMember(id, userId) {
+export async function removeMember(id, userId, how = {}) {
+  if (userId === S.user.id && id === S.companyId) await saveBeforeLeaving(how);
   await api('DELETE', `/companies/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`);
   if (userId === S.user.id) { if (id === S.companyId) clearCompany(); await refreshCompanies(); if (!S.companyId && S.companies[0]) await selectCompany(S.companies[0].id); }
 }
 export const versionsOf = (id) => api('GET', `/companies/${encodeURIComponent(id)}/versions`);
-export async function restoreVersion(id, version) { await saveBeforeLeaving(); await api('POST', `/companies/${encodeURIComponent(id)}/versions/${version}/restore`, {}); if (id === S.companyId) await reloadCompany(); }
+export async function restoreVersion(id, version, how) { await saveBeforeLeaving(how); await api('POST', `/companies/${encodeURIComponent(id)}/versions/${version}/restore`, {}); if (id === S.companyId) await reloadCompany(); }
 // AI assistant access (MCP): personal access tokens, and imports an assistant staged for review (see MCP.md)
 const co = (id) => `/companies/${encodeURIComponent(id)}`;
 export const mcpTokens = (id) => api('GET', `${co(id)}/mcp-tokens`);
@@ -201,7 +208,13 @@ export async function pkgShareFile(id, shareId, bytes) {
   return out;
 }
 export const inspectInvite = (token) => api('POST', '/invites/inspect', { token });
-export async function acceptInvite(token) { const r = await api('POST', '/invites/accept', { token }); await refreshCompanies(); await selectCompany(r.company.id); return r.company; }
+export async function acceptInvite(token, how = {}) {
+  await saveBeforeLeaving(how); // asked before the invitation is used up
+  const r = await api('POST', '/invites/accept', { token });
+  await refreshCompanies();
+  await selectCompany(r.company.id, how);
+  return r.company;
+}
 export const listSessions = () => api('GET', '/sessions');
 export const revokeSession = (id) => api('POST', `/sessions/${encodeURIComponent(id)}/revoke`, {});
 export const changePassword = (current, password) => api('POST', '/password', { current, password });
@@ -235,7 +248,7 @@ export async function flush({ force = false } = {}) {
       if (id !== S.companyId) return;
       if (e.status === 409) { S.conflict = { version: e.server?.version }; setStatus('conflict', 'This company was changed elsewhere (another tab, device or person). Reload to see the latest, or keep your version.'); }
       else if (e.status === 422) { refuse(e.server?.problems || [{ message: e.message }]); }
-      else if (e.status === 403) { S.dirty = false; setStatus('readonly', e.message); }
+      else if (e.status === 403) { await turnedAway(id, e.message); }
       else if (e.status === 401) { setStatus('error', 'You were signed out. Sign in again; unsaved changes in this tab will be lost.'); }
       else { S.retry = Math.min(S.retry + 1, 6); setStatus('offline', `Not saved: ${e.message} Retrying…`); schedule(2000 * 2 ** S.retry); }
     } finally { S.inflight = null; }
@@ -249,11 +262,32 @@ function refuse(problems) {
   const more = problems.length > 3 ? ` (${problems.length - 3} more)` : '';
   setStatus('refused', `Not saved. ${first}${more}`, { problems });
 }
-// Opening another company (or restoring) must not silently drop changes that were refused.
-async function saveBeforeLeaving() {
-  if (!S.dirty) return;
-  await flush();
-  if (S.dirty && S.status.state === 'refused') throw new Error('Fix or discard your unsaved changes first.');
+// The server will not take this person's changes. When their role no longer lets them write, what is stored is put
+// back, so that nothing stays on screen looking recorded. Otherwise the change is kept, and marked as not saved.
+async function turnedAway(id, message) {
+  const stored = await api('GET', `/companies/${encodeURIComponent(id)}/data`)
+    .catch((e) => (e.status === 403 || e.status === 404 ? { role: 'viewer' } : null));
+  if (id !== S.companyId) return;
+  if (!stored || stored.role === 'owner' || stored.role === 'admin') {
+    setStatus('error', `Not saved: ${message}`);
+    return;
+  }
+  if (stored.version !== undefined) {
+    S.version = stored.version;
+    S.base = stored.data == null ? null : JSON.stringify(stored.data);
+  }
+  S.role = stored.role;
+  S.json = S.base;
+  S.dirty = false;
+  setStatus('readonly', message, { restored: true });
+}
+// Opening another company, signing out and the like never drop changes that are not saved (offline, changed elsewhere,
+// refused) unless the person has said to.
+async function saveBeforeLeaving({ discard = false } = {}) {
+  if (discard) return;
+  // a change made while an earlier one was on its way is sent too
+  for (let tries = 0; S.dirty && tries < 3; tries += 1) await flush();
+  if (S.dirty) throw Object.assign(new Error(S.status.message || 'Your changes are not saved.'), { code: 'unsaved' });
 }
 /**
  * Put my unsaved changes on top of the version saved elsewhere, then save the result.
@@ -393,9 +427,11 @@ export function twoStepStatus(email) {
 }
 export function forgetDevice(email) { localStorage.removeItem(TRUST + email); }
 
-export async function signOut() {
+/** @param {{ discard?: boolean }} [how] */
+export async function signOut(how) {
   if (serverMode()) {
-    try { if (S.dirty) await flush(); } catch { /* ignore */ }
+    if (S.creating) await S.creating;
+    await saveBeforeLeaving(how);
     try { await api('POST', '/logout', {}); } catch { /* the cookie is cleared server-side when reachable */ }
     S.user = null; S.companies = []; clearCompany(); setStatus('idle');
     return;
@@ -430,7 +466,8 @@ export function saveData(email, data, how = {}) {
       // first save with no company yet (onboarding): create one holding this data
       S.dirty = false;
       S.creating = createCompany(data.company?.name || 'My company', data).then(() => setStatus('saved', 'All changes saved'))
-        .catch(e => setStatus('offline', 'Could not create the company: ' + e.message)).finally(() => { S.creating = null; });
+        .catch(e => { S.dirty = true; setStatus('offline', 'Could not create the company: ' + e.message); })
+        .finally(() => { S.creating = null; });
       return;
     }
     if (!S.conflict) { setStatus('pending', 'Unsaved changes'); schedule(); }

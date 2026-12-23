@@ -164,6 +164,20 @@ const CASES = {
     leave({ grantId: 'g1', date: '2025-07-01' })]),
   'leaving soon after a sale': company([grant({ acceleration: 'double' }), sale({ acquirerAssumes: true }),
     leave({ grantId: 'g1', date: '2025-07-01', reason: 'without_cause' })]),
+  // the departure cancels nothing on its day: the unvested units wait three months for a sale
+  'double trigger, left and no sale came': company([grant({ acceleration: 'double' }),
+    leave({ grantId: 'g1', date: '2025-06-01', reason: 'without_cause' })]),
+  'double trigger RSU, left and no sale came': company([grant({ acceleration: 'double', awardType: 'RSU',
+    optionType: 'RSU', strike: 0 }), leave({ grantId: 'g1', date: '2025-06-01', reason: 'without_cause' })]),
+  'double trigger, sale once the wait was over': company([grant({ acceleration: 'double' }),
+    leave({ grantId: 'g1', date: '2025-06-01', reason: 'without_cause' }), sale({ date: '2025-11-01' })]),
+  'double trigger RSU in part, sale after leaving': company([grant({ acceleration: 'double', accelPct: 50,
+    awardType: 'RSU', optionType: 'RSU', strike: 0 }),
+  leave({ grantId: 'g1', date: '2025-06-01', reason: 'without_cause' }), sale({ date: '2025-08-01' })]),
+  'double trigger, sale after leaving': company([grant({ acceleration: 'double' }),
+    leave({ grantId: 'g1', date: '2025-06-01', reason: 'good_reason' }), sale({ date: '2025-08-01' })]),
+  'double trigger in part, sale after leaving': company([grant({ acceleration: 'double', accelPct: 50 }),
+    leave({ holderId: 'ada', date: '2025-06-01', reason: 'without_cause' }), sale({ date: '2025-08-01' })]),
   'restricted stock sped up by a sale': company([stock({ restricted: { vestStart: '2024-01-10', months: 48,
     cliffMonths: 12, every: 1, acceleration: 'single' } }), sale()]),
   'condition met and exercised early': company([grant({ conditions: [launch] }), met(100),
@@ -179,8 +193,8 @@ const CASES = {
     { id: 'hm', type: 'holder_merge', date: '2024-02-02', fromId: 'bo', toId: 'ada', fromName: 'Bo Sample' }]) }),
 };
 
-const DATES = ['2024-02-15', '2025-03-01', '2025-12-31', '2026-06-30', '2026-12-10', '2027-12-31', '2028-06-01',
-  '2031-01-01'];
+const DATES = ['2024-02-15', '2025-03-01', '2025-07-15', '2025-09-01', '2025-12-31', '2026-06-30', '2026-12-10',
+  '2027-12-31', '2028-06-01', '2031-01-01'];
 
 /** What a company holds on a date, in names rather than ids. */
 function picture(/** @type {any} */ data, /** @type {string} */ date) {
@@ -250,6 +264,31 @@ for (const [name, data] of Object.entries(CASES)) {
   const gone = items.filter((/** @type {Row} */ t) => t.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION');
   assert(gone.length === 1 && gone[0].security_id === 'sec_g1' && gone[0].quantity === '2800',
     `the unvested options are cancelled in the file: ${JSON.stringify(gone)}`);
+}
+
+// a departure recorded ahead of time is in a file with no date: nothing about it waits
+{
+  const ahead = company([grant({ months: 1200, cliffMonths: 0 }), leave({ grantId: 'g1', date: '2099-07-15' })]);
+  const items = /** @type {Row} */ (toOCF(ahead))['Transactions.ocf.json'].items;
+  assert(items.some((/** @type {Row} */ t) => t.date === '2099-07-15' && /^Service ended/.test(t.reason_text || '')),
+    'a departure dated ahead keeps its cancellation');
+}
+
+// what waits for a sale is cancelled in the file on the day the ledger settles it, and not before
+for (const [name, day, quantity] of /** @type {[string, string, string][]} */ ([
+  ['double trigger, left and no sale came', '2025-09-02', '3200'],
+  ['double trigger in part, sale after leaving', '2025-08-01', '1600'],
+  ['double trigger, sale once the wait was over', '2025-09-02', '3200'],
+])) {
+  const data = CASES[/** @type {'SAFE'} */ (name)];
+  const cancelled = (asOf = '') => (
+    /** @type {Row} */ (toOCF(data, { asOf }))['Transactions.ocf.json'].items
+      .filter((/** @type {Row} */ t) => t.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION'
+        && t.reason_text.startsWith('Service ended'))
+      .map((/** @type {Row} */ t) => `${t.date} ${t.quantity}`)
+  );
+  assert(String(cancelled()) === `${day} ${quantity}`, `${name}: cancelled ${String(cancelled())}`);
+  assert(!cancelled('2025-07-15').length, `${name}: not cancelled while it still waits`);
 }
 
 // an amendment made later is not in a file dated before it

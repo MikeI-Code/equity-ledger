@@ -168,6 +168,7 @@ await app.submit({ form: 'offer-new' }, { grantId: 'g1', expiresOn: later });
 await settle();
 const noticed = () => ledger().filter((/** @type {any} */ e) => e.type === 'offer' && e.grantId === 'g1').at(-1);
 assert.equal(noticed()?.envelopeId, envelopes.at(-1)?.id, 'the offer names the notice that was sent');
+assert.deepEqual(noticed().templates, sentWith, 'the entry naming the notice keeps the versions it was made from');
 assert.equal(envelopes.at(-1).docRef, 'grant:g1');
 await app.click({ act: 'offer-notice', id: 'g1' });
 await settle();

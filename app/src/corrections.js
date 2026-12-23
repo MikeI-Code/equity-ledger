@@ -15,12 +15,16 @@ export const META_TYPES = ['correction', 'holder_merge'];
 /** Fields of an entry that a replacement cannot change. */
 const FIXED = ['id', 'type', 'recorded', 'by'];
 
+/** How many times the corrections of a ledger have been worked out; a test counts it for each page. */
+export const correctionReads = { total: 0 };
+
 /**
  * The correction in force for every entry that has one.
  * @param {Entry[]} ledger
  * @returns {Map<string, Entry>} target id -> the correction that applies to it
  */
 export function activeCorrections(ledger) {
+  correctionReads.total += 1;
   const inForce = new Map();
   const position = new Map();
   ledger.forEach((e, i) => { if (!position.has(e.id)) position.set(e.id, i); });

@@ -59,8 +59,8 @@ export function estimateHtml(/** @type {Row | null | undefined} */ tax, early = 
 }
 
 /** The terms the server worked out, with the signature under them. */
-function quoteHtml(/** @type {Row} */ quote) {
-  const t = quote.terms;
+/** The terms of a request as a table, from the figures in them. */
+function termsTable(/** @type {Row} */ t) {
   const cashOut = t.kind === 'cashout';
   const pairs = /** @type {[string, string][]} */ ([
     ['Company', esc(t.company)], ['Holder', esc(t.holder)], ['Award', esc(t.grantNumber)], ['Units', num(t.units)],
@@ -75,13 +75,32 @@ function quoteHtml(/** @type {Row} */ quote) {
         ['Shares issued to you', num(t.issuedShares)]);
     } else pairs.push(['You pay', money(t.amountDue)]);
   }
+  return rows(pairs);
+}
+
+/**
+ * What was signed, as stored with the signature: nothing is worked out again.
+ * @param {Row | null | undefined} signed
+ * @returns {string} empty when no terms were kept
+ */
+export function signedExerciseHtml(signed) {
+  const t = signed?.terms;
+  if (!t) return '';
+  return `<details class="signed-copy"><summary>View what was signed</summary><p class="muted">Signed by ${
+    esc(signed.name)} on ${esc(String(signed.at || '').slice(0, 10))}.</p>${termsTable(t)}${
+    companyDocumentsHtml(t.agreement ? [t.agreement] : [])}</details>`;
+}
+
+function quoteHtml(/** @type {Row} */ quote) {
+  const t = quote.terms;
+  const cashOut = t.kind === 'cashout';
   const words = cashOut ? AGREEMENT.cashout : AGREEMENT[t.method === 'net' ? 'net' : 'cash']
     + (t.early ? AGREEMENT.early : '');
   const election = t.early ? `<p class="note"><b>83(b) election:</b> it must reach the IRS within 30 days of the
     exercise date, with no extension. If the exercise were today, that is
     ${esc(quote.electionDueIfToday)}. Ask your own tax
     adviser.</p>` : '';
-  return `<div class="note-box"><h3>${cashOut ? 'Cash-out request' : 'Exercise agreement'}</h3>${rows(pairs)}
+  return `<div class="note-box"><h3>${cashOut ? 'Cash-out request' : 'Exercise agreement'}</h3>${termsTable(t)}
     ${estimateHtml(quote.estimate, t.early)}${election}
     ${companyDocumentsHtml(t.agreement ? [t.agreement] : [])}<p>${words}</p>
     <form class="stack" data-portal-form="exercise-sign" data-grant="${esc(quote.grantId)}">
@@ -163,7 +182,8 @@ function requestHtml(/** @type {Row} */ view, /** @type {Row} */ r) {
   const cancel = CANCELLABLE.includes(r.status) && (r.tracked ? !r.confirmed : r.status === 'pending')
     ? `<button class="btn small" data-portal-act="cancel" data-id="${esc(r.id)}">Cancel request</button>` : '';
   return `<div class="request"><p><b>${what}: ${esc(r.grantLabel)}</b> <span class="tag ${tag}">${words}</span></p>
-    <p class="muted">${facts}</p>${r.status === 'awaiting_payment' ? paymentHtml(view, r) : ''}${cancel}</div>`;
+    <p class="muted">${facts}</p>${r.status === 'awaiting_payment' ? paymentHtml(view, r) : ''}${
+    signedExerciseHtml(r.signed)}${cancel}</div>`;
 }
 
 /**

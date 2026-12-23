@@ -4,6 +4,7 @@
 import { buildEnvelope, applySignuDoc, isTerminal } from './esign.js';
 import { docRef, pillState, availableActions, embedSigners, timeline, signerLabel, frameMessage, embedOriginOk } from './signhelp.js';
 import { openDrawer, closeOverlays } from './ui.js';
+import { requireSaved } from './saveOutcome.js';
 
 const API = () => (globalThis.EQUITY_SIGN_API || '/api/sign');
 const SMALL = 4 * 1024 * 1024;
@@ -31,6 +32,7 @@ export const signingConfig = () => call('/config').then(r => r.json());
 // In server mode the request carries X-Company-Id (the open company) and a stable X-Doc-Ref for the document, so
 // the server can list the envelopes of a row again.
 export async function sendForSignature(data, opts) {
+  await requireSaved('Nothing was sent');
   const { pdfBytes, request, idempotencyKey } = await buildEnvelope(data, opts);
   const hdr = withCompany({ 'x-doc-ref': docRef(opts.kind || 'template', opts.docId, opts.recordId) });
   let envelope;
@@ -52,6 +54,7 @@ export async function sendForSignature(data, opts) {
 // Send an uploaded PDF with the boxes placed in placeSignUi.js. Always one multipart request: the bridge stores a big
 // file itself, and SignuDoc installs that keep files on disk have no upload slot for a browser.
 export async function sendUploadedPdf(data, { bytes, request, idempotencyKey }) {
+  await requireSaved('Nothing was sent');
   const form = new FormData();
   form.append('file', new Blob([bytes], { type: 'application/pdf' }), `${request.title.replace(/[^\w.-]+/g, '-')}.pdf`);
   form.append('data', JSON.stringify(request));

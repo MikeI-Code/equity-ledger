@@ -245,15 +245,27 @@ export function awardForms(ctx, g) {
   return `${grantApprovalCard(ctx, g)}${cash}${g.conditions?.length ? performanceSection(ctx, g) : ''}`;
 }
 
+/** The awards of a replayed state by id, built once however many rows ask. */
+const byId = /** @type {WeakMap<Row, Map<string, Row>>} */ (new WeakMap());
+function awardsById(/** @type {Row} */ state) {
+  let found = byId.get(state);
+  if (!found) {
+    found = new Map([...state.grants, ...state.phantoms].map((/** @type {Row} */ g) => [g.id, g]));
+    byId.set(state, found);
+  }
+  return found;
+}
+
 /**
  * Links from a row of Manage equity to what can be done with the award on its own page. They are links, not dialogs:
  * a dialog would close when the preview is drawn.
  * @param {PageContext} ctx
  * @param {{ kind: string, id: string }} row
+ * @param {Row} state the ledger replayed for the date the page shows, once for all its rows
  * @returns {string} HTML
  */
-export function awardLinks(ctx, row) {
-  const g = row.kind === 'grant' ? awardOn(ctx, row.id, ctx.ui.asOf) : undefined;
+export function awardLinks(ctx, row, state) {
+  const g = row.kind === 'grant' ? awardsById(state).get(row.id) : undefined;
   if (!g || g.expired) return '';
   const options = !['RSU', 'RSA', 'SAR', 'PHANTOM'].includes(g.awardType);
   const names = [
