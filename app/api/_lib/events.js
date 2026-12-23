@@ -1,30 +1,31 @@
 // @ts-check
-// Things that happened that a person should hear about. Whoever makes something happen calls emitEvent; delivery
-// (api/_lib/notices) subscribes. In one process only: a listener that must not lose an event stores it itself.
+// Things a person should hear about. Code that makes something happen calls emitEvent; whoever delivers messages
+// subscribes with onEvent. The list lives in this process only. An event carries ids, dates and counts, never message
+// text, so that a listener reads what it needs under its own access rules.
 
 export const EVENT_KINDS = /** @type {const} */ ([
   'offer.sent', 'offer.reminder', 'offer.accepted', 'offer.declined', 'offer.expired',
-  'exercise.requested', 'exercise.approved', 'exercise.declined', 'exercise.payment_due',
-  'exercise.payment_reported', 'exercise.completed', 'exercise.cancelled',
-  'cashout.requested', 'cashout.decided', 'window.closing', 'vesting.vested', 'report.ready', 'announcement.published',
+  'exercise.requested', 'exercise.approved', 'exercise.declined', 'exercise.payment_due', 'exercise.payment_reported',
+  'exercise.completed', 'exercise.cancelled', 'cashout.requested', 'cashout.decided', 'window.closing',
+  'vesting.vested', 'report.ready', 'announcement.published',
 ]);
 
 /**
- * @typedef {object} AppEventNotice
+ * @typedef {object} AppNotice
  * @property {typeof EVENT_KINDS[number]} kind
  * @property {string} companyId
- * @property {string} [holderId] the stakeholder it is about
- * @property {string} subject the id of the grant, request or other record it happened to
- * @property {Record<string, string | number | null>} [data] ids, dates and counts, never message text
+ * @property {string} [holderId] the person it concerns
+ * @property {string} subject the id of the thing it is about
+ * @property {Record<string, string | number | boolean>} data
  */
 
-/** @typedef {(ctx: any, event: AppEventNotice) => unknown} EventListener */
+/** @typedef {(ctx: Record<string, any>, event: AppNotice) => unknown} Listener */
 
-/** @type {Set<EventListener>} */
+/** @type {Set<Listener>} */
 const listeners = new Set();
 
 /**
- * @param {EventListener} listener
+ * @param {Listener} listener
  * @returns {() => void} stops listening
  */
 export function onEvent(listener) {
@@ -35,18 +36,22 @@ export function onEvent(listener) {
 }
 
 /**
- * Tells every listener. A listener that fails is logged and never fails the action that emitted the event.
- * @param {unknown} ctx whatever the caller has: listeners may read `now` from it
- * @param {AppEventNotice} event
- * @returns {Promise<void>}
+ * Tells every listener. It reports something that has already happened, so a listener that fails is logged and never
+ * fails the action.
+ * @param {Record<string, any>} ctx what the caller knows: env, now
+ * @param {AppNotice} event
+ * @returns {Promise<number>} how many listeners took it: 0 means nothing delivers messages here
  */
 export async function emitEvent(ctx, event) {
+  if (!EVENT_KINDS.includes(event.kind)) throw new Error(`Unknown event kind: ${event.kind}`);
+  let taken = 0;
   for (const listener of listeners) {
     try {
       await listener(ctx, event);
+      taken += 1;
     } catch (e) {
-      const why = /** @type {{ code?: string, name?: string }} */ (e);
-      console.error('[events]', event.kind, 'not handled:', why?.code || why?.name || 'error');
+      console.error('[events]', event.kind, 'not delivered:', e instanceof Error ? e.message : e);
     }
   }
+  return taken;
 }
