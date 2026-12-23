@@ -79,6 +79,32 @@ src/portalAdmin.js --Bearer PORTAL_ADMIN_TOKEN--> /api/portal/publish   (one sna
    Check payment before approving; the portal does not collect money.
 5. **Revoke access** deletes the holder's sessions, account, pending invite and published snapshot.
 
+## Offering an award for acceptance
+
+**Offers & approvals** in the admin app offers a grant to its holder with a last date to accept.
+
+- The holder sees the terms in the portal and accepts or declines there. The server works the terms out from the
+  company's saved records at that moment, never from the published snapshot, and refuses an answer when the terms
+  changed since they were shown, the last day has passed or the offer was already answered. Offers therefore need
+  company accounts with saved records. Browser-only and token-only setups show no offers in the portal.
+- When signing is configured (`SIGNUDOC_URL`, `SIGNUDOC_API_KEY`) an ISO or NSO can be accepted only after the holder
+  signed its grant notice. Send the notice from the offers page, then press **Publish latest numbers** if the page
+  did not do it, so that "Sign" works for the holder. A notice created before a split, repricing or correction of the
+  award does not count. Otherwise the holder types their name, and the record keeps the name, the time and the exact
+  terms shown.
+- The server does not write the ledger. The answer waits until an admin presses **Record answers** on the offers
+  page, which writes one entry per answer, dated the day the holder answered. Pressing it again writes nothing more.
+- An offer not answered by its last day is expired and its units are free again in the plan. Extend dates there, one
+  at a time or for several awards at once. Old grants have no offer and count as accepted.
+- **Reminders** and other messages go out only when a notification service on the server listens for them
+  (`api/_lib/events.js`). The page says when nothing was sent.
+
+## Board approval
+
+**Send to the board** on a draft set creates a consent listing its grants. When the directors have approved it, the
+grants issued from the set record that consent. A grant can also be linked later, or given the date and a note of an
+approval made elsewhere. A grant with neither shows "Not recorded"; nothing is blocked.
+
 A new invite for someone who already has an account doubles as a password reset (their two-step sign-in
 stays on, the next step asks for their code, and old sessions end). For a holder who lost both their phone and their
 backup codes, confirm who they are, then **Revoke access** and invite them again: that starts them afresh.
@@ -196,6 +222,8 @@ Admin (header `Authorization: Bearer $PORTAL_ADMIN_TOKEN`):
 | `POST /revoke` | `{holderId}` |
 | `GET /admin/status` | Holder overview: invited, accepted, last sign-in, two-step, last published. |
 | `GET /requests?status=pending` | Exercise requests. |
+| `GET /admin/offers` | Offer answers waiting to be written to the ledger. Marks those already saved as completed. |
+| `POST /admin/offers/notify` | `{grantIds, reminder}`. Tells holders of open offers. |
 | `POST /requests/:id/decide` | `{decision:'approved'|'declined', note, ledgerEntryId}`. A request can be decided once (409 after). |
 
 Holder (cookie `portal_session`):
@@ -206,10 +234,15 @@ Holder (cookie `portal_session`):
 | `POST /login` | `{email, password, code?}` -> `{needsCode:true, by:'app' or 'email'}` when two-step is on. With emailed codes, a call without `code` sends one (at most one a minute). |
 | `POST /password/forgot`, `POST /password/reset` | `{email}` always answers the same. `{token, password}` sets the password; the second step still applies. |
 | `POST /2fa/email/start`, `/2fa/email/enable` | Choose emailed codes as the second step: send a code, then confirm it. |
-| `POST /logout`, `GET /me` | `/me` returns `{email, snapshot, publishedAt, requests, twoStep}` for the signed-in holder only. |
+| `POST /logout`, `GET /me` | `/me` returns `{email, snapshot, publishedAt, requests, offers, twoStep}` for the signed-in holder only. |
+| `POST /offers/:grantId` | `{response: 'accept' or 'decline', name, termsHash}`. The holder's own offer only. |
 | `POST /2fa/start`, `/2fa/enable`, `/2fa/disable` | Authenticator app setup; 8 backup codes shown once. |
 | `POST /requests`, `POST /requests/:id/cancel` | Exercise request `{grantId, shares, note}`. |
 | `POST /sign/envelopes/:id/embed-link`, `GET /sign/envelopes/:id/files/signed` | Signing, restricted to the holder's own envelopes (see below). |
+
+Requests and offer answers share one store and one state list (`api/_lib/portal/requestStates.js`): pending,
+approved, awaiting_payment, payment_reported, completed, declined, cancelled, expired. A row without a `kind` is an
+exercise request.
 
 ## Security decisions
 
