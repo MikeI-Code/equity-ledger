@@ -10,6 +10,8 @@
  *   event: SubmitEvent,
  * }} Submission
  *
+ * @typedef {import('./pageContext.js').AppEvent} AppEvent
+ *
  * @typedef {{ group: string, page: string, label: string, after?: string | null }} NavEntry
  *
  * @typedef {{ title: string, group: string, run: () => void, keywords?: string, idle?: boolean }} Command
@@ -23,7 +25,7 @@
  * @property {Record<string, (submission: Submission) => unknown>} [forms] by data-form; returning false means
  *   there is nothing to redraw or confirm
  * @property {Record<string, string>} [saved] data-form to the text confirming that it was saved
- * @property {Partial<Record<'click' | 'change' | 'input', (event: any) => void>>} [listeners]
+ * @property {Partial<Record<'click' | 'change' | 'input', (event: AppEvent) => void>>} [listeners]
  * @property {() => Command[]} [commands] entries for the command palette
  */
 
@@ -74,7 +76,7 @@ export function createRegistry() {
     savedText: (name) => (has(tables.saved, name) ? tables.saved[name] : ''),
     /**
      * @param {'click' | 'change' | 'input'} type
-     * @param {Event} event
+     * @param {AppEvent} event
      */
     emit(type, event) {
       for (const feature of features) feature.listeners?.[type]?.(event);

@@ -37,6 +37,9 @@ throws.
 A module gets the app only through the context (`src/pageContext.d.ts`). Do not import `main.js`. If you need
 something new from it, add it to the context in `main.js` and to the type.
 
+After an `await` (a confirmation dialog, a request), read `ctx.data` again: the company data may have been
+reloaded in the meantime, and a variable taken before the wait would point at the old copy.
+
 Escape every value you put into HTML with `ctx.esc`. Money goes through `src/money.js`.
 
 `src/pages.test.js` checks that every `data-act` and `data-form` on screen has a handler. It reads the source,

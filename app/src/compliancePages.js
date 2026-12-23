@@ -20,6 +20,7 @@ import { FMV_TYPES, fmvDetail, fmvTypeLabel, recordFmv, valuationAlerts } from '
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
  * @typedef {import('./registry.js').Submission} Submission
+ * @typedef {import('./registry.js').AppEvent} AppEvent
  * @typedef {import('./types.js').DerivedState} DerivedState
  */
 
@@ -466,7 +467,7 @@ const submitIgnored = () => false;
 
 /**
  * @param {PageContext} ctx
- * @param {any} event a change event of the app
+ * @param {AppEvent} event a change event of the app
  */
 function onFigureChange(ctx, event) {
   if (event.target.closest('form')?.dataset.form !== 'comp-input') return;

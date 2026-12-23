@@ -11,6 +11,8 @@ import { comp } from './compliancePages.js';
  * @typedef {import('./registry.js').Submission} Submission
  * @typedef {import('./types.js').DerivedState} DerivedState
  * @typedef {typeof TEMPLATES[number]} Template
+ * @typedef {import('./types.js').SavedDocument} SavedDocument
+ * @typedef {{ name: string, label: string, type: string, options?: string[], value?: unknown }} Field
  */
 
 /**
@@ -233,7 +235,7 @@ function templatesView(ctx) {
 /**
  * One input of a template's form.
  * @param {PageContext} ctx
- * @param {any} field the field as templates.js defines it
+ * @param {Field} field the field as templates.js defines it
  * @param {{ values: Record<string, any>, prepared: boolean }} form
  */
 function templateField(ctx, field, { values, prepared }) {
@@ -249,7 +251,7 @@ function templateField(ctx, field, { values, prepared }) {
   if (field.type === 'class') return select('', data.classes.map(named));
   if (field.type === 'select') {
     const option = (/** @type {string} */ o) => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`;
-    return select('', field.options.map(option));
+    return select('', (field.options || []).map(option));
   }
   const wide = prepared && field.name === 'restrictions' ? ' style="grid-column: 1 / -1"' : '';
   const type = field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text';
@@ -265,7 +267,7 @@ function templateField(ctx, field, { values, prepared }) {
  * ?tx= (the Prepare 83(b) button) starts it; an election already made keeps its issuance.
  * @param {PageContext} ctx
  * @param {string} id the template
- * @param {any} existing the saved document being edited, if any
+ * @param {SavedDocument | undefined} existing the saved document being edited, if any
  */
 function preparedElection(ctx, id, existing) {
   const txId = existing?.values?.txId || ctx.query().get('tx');
@@ -293,7 +295,7 @@ function templateView(ctx, id) {
     );
   }
   const values = /** @type {Record<string, any>} */ (existing ? existing.values : prep ? prep.values : {});
-  const fields = t.fields.map((/** @type {any} */ f) => templateField(ctx, f, { values, prepared: !!prep }));
+  const fields = t.fields.map((/** @type {Field} */ f) => templateField(ctx, f, { values, prepared: !!prep }));
   const check = () =>
     `<section class="card"><h2>Check before you create it</h2><p>${
       existing

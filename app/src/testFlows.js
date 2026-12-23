@@ -41,6 +41,15 @@ function reportSteps() {
     ['builder drop filter', 'report-builder', (app) => bld(app, { bld: 'f-del', i: '0' })],
     ['builder csv', 'report-builder', (app) => bld(app, { bld: 'csv' })],
     ['builder save', 'report-builder', (app) => app.submit({ form: 'bld-save' }, { name: 'Flow report' })],
+    ['report download', 'report/captable-summary', (app) => app.click({ act: 'rp-gen', id: 'captable-summary' })],
+    [
+      'report download saved',
+      'reports',
+      (app) => app.click({ act: 'rp-gen', id: 'captable-summary', custom: 'rep_1' }),
+    ],
+    ['report print', 'report/captable-summary', (app) => app.click({ act: 'rp-print', id: 'captable-summary' })],
+    ['builder download saved', 'reports?tab=custom', (app) => app.click({ act: 'bld-csv-saved', id: 'rep_2' })],
+    ['report saved opened', 'report/captable-summary?custom=rep_1', () => {}],
   ];
 }
 
@@ -131,6 +140,7 @@ function consentSteps(company) {
     ['consent circulate', 'consent/cons_2', (app) => app.click({ act: 'cs-circ', id: 'cons_2' })],
     ['consent withdraw', 'consent/cons_2', (app) => app.click({ act: 'cs-withdraw', id: 'cons_2' })],
     ['consent delete', 'consent/cons_2', (app) => app.click({ act: 'cs-del', id: 'cons_2' })],
+    ['consent print', 'consent/cons_2', (app) => app.click({ act: 'cs-print', id: 'cons_2' })],
     ['board sync', 'board', (app) => app.click({ act: 'board-sync' })],
     ['class vote', 'voting', (app) => app.click({ act: 'cls-vote', id: company.classes[0].id })],
   ];
@@ -141,6 +151,8 @@ function statementSteps(company) {
   const holder = company.stakeholders[2];
   return [
     ['statement person', 'slips', (app) => app.change({ dataset: { slipHolder: '' }, value: holder.id })],
+    ['statement open', 'slips', (app) => app.click({ act: 'slip-open', id: holder.id })],
+    ['statement open all', 'slips', (app) => app.click({ act: 'slip-all' })],
     [
       'statement exits',
       'slips',
@@ -157,6 +169,7 @@ function statementSteps(company) {
 function complianceSteps(company) {
   return [
     ['task add', 'deadlines', (app) => app.submit({ form: 'task-add' }, { title: 'File it', date: '2027-02-01' })],
+    ['form 3921 csv', 'compliance', (app) => app.click({ act: 'f3921-csv' })],
     ['task done', 'deadlines', (app) => app.click({ act: 'task-done', id: 'task_1' })],
     ['task delete', 'deadlines', (app) => app.click({ act: 'task-del', id: 'task_1' })],
     [

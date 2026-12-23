@@ -79,3 +79,14 @@ export interface PageContext {
   /** True when a file waits for review in the holder portal's upload box. */
   portalUploadsWaiting(): boolean;
 }
+
+/** What an event of the app's click, change and input listeners comes from: a control, or something inside one. */
+export type AppControl = Omit<HTMLElement, 'closest' | 'dataset'> & {
+  dataset: Record<string, string>;
+  name: string;
+  value: string;
+  checked: boolean;
+  closest(selector: string): (AppControl & HTMLFormElement) | null;
+};
+
+export type AppEvent = Event & { target: AppControl };

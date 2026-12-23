@@ -7,6 +7,7 @@ import { roundPrice } from './money.js';
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
  * @typedef {import('./registry.js').Submission} Submission
+ * @typedef {import('./registry.js').AppEvent} AppEvent
  * @typedef {import('./types.js').Scenario} Scenario
  * @typedef {Scenario['type']} Kind
  * @typedef {import('./types.js').ScenarioRunRound} RoundRun
@@ -434,9 +435,11 @@ function waterfallView(ctx) {
  * @param {PageContext} ctx
  */
 async function onApplyRound(ctx) {
-  const { addTx, data, go, price, sure, today, ui } = ctx;
+  const { addTx, go, price, sure, today, ui } = ctx;
   const { st, f, r } = modelled(ctx);
   if (!(await sure(`Close the round at ${price(r.price)} per share?`))) return;
+  // read only now: the company may have been reloaded while the question was open
+  const { data } = ctx;
   const seniority = Math.max(0, ...data.classes.map((c) => c.seniority || 0)) + 1;
   const authorized = r.newShares + r.safes.reduce((a, s) => a + s.shares, 0);
   const cls = {
@@ -532,7 +535,7 @@ const submitIgnored = () => false;
 
 /**
  * @param {PageContext} ctx
- * @param {any} event a change event of the app
+ * @param {AppEvent} event a change event of the app
  */
 function onScenarioChange(ctx, event) {
   const form = event.target.closest('form');
@@ -558,7 +561,7 @@ function onScenarioChange(ctx, event) {
 
 /**
  * @param {PageContext} ctx
- * @param {any} event an input event of the app
+ * @param {AppEvent} event an input event of the app
  */
 function onExitSlide(ctx, event) {
   if (event.target.name !== 'exitRange') return;

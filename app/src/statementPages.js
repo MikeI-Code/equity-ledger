@@ -8,6 +8,8 @@ import { equityStatementsDoc, statementBody } from './docs.js';
 // Equity statements: a plain statement for each person of what they hold, what has vested,
 // what it costs to exercise and what it's worth, ready to print or send.
 const slipUi = { exits: [25000000, 100000000, 500000000] };
+/** @typedef {import('./registry.js').AppEvent} AppEvent */
+
 /**
  * @param {PageContext} ctx
  * @param {import('./types.js').DerivedState} st
@@ -109,7 +111,7 @@ function onSlipAll(ctx) {
 const submitIgnored = () => false;
 /**
  * @param {PageContext} ctx
- * @param {any} event a change event of the app
+ * @param {AppEvent} event a change event of the app
  */
 function onSlipChange(ctx, event) {
   const { keepFocus, render, withQuery } = ctx;

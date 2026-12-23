@@ -10,6 +10,7 @@ import { uid } from './model.js';
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
  * @typedef {import('./registry.js').Submission} Submission
+ * @typedef {import('./registry.js').AppEvent} AppEvent
  * @typedef {import('./types.js').SavedReport} SavedReport
  * @typedef {typeof REPORTS[number]} Report
  * @typedef {{ asOf: string, from: string, to: string, months: number, columns: string[] }} Options
@@ -324,7 +325,7 @@ function onDelete(ctx, button) {
  * The builder's [data-bld] controls change the working definition, then the page redraws.
  * @param {PageContext} ctx
  * @param {State} state
- * @param {any} event
+ * @param {AppEvent} event
  * @param {boolean} isClick a click on a button, rather than a change of a field
  */
 function onBuilderControl(ctx, state, event, isClick) {
@@ -388,7 +389,7 @@ const submitIgnored = () => false;
 /**
  * @param {PageContext} ctx
  * @param {State} state
- * @param {any} event a change event of the app
+ * @param {AppEvent} event a change event of the app
  */
 function onOptionsChange(ctx, state, event) {
   const { app, keepFocus, render, today } = ctx;

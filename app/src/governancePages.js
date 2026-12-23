@@ -9,6 +9,7 @@ import { writtenConsentDoc } from './docs.js';
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
  * @typedef {import('./registry.js').Submission} Submission
+ * @typedef {import('./registry.js').AppEvent} AppEvent
  * @typedef {import('./types.js').Consent} Consent
  * @typedef {Consent['body']} Body
  * @typedef {import('./types.js').ConsentTally} Tally
@@ -529,41 +530,41 @@ function saveResponse(ctx, { form, fields, event }) {
 
 /**
  * @param {PageContext} ctx
- * @param {any} event a change event of the app
+ * @param {AppEvent} event a change event of the app
  */
 function onTemplatePick(ctx, event) {
   if (!event.target.matches('[data-cs-tpl]') || !event.target.value) return;
-  const setup = consentSetup(ctx, event.target.dataset.body);
+  const setup = consentSetup(ctx, /** @type {'board' | 'shareholder'} */ (event.target.dataset.body));
   const t = setup.templates.find((x) => x.id === event.target.value);
-  const f = event.target.closest('form');
+  const f = /** @type {HTMLFormElement} */ (event.target.closest('form'));
   if (t) {
     addParagraph(f, t.text);
-    const title = f.querySelector('[name="title"]');
+    const title = /** @type {HTMLInputElement} */ (f.querySelector('[name="title"]'));
     if (!title.value) title.value = t.title;
   }
   event.target.value = '';
 }
 
 /**
- * @param {any} form the new consent form
+ * @param {HTMLFormElement} form the new consent form
  * @param {string} text a resolution to add to it
  */
 function addParagraph(form, text) {
-  const area = form.querySelector('[name="resolutions"]');
+  const area = /** @type {HTMLTextAreaElement} */ (form.querySelector('[name="resolutions"]'));
   area.value = (area.value.trim() ? area.value.trim() + '\n\n' : '') + text;
 }
 
 /**
  * @param {PageContext} ctx
- * @param {any} event a change event of the app
+ * @param {AppEvent} event a change event of the app
  */
 function onDraftSetPick(ctx, event) {
   if (!event.target.matches('[data-cs-set]') || !event.target.value) return;
   const s = ctx.drafts().find((x) => x.id === event.target.value);
-  const f = event.target.closest('form');
+  const f = /** @type {HTMLFormElement} */ (event.target.closest('form'));
   if (s) {
     addParagraph(f, setResolution(ctx, s));
-    const title = f.querySelector('[name="title"]');
+    const title = /** @type {HTMLInputElement} */ (f.querySelector('[name="title"]'));
     if (!title.value) title.value = s.name;
   }
   event.target.value = '';

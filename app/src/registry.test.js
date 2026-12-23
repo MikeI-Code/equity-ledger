@@ -26,7 +26,7 @@ registry.register({
 });
 
 const button = /** @type {HTMLElement} */ ({});
-const event = /** @type {Event} */ ({});
+const event = /** @type {any} */ (/** @type {Event} */ ({}));
 assert.equal(registry.pages().one(''), '<p>one</p>');
 assert.deepEqual(registry.parents(), { detail: 'one' });
 assert.equal(registry.action('x-special')?.(button, event), 'special');
@@ -45,7 +45,14 @@ assert.equal(registry.commands().length, 1);
 /** @type {[string, [string, string][]][]} */
 const builtIn = [['A', [['zero', 'Zero']]]];
 assert.deepEqual(registry.navigation(builtIn), [
-  ['A', [['one', 'One'], ['two', 'Two'], ['zero', 'Zero']]],
+  [
+    'A',
+    [
+      ['one', 'One'],
+      ['two', 'Two'],
+      ['zero', 'Zero'],
+    ],
+  ],
   ['B', [['three', 'Three']]],
 ]);
 assert.equal(builtIn[0][1].length, 1, 'the built-in list is not changed');
