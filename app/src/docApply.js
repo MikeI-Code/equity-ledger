@@ -15,6 +15,7 @@
 import { deriveState, uid, normalizeData, promisedEquity, isOpenPromise, checkPromise } from './model.js';
 import { recordDecision } from './decisions.js';
 import { resolutionRecord } from './conflicts.js';
+import { effectiveLedger } from './corrections.js';
 
 export const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const SUFFIX = /\s(?:inc|incorporated|corp|corporation|llc|co|company|ltd|pbc)$/;
@@ -181,7 +182,7 @@ function purchaseItems(f, data, items, warnings, { filename }) {
   const entry = { type: 'issue', date, classId: cls.id, shares: +shares, price: has(val(f, 'price')) ? +val(f, 'price') : 0, source: 'purchase', note: `Stock purchase agreement${filename ? ' (' + filename + ')' : ''}`, holderName: who };
   if (months > 0) entry.restricted = { vestStart: dateOk(val(f, 'vestingStart')) ? val(f, 'vestingStart') : date, months, cliffMonths: has(val(f, 'vestingCliff')) ? +val(f, 'vestingCliff') : 0, every: has(val(f, 'vestingEvery')) ? +val(f, 'vestingEvery') : 1 };
   const issued = issuedOf(data, cls.id), left = cls.authorized - issued;
-  const dup = ref.found && (data.ledger || []).some((e) => e.type === 'issue' && e.holderId === ref.found.id && +e.shares === +shares && e.date === date);
+  const dup = ref.found && effectiveLedger(data).some((e) => e.type === 'issue' && e.holderId === ref.found.id && +e.shares === +shares && e.date === date);
   const problems = [];
   if (dup) problems.push('An identical issuance (same holder, shares and date) is already in the ledger.');
   if (+shares > left) problems.push(`${cls.name}: this issues ${count(shares)} but only ${count(Math.max(0, left))} are authorized and unissued.`);
@@ -191,7 +192,7 @@ function purchaseItems(f, data, items, warnings, { filename }) {
 function election83bItems(f, data, items, warnings) {
   const who = val(f, 'taxpayer'), shares = val(f, 'shares'), td = val(f, 'transferDate');
   const h = has(who) ? findHolder(data, who) : null;
-  const cands = (data.ledger || []).filter((e) => (e.type === 'issue' || e.type === 'grant') && h && e.holderId === h.id && (!dateOk(td) || e.date === td));
+  const cands = effectiveLedger(data).filter((e) => (e.type === 'issue' || e.type === 'grant') && h && e.holderId === h.id && (!dateOk(td) || e.date === td));
   const restricted = cands.filter((e) => e.restricted || (e.vesting && +e.vesting.months > 0) || (e.type === 'grant' && String(e.awardType || e.optionType).toUpperCase() === 'RSA'));
   const m = restricted.find((e) => +e.shares === +shares) || restricted[0] || cands.find((e) => +e.shares === +shares) || cands[0];
   if (!m) { items.push(makeItem('check', 'election', { label: 'No matching issuance found', detail: has(who) && !h ? `There is no stakeholder named "${who}".` : `No issuance to ${who || 'the taxpayer'}${dateOk(td) ? ' on ' + td : ''} is in the ledger. Record the purchase first (import the stock purchase agreement).`, blocked: 'No matching issuance', op: null, checkOnly: true })); return; }
@@ -211,7 +212,7 @@ function safeItems(f, data, items, warnings, { filename }) {
   const n = (data.ledger || []).filter((t) => t.type === 'safe' && t.kind !== 'note').length + 1;
   const kind = val(f, 'safeKind');
   const entry = { type: 'safe', kind: 'safe', date, amount: +amount, cap: has(val(f, 'cap')) ? +val(f, 'cap') : 0, discount: has(val(f, 'discount')) ? +val(f, 'discount') : 0, rate: 0, maturity: '', label: 'SAFE-' + n, proRata: false, mfn: kind === 'mfn', note: `YC post-money SAFE${filename ? ' (' + filename + ')' : ''}`, holderName: who };
-  const dup = ref.found && (data.ledger || []).some((e) => e.type === 'safe' && e.holderId === ref.found.id && +e.amount === +amount && e.date === date);
+  const dup = ref.found && effectiveLedger(data).some((e) => e.type === 'safe' && e.holderId === ref.found.id && +e.amount === +amount && e.date === date);
   items.push(makeItem('ledger', 'safe', { label: `Record a SAFE from ${who}`, detail: `${money(amount)} on ${date}${entry.cap ? `, ${money(entry.cap)} post-money cap` : ''}${entry.discount ? `, ${Math.round(entry.discount * 10000) / 100}% discount` : ''}${entry.mfn ? ', MFN' : ''}`, ledger: true, op: { op: 'addLedger', entry }, conflict: dup ? 'An identical SAFE (same investor, amount and date) is already in the ledger.' : null }));
 }
 
@@ -270,7 +271,7 @@ function fastItems(f, data, items, warnings) {
   const promise = { form: options ? 'options' : 'shares', shares, agreedOn: date, waitMonths: cliffMonths, months, cliffMonths, every: has(val(f, 'vestingEvery')) ? +val(f, 'vestingEvery') : 1, ...(options ? { poolId: pool?.id } : { classId: cls?.id }), ...accel, agreement: 'FAST advisor agreement', note };
   const mine = known ? promisedEquity(data).filter((p) => p.holderId === known.id && p.status !== 'cancelled') : [];
   const same = mine.find((p) => p.form === promise.form && p.shares === shares && p.agreedOn === date), open = mine.find((p) => p !== same && isOpenPromise(p));
-  const inLedger = known && (data.ledger || []).find((e) => (e.type === 'issue' || e.type === 'grant') && e.holderId === known.id && +e.shares === shares);
+  const inLedger = known && effectiveLedger(data).find((e) => (e.type === 'issue' || e.type === 'grant') && e.holderId === known.id && +e.shares === shares);
   const problem = checkPromise({ ...data, stakeholders: [{ id: '_' }] }, { ...promise, holderId: '_' });
   const blocked = same ? null : inLedger ? `${count(shares)} for ${name} are already in the ledger (${inLedger.date}).` : open ? `${name} already has ${count(open.shares)} in Equity in waiting. Change or cancel that entry there if this agreement replaces it.` : problem || null;
   items.push(makeItem('promise', norm(name), { label: `Add ${count(shares)} ${options ? 'options' : `${cls?.name || cname} shares`} for ${name} to Equity in waiting`, same: !!same, blocked,

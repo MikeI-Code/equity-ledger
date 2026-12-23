@@ -9,6 +9,7 @@
 import { deriveState, capTable, normalizeData, uid } from './model.js';
 import { parseOCF, ocfToLedger, normDate, draftData } from './ocfImport.js';
 import { recordDecision } from './decisions.js';
+import { effectiveLedger } from './corrections.js';
 
 export class StagedImportError extends Error {
   constructor(errors) { super(errors.slice(0, 5).join(' ') + (errors.length > 5 ? ` (and ${errors.length - 5} more)` : '')); this.name = 'StagedImportError'; this.errors = errors; }
@@ -157,7 +158,7 @@ export function validateStaged(input, existing = null) {
   const ex = existing || {};
   const holders = new Set(arr(ex.stakeholders).map(s => s.id)), classes = new Set(arr(ex.classes).map(s => s.id)), pools = new Set(arr(ex.pools).map(s => s.id));
   const taken = new Set([...holders, ...classes, ...pools, ...arr(ex.ledger).map(e => e.id)]);
-  const entryInfo = new Map(arr(ex.ledger).map(e => [e.id, { type: e.type, date: e.date || '' }]));
+  const entryInfo = new Map(effectiveLedger(ex).map(e => [e.id, { type: e.type, date: e.date || '' }]));
   const stakeholders = [], cls = [], plans = [];
   const claim = (id, where) => { if (taken.has(id)) { errs.push(`${where}: id "${id}" is already used${existing ? ' in this company or elsewhere in the payload' : ' in the payload'}.`); return false; } taken.add(id); return true; };
   // pass 1: stakeholders, classes (plans reference classes)

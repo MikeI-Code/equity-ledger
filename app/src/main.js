@@ -28,6 +28,9 @@ import { portalAdminHtml, loadPortalAdmin, handlePortalAction, handleTokenForm, 
 import { createCompany as storeCreateCompany, signUp, signIn, signOut, currentUser, loadData, saveData, clearData, pendingEmail, cancelPending, verifySecondStep, enableTwoStep, disableTwoStep, twoStepStatus, forgetDevice, initStore, serverMode, signupConfig, aiExtractAvailable, aiExtract, startTwoStepSetup, localDataFor, canWrite as storeCanWrite, currentCompany, currentRole, flush as storeFlush, syncStatus, pendingImport, acceptPendingImport, discardPendingImport, formationStage, pkgShareList, pkgShareCreate, pkgShareFile, pkgShareRevoke } from './store.js';
 import { companiesPage, invitePage, rememberInvite, accountSecurityHtml, switcherHtml, applyReadOnly, installSyncBar, installCompanyHandlers, resetAccountUi, refreshPendingImports } from './companiesUi.js';
 import { newSecret, otpauthUri } from './totp.js';
+import { mergedName, lastUndoable, effectiveLedger } from './corrections.js';
+import { importCompanyFile } from './companyImport.js';
+import { installCorrections, undoLast, correctionTag, correctionDetail, correctionPanel } from './correctionsUi.js';
 import { installUi, toast, openModal, openDrawer, closeOverlays, beforeRender, afterRender, themeToggleHtml, ICON, confirmDialog, promptDialog, openPalette, setHotkeys, openHelp, toggleTheme, toggleRail, railState, currentTheme } from './ui.js';
 import { gauge, strata, positionBar, vizDefs, vizKey, installViz } from './viz.js';
 import { splitHtml, installPane, showPaneDrawer, isNarrow } from './pane.js';
@@ -64,10 +67,14 @@ const num = (n) => Math.round(n).toLocaleString('en-US');
 const money = (n, d = 0) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const price = sharePrice;
 const pct = (n, d = 2) => (n * 100).toFixed(d) + '%';
-const holderName = (id) => esc(data.stakeholders.find(s => s.id === id)?.name || 'Unknown');
+const holderName = (id) => esc(data.stakeholders.find(s => s.id === id)?.name
+  || mergedName(data, id) || 'Unknown');
 const clsName = (id) => esc(data.classes.find(c => c.id === id)?.name || '—');
 function save() { saveData(user.email, data); }
 function addTx(tx) { data.ledger.push({ id: uid('tx'), recorded: new Date().toISOString(), by: user.email, ...tx }); save(); }
+
+const corrections = { data: () => data, user: () => user.email, save, render: () => render() };
+installCorrections(app, corrections);
 
 // ---------------- Routing ----------------
 window.addEventListener('hashchange', render);
@@ -497,7 +504,7 @@ function classSegments(ct) {
 // The same table read on every day the ledger changed: one layer per holder, oldest at the bottom.
 function strataData() {
   const kinds = classKinds();
-  let dates = [...new Set(data.ledger.map(t => t.date))].filter(d => d && d <= today()).sort();
+  let dates = [...new Set(effectiveLedger(data).map(t => t.date))].filter(d => d && d <= today()).sort();
   if (dates.length > 80) { const step = Math.ceil(dates.length / 80); dates = dates.filter((d, i) => i % step === 0 || i === dates.length - 1); }
   const snaps = dates.map(date => ({ date, ct: capTable(data, deriveState(data, date)) })).filter(x => x.ct.fullyDiluted > 0);
   if (snaps.length < 2) return null;
@@ -1295,7 +1302,7 @@ function certVesting(c) {
 function certTable(certs) {
   if (!certs.length) return '<p class="muted">None.</p>';
   return `<div class="scroll"><table><thead><tr><th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Cost</th><th>Issued</th><th>Source</th><th>Vesting</th><th></th></tr></thead><tbody>
-  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(c.shares * c.price, 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && data.ledger.some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
+  ${certs.map(c => `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td><td class="r">${num(c.shares)}</td><td class="r">${price(c.price)}</td><td class="r">${money(c.shares * c.price, 2)}</td><td>${c.date}</td><td>${esc(c.source)}</td><td>${certVesting(c)}</td><td><button class="btn small" data-act="transfer" data-id="${c.id}">Transfer</button> ${c.restricted && c.unvested > 0 ? `<button class="btn small" data-act="sec-repurchase" data-id="${c.id}">Repurchase</button> ` : ''}${c.restricted && effectiveLedger(data).some(e => e.id === c.id && e.type === 'issue') ? `<button class="btn small" data-act="sec-vesting" data-id="${c.id}">Vesting terms</button> ` : ''}${c.restricted && !c.restricted.terminatedOn ? `<button class="btn small" data-act="sec-depart" data-id="${c.id}">Record departure</button> ` : ''}<button class="btn small danger" data-act="cancelcert" data-id="${c.id}">Cancel</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function certificates() {
@@ -1492,7 +1499,7 @@ function elections83bPanel(st) {
   const list = elections83b(data, st);
   const need = list.filter(r => r.status === 'due' || r.status === 'missed');
   const tracked = new Set(list.map(r => r.txId));
-  const addable = data.ledger.filter(t => t.type === 'issue' && !tracked.has(t.id) && t.date <= ui.asOf);
+  const addable = effectiveLedger(data).filter(t => t.type === 'issue' && !tracked.has(t.id) && t.date <= ui.asOf);
   const LABEL = { due: 'Not mailed yet', filed: 'Filed on time', 'filed late': 'Mailed late', missed: 'Deadline missed', 'not needed': 'Not needed' };
   return `<div class="kpis">${kpi('Need filing', need.filter(r => r.status === 'due').length)}${kpi('Missed', need.filter(r => r.status === 'missed').length)}${kpi('Filed, proof not saved', list.filter(r => r.needsProof).length)}</div>
   <section class="card scroll"><h2>Holders who need an 83(b) election</h2>
@@ -1588,9 +1595,11 @@ function safes() {
   <section class="card">${st.safes.length ? safeTable(st.safes) : emptyState('No convertibles on file', 'A SAFE or note sits outside the scale until it converts. Record one above and it is tracked here with its cap and discount.')}<p class="muted">SAFEs convert their amount; convertible notes convert their principal plus simple interest up to the round date. Both convert into preferred shares in the next priced round at the lower of the cap price and the discounted round price — see <a href="#/round">Model a round</a>.</p></section>`;
 }
 
-const TX = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended', vesting_amend: 'Vesting terms recorded', change_of_control: 'Change of control' };
+const TX = { issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended', vesting_amend: 'Vesting terms recorded', change_of_control: 'Change of control',
+  correction: 'Entry corrected', holder_merge: 'Stakeholders merged' };
 function txDetail(t) {
   switch (t.type) {
+    case 'correction': return correctionDetail(data, t, txDetail);
     case 'issue': return `${num(t.shares)} ${clsName(t.classId)} to ${holderName(t.holderId)} at ${price(t.price)}`;
     case 'transfer': return `${num(t.shares)} shares to ${holderName(t.toHolderId)}`;
     case 'pool': return `+${num(t.shares)} to ${esc(data.pools.find(p => p.id === t.poolId)?.name)}`;
@@ -1609,11 +1618,11 @@ function txDetail(t) {
   }
 }
 function ledgerTable(list, { select = false } = {}) {
-  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="scroll"><table><thead><tr><th>Date</th><th>Event</th><th>Detail</th></tr></thead><tbody>${list.map(t => `<tr${select ? selAttrs(t.id) : ''}><td>${t.date}</td><td>${TX[t.type] || t.type}${correctionTag(data, t)}</td><td>${txDetail(t)}${t.note ? ` <span class="muted">— ${esc(t.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function ledger() {
   const list = [...data.ledger].sort((a, b) => b.date.localeCompare(a.date));
-  return `<div class="head"><h1>Transaction ledger</h1><button class="btn" data-act="undo" ${list.length ? '' : 'disabled'}>Undo last recorded</button></div>
+  return `<div class="head"><h1>Transaction ledger</h1><button class="btn" data-act="undo" ${lastUndoable(data) ? '' : 'disabled'}>Undo last recorded</button></div>
   <p class="muted">Every number in this app is calculated from this list. Nothing is overwritten: changes are new entries, and "as of" dates replay the list up to that day.</p>
   ${splitView('ledger', `<section class="card">${ledgerTable(list, { select: true })}</section>`)}`;
 }
@@ -1661,7 +1670,7 @@ function txPane(id) {
       cls && ['Class', esc(cls.name)], t.shares != null && ['Shares', num(t.shares), true], t.price != null && ['Price', price(t.price), true], t.note && ['Note', esc(t.note)],
       t.recorded && ['Recorded', esc(String(t.recorded).slice(0, 10)) + (t.by ? ' by ' + esc(t.by) : '')]]),
     paneList('Signed documents', docs), docs.length ? '' : '<h3>Signed documents</h3><p class="muted">None linked to this entry.</p>',
-    decidedBy(decisionsFor(data, { ledgerId: id })),
+    decidedBy(decisionsFor(data, { ledgerId: id })), correctionPanel(data, t, storeCanWrite()),
     paneLinks([...(t.holderId ? [[`#/stakeholder/${esc(t.holderId)}`, 'Open stakeholder']] : []), ['#/documents', 'Open documents']])) };
 }
 function holderPane(id) {
@@ -1769,7 +1778,7 @@ function round() {
 // fully diluted count and post-money value right after the round closed.
 function financing() {
   const rounds = data.classes.filter(c => c.kind === 'preferred').map(c => {
-    const iss = data.ledger.filter(t => t.type === 'issue' && t.classId === c.id).sort((a, b) => a.date.localeCompare(b.date));
+    const iss = effectiveLedger(data).filter(t => t.type === 'issue' && t.classId === c.id).sort((a, b) => a.date.localeCompare(b.date));
     if (!iss.length) return null;
     const close = iss[iss.length - 1].date;
     const ct = capTable(data, deriveState(data, close));
@@ -1777,7 +1786,7 @@ function financing() {
     const converted = iss.filter(t => t.source === 'SAFE conversion').reduce((a, t) => a + t.shares, 0);
     return { name: c.name, date: iss[0].date, close, shares: iss.reduce((a, t) => a + t.shares, 0), converted, cash, price: c.issuePrice, investors: new Set(iss.map(t => t.holderId)).size, post: ct.fullyDiluted * c.issuePrice, fd: ct.fullyDiluted };
   }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
-  const safesAll = data.ledger.filter(t => t.type === 'safe').sort((a, b) => a.date.localeCompare(b.date));
+  const safesAll = effectiveLedger(data).filter(t => t.type === 'safe').sort((a, b) => a.date.localeCompare(b.date));
   const st = deriveState(data, '9999-12-31');
   const total = rounds.reduce((a, r) => a + r.cash, 0) + safesAll.reduce((a, s) => a + s.amount, 0);
   return `<div class="head"><h1>Financing history</h1></div>
@@ -2224,7 +2233,7 @@ app.addEventListener('submit', (ev) => {
 app.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-portal-act]'); if (!b) return;
   ev.preventDefault();
-  handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded }).then(r => {
+  handlePortalAction(data, b, { asOf: ui.asOf, loaded: portalLoaded, current: () => data }).then(r => {
     if (r?.message) { if (location.hash.startsWith('#/documents')) toast(r.message); else ui.portalMsg = r.message; } if (r?.changed) save(); if (r?.documents) uploads.key = null;
     if (r?.reload) return reloadPortal(); render();
   }).catch(e => { ui.portalMsg = e.message; render(); });
@@ -2257,7 +2266,7 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'dash-custom') { const hidden = new Set(data.dashboard?.hidden || []); openDrawer({ title: 'Customize the overview', root: app, sticky: true, html: `<p class="muted">Choose what the overview shows. Changes apply straight away and are saved with the company.</p><div class="stack">${DASH_WIDGETS.map(([k, l]) => `<label class="check"><input type="checkbox" data-dashw="${k}" ${hidden.has(k) ? '' : 'checked'}> ${l}</label>`).join('')}</div>` }); }
   else if (act === 'sample') { data = sampleCompany(); save(); go('dashboard'); render(); }
   else if (act === 'csv') downloadCSV();
-  else if (act === 'undo') { if (await sure('Remove the most recently recorded ledger entry?')) { const last = [...data.ledger].sort((a, b) => (a.recorded || '').localeCompare(b.recorded || '')).pop(); data.ledger = data.ledger.filter(t => t !== last); save(); render(); } }
+  else if (act === 'undo') await undoLast(corrections);
   else if (act === 'cancelcert') { if (await sure('Cancel this certificate?')) { addTx({ type: 'cancel_cert', date: today(), certId: b.dataset.id }); render(); } }
   else if (act === 'transfer') transferDialog(b.dataset.id);
   else if (act.startsWith('sec-')) secAction(act.slice(4), b.dataset.id);
@@ -2265,7 +2274,7 @@ app.addEventListener('click', async (ev) => {
   else if (act === 'applyround') applyRound();
   else if (act === 'export') download('company.json', JSON.stringify(exportableData(data), null, 2), 'application/json');
   else if (act === 'export-sensitive') { if (await sure('This file will include the company tax ID (EIN). Keep it somewhere private. Continue?')) download('company-with-tax-id.json', JSON.stringify(exportableData(data, { includeSensitive: true }), null, 2), 'application/json'); }
-  else if (act === 'reset') { if (await sure(serverMode() ? 'Clear all data in this company? (Earlier versions stay available on the Companies page.)' : 'Delete all company data for this account?')) { clearData(user.email); render(); } }
+  else if (act === 'reset') { if (await sure(serverMode() ? 'Clear all data in this company? (Earlier versions stay available on the Companies page.)' : 'Delete all company data for this account?')) { try { await clearData(user.email); } catch (e) { alert(e.message); } render(); } }
   else if (act === 'expand') { const id = b.dataset.id; ui.expanded.has(id) ? ui.expanded.delete(id) : ui.expanded.add(id); render(); }
   else if (act === 'expandall') {
     const ids = [...app.querySelectorAll('[data-act="expand"]')].map(x => x.dataset.id);
@@ -2458,7 +2467,11 @@ app.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-pagesize]')) { location.hash = withQuery(route()[0], { page_size: ev.target.value, page: 1 }); }
   if (ev.target.matches('[data-import]')) {
     const file = ev.target.files[0]; if (!file) return;
-    file.text().then(t => { const d = JSON.parse(t); if (!d.ledger || !d.classes) return alert('Not a company file.'); data = d; save(); render(); });
+    file.text().then(t => importCompanyFile(JSON.parse(t), {
+      data: () => data,
+      replace: (d) => { data = d; save(); render(); },
+      reopen: () => { go('dashboard'); render(); },
+    })).catch(e => alert(e.message));
   }
   const f = ev.target.closest('form');
   if (f?.dataset.form === 'roundinput') { const d = new FormData(f); Object.assign(ui.roundForm, Object.fromEntries(d)); ui.roundForm.includeSafes = d.has('includeSafes'); ui.roundForm.proRataTake = d.has('proRataTake'); keepFocus(render); }
@@ -2654,7 +2667,7 @@ app.addEventListener('submit', async (ev) => {
       addTx({ type: 'repurchase', date: d.date, certId: c.id, shares: +d.shares, ...(d.price !== '' && d.price != null ? { price: +d.price } : {}), terminated: !!d.terminated, ...(d.terminated ? { terminationReason: d.terminationReason || 'other' } : {}), reason: (d.reason || '').trim() }); break;
     }
     case 'vest-amend': {
-      const iss = data.ledger.find(e => e.id === f.dataset.id && e.type === 'issue');
+      const iss = effectiveLedger(data).find(e => e.id === f.dataset.id && e.type === 'issue');
       if (!iss) return err('Vesting terms can be edited on shares that came from an issue entry.');
       if (!(+d.months >= 1)) return err('Vesting must last at least one month.');
       if ((+d.cliffMonths || 0) > +d.months) return err('The cliff cannot be longer than the vesting period.');
@@ -2766,14 +2779,16 @@ async function applyRound() {
   if (!inv) { inv = { id: uid('sh'), name: f.investor, type: 'entity', relationship: 'investor', email: '' }; data.stakeholders.push(inv); }
   const date = today();
   if (r.poolAdd > 0) addTx({ type: 'pool', date, poolId: data.pools[0].id, shares: r.poolAdd, note: f.className + ' pool top-up' });
-  for (const s of r.safes) {
+  for (const s of r.safes.filter(x => x.shares > 0)) {
     addTx({ type: 'issue', date, holderId: s.safe.holderId, classId: cls.id, shares: s.shares, price: +s.price.toFixed(6), source: 'SAFE conversion' });
     addTx({ type: 'safe_convert', date, safeId: s.safe.id, shares: s.shares });
   }
   const pr = proRataRights(data, st, r);
   const take = f.proRataTake && pr.rows.length;
   if (take) for (const x of pr.rows) if (x.maxShares > 0) addTx({ type: 'issue', date, holderId: x.holderId, classId: cls.id, shares: x.maxShares, price: +r.price.toFixed(6), note: f.className + ' (pro-rata)' });
-  addTx({ type: 'issue', date, holderId: inv.id, classId: cls.id, shares: take ? pr.leadShares : r.newShares, price: +r.price.toFixed(6), note: f.className });
+  const leadShares = take ? pr.leadShares : r.newShares;
+  const lead = { type: 'issue', date, holderId: inv.id, classId: cls.id, shares: leadShares };
+  if (leadShares > 0) addTx({ ...lead, price: +r.price.toFixed(6), note: f.className });
   ui.asOf = today();
   go('captable');
 }
@@ -2844,7 +2859,7 @@ function shFields(d) {
 async function mergeInto(keepId, dropId) {
   const keep = data.stakeholders.find(s => s.id === keepId), drop = data.stakeholders.find(s => s.id === dropId);
   if (!keep || !drop || !await sure(`Merge ${drop.name} into ${keep.name}? Everything held by ${drop.name} moves to ${keep.name} and the ${drop.name} record is removed.`)) return;
-  data = mergeStakeholders(data, keepId, dropId); save(); go('stakeholder/' + keepId); render();
+  data = mergeStakeholders(data, keepId, dropId, { by: user.email }); save(); go('stakeholder/' + keepId); render();
 }
 // Open a generated document in a new tab; if pop-ups are blocked, download it instead.
 function showHtml(html, title) {
@@ -2874,7 +2889,7 @@ function genHtml(kind, id) {
   }
   else if (kind === 'minutes') {
     const y = String(id);
-    const activity = data.ledger.filter(t => t.date.startsWith(y)).sort((a, b) => a.date.localeCompare(b.date)).map(t => ({ date: t.date, text: `${TX[t.type] || t.type}: ${plain(txDetail(t))}` }));
+    const activity = effectiveLedger(data).filter(t => t.date.startsWith(y)).sort((a, b) => a.date.localeCompare(b.date)).map(t => ({ date: t.date, text: `${TX[t.type] || t.type}: ${plain(txDetail(t))}` }));
     return pack(minutesDoc(data, y, activity), 'minutes-' + y);
   }
   else if (kind === 'saved') { const d = (data.documents || []).find(x => x.id === id); const t = d && TEMPLATES.find(x => x.id === d.templateId); if (t) return pack(renderTemplate(data, t, d.values), d.title); }
@@ -2961,7 +2976,10 @@ function docCtx() {
     store: createDocStore({ serverMode: serverMode(), companyId: cur?.id, canWrite: writable, owner: user.email }),
     applyToData: async (fn) => {
       const r = fn(data); save(); render();
-      if (serverMode()) { await storeFlush(); if (syncStatus().state !== 'saved') throw new Error('The changes could not be saved to the server yet. Check your connection; they are still open in this window.'); }
+      if (serverMode()) { await storeFlush(); const sync = syncStatus();
+        const offline = 'The changes could not be saved to the server yet. '
+          + 'Check your connection; they are still open in this window.';
+        if (sync.state !== 'saved') throw new Error(sync.state === 'refused' ? sync.message : offline); }
       return r;
     },
     onDone: () => { uploads.key = null; render(); },

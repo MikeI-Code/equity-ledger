@@ -4,6 +4,7 @@
 // the older "customised library report" entries ({id, base, name, opts}) have `base` instead,
 // so use isBuilderDef() to tell them apart.
 import { todayLocal, deriveState, capTable } from './model.js';
+import { effectiveLedger } from './corrections.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => todayLocal();
@@ -15,7 +16,7 @@ const nameOf = (data, id) => data.stakeholders.find(s => s.id === id)?.name || '
 const clsOf = (data, id) => data.classes.find(c => c.id === id)?.name || '';
 const f = (key, label, type = 'text') => ({ key, label, type });
 
-const TX_LABEL = { vesting_amend: 'Vesting terms recorded', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended' };
+const TX_LABEL = { correction: 'Entry corrected', holder_merge: 'Stakeholders merged', vesting_amend: 'Vesting terms recorded', issue: 'Shares issued', transfer: 'Shares transferred', cancel_cert: 'Certificate cancelled', pool: 'Plan reserve increased', grant: 'Options granted', exercise: 'Options exercised', terminate: 'Service terminated', safe: 'SAFE recorded', safe_convert: 'SAFE converted', safe_amend: 'SAFE terms amended' };
 
 // Each source: { id, label, fields:[{key,label,type:'text'|'number'|'date'}], rows(data, asOf) -> [object] }
 export const SOURCES = [
@@ -49,10 +50,10 @@ export const SOURCES = [
     rows(data, asOf) {
       const st = deriveState(data, '9999-12-31');
       const cert = (id) => st.allCerts.find(c => c.id === id);
-      return [...data.ledger].filter(t => t.date <= asOf).sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(t => {
-        const c = t.certId ? cert(t.certId) : null; const g = t.grantId ? data.ledger.find(x => x.id === t.grantId) : null;
+      return [...effectiveLedger(data)].filter(t => t.date <= asOf).sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(t => {
+        const c = t.certId ? cert(t.certId) : null; const g = t.grantId ? effectiveLedger(data).find(x => x.id === t.grantId) : null;
         const holderId = t.holderId || t.toHolderId || c?.holderId || g?.holderId;
-        const security = t.classId ? clsOf(data, t.classId) : c ? c.label : g ? g.label : t.poolId ? (data.pools.find(p => p.id === t.poolId)?.name || '') : t.safeId ? (data.ledger.find(x => x.id === t.safeId)?.label || '') : t.label || '';
+        const security = t.classId ? clsOf(data, t.classId) : c ? c.label : g ? g.label : t.poolId ? (data.pools.find(p => p.id === t.poolId)?.name || '') : t.safeId ? (effectiveLedger(data).find(x => x.id === t.safeId)?.label || '') : t.label || '';
         return { date: t.date, event: TX_LABEL[t.type] || t.type, holder: holderId ? nameOf(data, holderId) : '', security, shares: t.shares || 0, price: t.price || t.strike || 0, amount: t.amount || (t.shares && t.price ? t.shares * t.price : 0), note: t.note || t.source || '' };
       });
     },

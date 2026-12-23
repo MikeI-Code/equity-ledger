@@ -1,0 +1,134 @@
+// node src/ledgerClient.test.js : the browser side. A refused change stays on screen and is never written; "keep my
+// version" adds my entries on top of someone else's; clearing is the owner's operation; a viewer saves nothing.
+import { randomBytes } from 'node:crypto';
+import { MemoryAccountStore } from '../api/_lib/accounts/store.js';
+import { handleAccount } from '../api/_lib/accounts.js';
+import { rebase } from './rebase.js';
+
+let failed = 0;
+const assert = (c, m) => {
+  if (!c) {
+    failed += 1;
+    console.error('FAIL', m);
+  } else console.log('ok', m);
+};
+const ORIGIN = 'https://equity.example.test';
+const env = { NODE_ENV: 'production', DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), APP_ORIGIN: ORIGIN };
+const server = new MemoryAccountStore();
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+const issue = (id, shares, rest) => (
+  { id, type: 'issue', date: '2024-01-01', holderId: 'sh1', classId: 'cs', shares, price: 1, ...rest }
+);
+const start = {
+  company: { name: 'Acme Test Inc.' },
+  stakeholders: [{ id: 'sh1', name: 'Ada Example' }],
+  classes: [{ id: 'cs', name: 'Common', kind: 'common', authorized: 1000 }],
+  pools: [],
+  ledger: [issue('a', 100)],
+};
+
+// ---------- the merge on its own ----------
+const grant = (id, label) => ({ id, type: 'grant', date: '2024-01-01', holderId: 'sh1', shares: 1, label });
+const mine = clone(start);
+mine.ledger.push(grant('mine', 'ES-1'));
+mine.company.name = 'My name';
+mine.stakeholders.push({ id: 'sh2', name: 'Bo Example' });
+const theirs = clone(start);
+theirs.ledger.push(grant('theirs', 'ES-1'));
+theirs.stakeholders[0].email = 'ada@example.test';
+theirs.classes[0].authorized = 2000;
+const both = rebase(start, mine, theirs);
+assert(both.ledger.map((e) => e.id).join() === 'a,theirs,mine', 'my entries go on top of theirs');
+assert(both.ledger[2].label === 'ES-2', 'a grant number both picked is moved up on the unsaved one');
+assert(both.company.name === 'My name' && both.classes[0].authorized === 2000, 'each side keeps what it changed');
+assert(both.stakeholders.length === 2 && both.stakeholders[0].email === 'ada@example.test', 'records are merged by id');
+
+// ---------- the store against the real handler ----------
+const jar = { cookie: '' };
+const call = async (who, url, init = {}) => {
+  const headers = { ...init.headers };
+  if ((init.method || 'GET') !== 'GET') headers.origin = ORIGIN;
+  if (who.cookie) headers.cookie = 'account_session=' + who.cookie;
+  const res = await handleAccount(new Request(ORIGIN + url, { ...init, headers }), env, { store: server });
+  who.cookie = res.headers.get('set-cookie')?.match(/^account_session=([^;]*)/)?.[1] ?? who.cookie;
+  return res;
+};
+globalThis.fetch = (url, init) => call(jar, url, init);
+const memory = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+};
+globalThis.localStorage = memory();
+globalThis.sessionStorage = memory();
+globalThis.window = { addEventListener: () => {} };
+const store = await import('./store.js');
+
+await store.initStore();
+const email = await store.signUp({ name: 'Ada', email: 'ada@example.test', password: 'password-12345' });
+const co = (await store.createCompany('Acme Test Inc.', start)).id;
+const saved = async () => (await (await call(jar, `/api/account/companies/${co}/data`)).json());
+const change = async (fn) => {
+  const data = store.loadData(email);
+  fn(data);
+  store.saveData(email, data);
+  await store.flush();
+};
+
+await change((d) => d.ledger.push(issue('b', 50)));
+assert(store.syncStatus().state === 'saved' && (await saved()).data.ledger.length === 2, 'a new entry saves');
+
+await change((d) => { d.ledger[0].shares = 500; });
+assert(store.syncStatus().state === 'refused' && store.syncStatus().message.startsWith('Not saved.'),
+  'an edited entry is refused with a message');
+assert(store.loadData(email).ledger[0].shares === 500 && (await saved()).data.ledger[0].shares === 100,
+  'the work stays on screen and nothing is written');
+let blocked = false;
+await store.selectCompany(co).catch(() => {
+  blocked = true;
+});
+assert(blocked && store.loadData(email).ledger[0].shares === 500, 'refused work is not silently dropped');
+await store.reloadCompany();
+assert(store.loadData(email).ledger[0].shares === 100, 'discarding loads the saved version');
+
+await change((d) => d.ledger.push(issue('c', 5000)));
+assert(store.syncStatus().state === 'refused' && /authorized/.test(store.syncStatus().message),
+  'over-issuing is explained before it is sent');
+await change((d) => d.ledger.pop());
+assert(store.syncStatus().state === 'saved', 'removing an entry that was never saved is fine');
+
+// someone else saves first
+const other = { cookie: '' };
+const post = (url, body, method = 'POST', headers = {}) => call(other, '/api/account' + url,
+  { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+await post('/signup', { name: 'Bo', email: 'bo@example.test', password: 'password-12345' });
+const invite = await (await call(jar, `/api/account/companies/${co}/invites`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email: 'bo@example.test', role: 'admin' }),
+})).json();
+await post('/invites/accept', { token: invite.token });
+const now = await saved();
+await post(`/companies/${co}/data`, { data: { ...now.data, ledger: [...now.data.ledger, issue('theirs', 10)] } },
+  'PUT', { 'if-match': String(now.version) });
+await change((d) => d.ledger.push(issue('mine', 20)));
+assert(store.syncStatus().state === 'conflict', 'a stale save is a conflict');
+await store.keepMine();
+assert(store.syncStatus().state === 'saved'
+  && (await saved()).data.ledger.map((e) => e.id).join() === 'a,b,theirs,mine', 'keeping mine loses nothing of theirs');
+
+await store.clearData(email);
+assert((await saved()).data === null && store.loadData(email) === null, 'the owner clears through its own operation');
+
+// a viewer
+const bo = (await server.getUserByEmail('bo@example.test')).id;
+await call(jar, `/api/account/companies/${co}/members/${bo}`, {
+  method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'viewer' }),
+});
+jar.cookie = other.cookie;
+await store.initStore();
+await store.selectCompany(co);
+const before = (await saved()).version;
+store.saveData(email, start);
+assert(store.syncStatus().state === 'readonly' && (await saved()).version === before, 'a viewer saves nothing');
+
+process.exit(failed ? 1 : 0);

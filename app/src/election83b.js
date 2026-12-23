@@ -2,6 +2,7 @@
 // button on the tracker. Nothing is guessed: a figure the records do not hold is left empty, and `notes` says what to check.
 import { deriveState, elections83b, fmvAt, restrictedVested } from './model.js';
 import { isOpen } from './signhelp.js';
+import { effectiveLedger } from './corrections.js';
 
 const num = (x) => Math.round(+x || 0).toLocaleString('en-US');
 const BLANK = '_'.repeat(44); // room to write by hand
@@ -19,7 +20,7 @@ export const electionDoc = (data, txId) => (data.documents || []).filter(d => d.
 // { values, notes } for one issuance, or null when it is not one that can still be filed on time.
 export function prepareElection(data, txId, asOf) {
   const st = deriveState(data, asOf), row = elections83b(data, st, asOf).find(r => r.txId === txId);
-  const t = data.ledger.find(x => x.id === txId), cert = st.certs.find(c => c.id === txId);
+  const t = effectiveLedger(data).find(x => x.id === txId), cert = st.certs.find(c => c.id === txId);
   if (!row || row.status !== 'due' || !t || !cert) return null;
   const holder = data.stakeholders.find(s => s.id === cert.holderId), notes = [];
   const paid = t.type === 'grant' ? t.strike : t.price, hasPaid = paid != null && paid !== '' && Number.isFinite(+paid);

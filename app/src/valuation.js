@@ -11,6 +11,7 @@
 //     fractions to 6 decimals, years to 4 decimals; halves round away from zero (with a 1e-9 guard against binary
 //     representation error). Intermediate maths is never rounded.
 import { blackScholesCall, normCdf, waterfall, fmvAt, fmvExpiry, valuationRefreshMonths, REFRESH_INTERVALS, addMonths } from './model.js';
+import { effectiveLedger } from './corrections.js';
 export { REFRESH_INTERVALS, valuationRefreshMonths };
 
 export const DRAFT_BANNER = 'DRAFT ESTIMATE, NOT A 409A VALUATION';
@@ -138,7 +139,7 @@ export function snapshot(S) {
 export function latestPricedRound(data, asOf) {
   const pref = new Map(data.classes.filter(c => c.kind === 'preferred').map(c => [c.id, c]));
   let best = null;
-  for (const t of data.ledger) {
+  for (const t of effectiveLedger(data)) {
     if (t.type !== 'issue' || !pref.has(t.classId) || t.source === 'SAFE conversion' || t.date > asOf) continue;
     if (!best || t.date >= best.date) best = t;
   }
@@ -724,10 +725,10 @@ export function valuationAlerts(data, state, { asOf = state.asOf } = {}) {
     }
     for (const e of eventsSince(data, f.date, asOf)) add('warning', 'material-event', `${eventLabel(e)} on ${e.date}: "${e.note}". It happened after the last recorded value (${f.date}) and is a material event: the value should be refreshed.`, e.date);
     const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
-    const round = data.ledger.filter(t => t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion' && t.date > f.date && t.date <= asOf).sort((a, b) => b.date.localeCompare(a.date))[0];
+    const round = effectiveLedger(data).filter(t => t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion' && t.date > f.date && t.date <= asOf).sort((a, b) => b.date.localeCompare(a.date))[0];
     if (round) add('warning', 'material-round', `A priced round closed on ${round.date}, after the last recorded value (${f.date}). It is a material event: the value should be refreshed.`, round.date);
     const threshold = data.valuationSettings?.safeThreshold ?? DEFAULT_SAFE_THRESHOLD;
-    for (const t of data.ledger.filter(x => x.type === 'safe' && x.date > f.date && x.date <= asOf && x.amount >= threshold)) add('info', 'material-safe', `${t.label || 'A SAFE'} for $${Math.round(t.amount).toLocaleString('en-US')} was signed on ${t.date}, after the last recorded value (${f.date}). Large financings can make a value stale.`, t.date);
+    for (const t of effectiveLedger(data).filter(x => x.type === 'safe' && x.date > f.date && x.date <= asOf && x.amount >= threshold)) add('info', 'material-safe', `${t.label || 'A SAFE'} for $${Math.round(t.amount).toLocaleString('en-US')} was signed on ${t.date}, after the last recorded value (${f.date}). Large financings can make a value stale.`, t.date);
     const rev = [...(data.valuationSettings?.revenue || [])].filter(x => x.date <= asOf).sort((a, b) => a.date.localeCompare(b.date));
     if (rev.length >= 2) {
       const prior = [...rev].reverse().find(x => x.date <= f.date), cur = rev[rev.length - 1];
@@ -794,7 +795,7 @@ export function appraiserPackage(data, state, run, { includeEin = false, asOf = 
   const classRows = data.classes.map(c => ({ name: c.name, kind: c.kind, authorized: c.authorized, outstanding: byClass[c.id] || 0, issuePrice: c.issuePrice, liqPref: c.kind === 'preferred' ? (c.liqPref || 1) : '', participating: c.kind === 'preferred' ? (c.participating ? 'yes' : 'no') : '', cap: c.kind === 'preferred' && c.participating ? (c.participationCap || 'none') : '', seniority: c.kind === 'preferred' ? (c.seniority || 0) : '', conversion: c.kind === 'preferred' ? (c.conversionRatio || 1) : '' }));
   files['share_classes.csv'] = toCsv(['Class', 'Kind', 'Authorized', 'Outstanding', 'Original issue price', 'Liquidation preference (multiple)', 'Participating', 'Participation cap (multiple of issue price)', 'Seniority (higher is paid first)', 'Conversion ratio'], classRows.map(r => [r.name, r.kind, r.authorized, r.outstanding, r.issuePrice, r.liqPref, r.participating, r.cap, r.seniority, r.conversion]));
   // financing history
-  const fin = data.ledger.filter(t => t.type === 'issue' && data.classes.find(c => c.id === t.classId)?.kind === 'preferred' && t.date <= asOf).sort((a, b) => a.date.localeCompare(b.date));
+  const fin = effectiveLedger(data).filter(t => t.type === 'issue' && data.classes.find(c => c.id === t.classId)?.kind === 'preferred' && t.date <= asOf).sort((a, b) => a.date.localeCompare(b.date));
   files['financing_history.csv'] = toCsv(['Date', 'Class', 'Investor', 'Shares', 'Price per share', 'Amount', 'Source'], fin.map(t => [t.date, cls(t.classId), name(t.holderId), t.shares, t.price, roundUsd(t.shares * (t.price || 0)), t.source || t.note || '']));
   // options and warrants
   const live = state.grants.filter(g => g.outstanding > 0);

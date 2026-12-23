@@ -11,6 +11,7 @@ import { decryptJson } from '../accounts/datakey.js';
 import { stagePending } from '../accounts/mcp.js';
 import { parseFormationRecord, proposeFormation, proposalCounts, recordSummary, DROPPED_FIELDS, FormationError } from '../../../src/formationImport.js';
 import { blankData } from '../accounts/formationImport.js';
+import { effectiveLedger } from '../../../src/corrections.js';
 
 export class ToolError extends Error {}
 
@@ -80,9 +81,9 @@ export const TOOLS = [
     async run(ctx) {
       const { data, version, updatedAt } = await load(ctx);
       const c = await ctx.store.getCompany(ctx.companyId);
-      const dates = data.ledger.map(e => e.date).filter(Boolean).sort();
+      const dates = effectiveLedger(data).map(e => e.date).filter(Boolean).sort();
       const out = { companyId: ctx.companyId, name: data.company.name || c?.name || '', state: data.company.state || '', incorporated: data.company.incorporated || '',
-        counts: { stakeholders: data.stakeholders.length, shareClasses: data.classes.length, plans: data.pools.length, ledgerEntries: data.ledger.length, documents: arr(data.documents).length, valuations: data.fmvs.length },
+        counts: { stakeholders: data.stakeholders.length, shareClasses: data.classes.length, plans: data.pools.length, ledgerEntries: effectiveLedger(data).length, documents: arr(data.documents).length, valuations: data.fmvs.length },
         ledgerDateRange: dates.length ? { first: dates[0], last: dates[dates.length - 1] } : null, dataVersion: version, updatedAt,
         access: { yourRole: ctx.who.role, tokenScope: ctx.who.token.scope, canStageDrafts: ctx.who.canDraft } };
       return { summary: `${out.name || 'Company'}: ${out.counts.stakeholders} stakeholders, ${out.counts.shareClasses} share classes, ${out.counts.ledgerEntries} ledger entries. This token can ${ctx.who.canDraft ? 'read and stage drafts' : 'only read'}.`, data: out };
@@ -141,7 +142,7 @@ export const TOOLS = [
     async run(ctx, args) {
       checkDate(args.from, 'from'); checkDate(args.to, 'to');
       const { data } = await load(ctx); const limit = args.limit || 100;
-      const all = data.ledger.filter(e => (!args.from || e.date >= args.from) && (!args.to || e.date <= args.to)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+      const all = effectiveLedger(data).filter(e => (!args.from || e.date >= args.from) && (!args.to || e.date <= args.to)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
       const entries = all.slice(0, limit);
       return { summary: `${entries.length} of ${all.length} ledger entries${all.length > limit ? ' (more exist; narrow the dates or raise the limit)' : ''}.`, data: { total: all.length, returned: entries.length, truncated: all.length > limit, entries } };
     },

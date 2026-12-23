@@ -7,6 +7,7 @@ import { todayLocal, uid, deriveState, accessStatus } from './model.js';
 import { holderSnapshot, snapshotsForPublish } from './portal.js';
 import { confirmDialog, promptDialog } from './ui.js';
 import { saveBlob } from './docStore.js';
+import { previewEntries } from './ledgerCheck.js';
 
 const API = () => (globalThis.EQUITY_PORTAL_API || '/api/portal');
 const TOKEN_KEY = 'el_portal_admin_token';
@@ -69,17 +70,24 @@ export async function loadPortalAdmin() {
   } catch (e) { return { error: e.message, status: e.status, holders: [], requests: [] }; }
 }
 
-// Approve a request: writes the normal exercise entry to the ledger, then tells the server. If the server
-// call fails the ledger entry is removed again. The caller saves `data` and should republish afterwards.
-export async function approveRequest(data, req, { date = today(), note = '' } = {}) {
+// Approve a request: tells the server, then writes the normal exercise entry to the ledger (a ledger entry is never
+// taken out again). The caller saves `data` and should republish afterwards.
+export async function approveRequest(data, req, { date = today(), note = '', current = () => data } = {}) {
+  const company = globalThis.EQUITY_COMPANY_ID;
   const g = deriveState(data, date).grants.find(x => x.id === req.grantId);
   if (!g) throw new Error('That award is no longer on the ledger.');
   if (g.expired) throw new Error('That award has expired.');
   if (req.shares > g.exercisable) throw new Error(`Only ${num(g.exercisable)} can be exercised on ${date}. Decline the request or ask the holder for a smaller number.`);
   const tx = { id: uid('tx'), recorded: new Date().toISOString(), by: 'holder portal', type: 'exercise', date, grantId: g.id, shares: req.shares, note: 'Requested by the holder in the portal' };
-  data.ledger.push(tx);
-  try { await post(`/requests/${encodeURIComponent(req.id)}/decide`, { decision: 'approved', note, ledgerEntryId: tx.id }); }
-  catch (e) { data.ledger = data.ledger.filter(x => x.id !== tx.id); throw e; }
+  // checked before the holder is told: the ledger only ever gains an entry the server will accept
+  const problems = previewEntries(data, [tx]);
+  if (problems.length) throw new Error(problems.map((p) => p.message).join(' '));
+  await post(`/requests/${encodeURIComponent(req.id)}/decide`, { decision: 'approved', note, ledgerEntryId: tx.id });
+  // the app may have reloaded its copy (or opened another company) while the server was answering
+  if (globalThis.EQUITY_COMPANY_ID !== company) {
+    throw new Error('Approved, but another company is open now. Record the exercise on the company it belongs to.');
+  }
+  current().ledger.push(tx);
   return tx;
 }
 export const declineRequest = (req, note = '') => post(`/requests/${encodeURIComponent(req.id)}/decide`, { decision: 'declined', note });
@@ -141,7 +149,7 @@ export function portalAdminHtml(data, loaded = {}, { asOf = today() } = {}) {
 
 // One handler for every data-portal-act button and the token form. -> {message, changed, link?, reload}
 // `changed` means `data` was modified: save it. `reload` means re-run loadPortalAdmin() and re-render.
-export async function handlePortalAction(data, el, { asOf = today(), loaded } = {}) {
+export async function handlePortalAction(data, el, { asOf = today(), loaded, current = () => data } = {}) {
   const act = el.dataset.portalAct, id = el.dataset.id;
   try {
     if (act === 'refresh') return { message: '', changed: false, reload: true };
@@ -175,8 +183,8 @@ export async function handlePortalAction(data, el, { asOf = today(), loaded } = 
       if (!req) return { message: 'Refresh and try again.', changed: false, reload: true };
       if (act === 'decline') { const note = await promptDialog('Decline this request?', { label: 'Reason (the holder will see it)', confirmLabel: 'Decline', danger: true }); if (note === null) return { message: '', changed: false }; await declineRequest(req, note); return { message: 'Declined.', changed: false, reload: true }; }
       if (!await confirmDialog(`Approve ${num(req.shares)} units of ${req.grantLabel} for ${req.holderName}?`, { text: 'This records the exercise on the ledger.', confirmLabel: 'Approve and record' })) return { message: '', changed: false };
-      await approveRequest(data, req);
-      try { await publishSnapshots(data, asOf, [req.holderId]); } catch { /* the numbers update on the next publish */ }
+      await approveRequest(current(), req, { current });
+      try { await publishSnapshots(current(), asOf, [req.holderId]); } catch { /* the numbers update on the next publish */ }
       return { message: 'Approved and recorded on the ledger.', changed: true, reload: true };
     }
   } catch (e) { return { message: e.message, changed: false }; }

@@ -2,6 +2,7 @@
 // Pure functions only (no DOM), so they can be tested on their own.
 
 import { normalizeOcrText } from './ocrText.js';
+import { effectiveLedger, mergedName, META_TYPES } from './corrections.js';
 export const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 10);
 
 export function monthsBetween(a, b) {
@@ -68,7 +69,7 @@ function baseVested(grant, asOf) {
 export const TERMINATION_REASONS = { without_cause: 'Without cause', good_reason: 'Good reason', for_cause: 'For cause', resignation: 'Resignation', other: 'Other' };
 export const QUALIFYING_REASONS = ['without_cause', 'good_reason'];
 export const terminationReasonOf = (r) => (TERMINATION_REASONS[r] ? r : 'other');
-const cocList = (data) => (data.ledger || []).filter(e => e.type === 'change_of_control').sort((a, b) => a.date.localeCompare(b.date));
+const cocList = (data) => effectiveLedger(data).filter(e => e.type === 'change_of_control').sort((a, b) => a.date.localeCompare(b.date));
 
 // Accelerated shares for one award as of a date. `grant` needs shares, vesting fields, acceleration terms,
 // terminatedOn and terminationReason. Returns { amount, date, reason, coc, windowEnd }.
@@ -201,14 +202,21 @@ export function describeAcceleration(t) {
 }
 
 // ---------- Ledger → current state ----------
-export function deriveState(data, asOf = todayLocal()) {
+// opts.problems, when given, collects entries that could not take effect in full (see ledgerCheck.js). opts.labels keeps
+// certificate numbers from moving when an earlier issue is corrected.
+export function deriveState(data, asOf = todayLocal(), opts = {}) {
+  const note = (e, code, missing) => { if (opts.problems && missing > 0) opts.problems.push({ entryId: e.id, type: e.type, code, amount: missing }); };
+  const corrected = !opts.labels && (data.ledger || []).some(e => META_TYPES.includes(e.type));
+  const kept = opts.labels || (corrected ? originalLabels(data) : null);
   const certs = [];      // share certificates
   const grants = [];     // option, RSU, SAR and warrant grants
   const safes = [];      // SAFEs
   const repurchases = [], forfeits = [], payouts = [];
   const pools = data.pools.map(p => ({ ...p, reservedTotal: 0, granted: 0, returned: 0 }));
-  const counters = {};
-  const nextCert = (cls) => {
+  const counters = { ...kept?.counters };
+  const nextCert = (cls, certId) => {
+    const before = kept?.byId.get(certId);
+    if (before) return before;
     const prefix = cls.prefix || (cls.kind === 'common' ? 'CS' : 'P' + cls.name.replace(/[^A-Z]/g, '').slice(0, 2));
     counters[prefix] = (counters[prefix] || 0) + 1;
     return prefix + '-' + counters[prefix];
@@ -218,7 +226,7 @@ export function deriveState(data, asOf = todayLocal()) {
   const grantClass = (g) => { const pool = pools.find(x => x.id === g.poolId); return clsById[g.classId] || clsById[pool ? pool.classId : commonCls.id] || commonCls; };
   // Restricted stock keeps its schedule when it is split by a transfer.
   const scaled = (c, n) => c.restricted ? { ...c.restricted, original: c.restricted.original * n / c.shares } : undefined;
-  const entries = [...data.ledger].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const entries = [...effectiveLedger(data)].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const cocs = cocList(data).filter(c => c.date <= asOf);
   // vesting_amend entries (append-only corrections: the vesting terms of an issuance, e.g. from a formation record) replace the terms of the issue they name
   // A vesting_amend can carry the schedule (a `restricted` block, or a `vesting` { months, cliff, vestStart? }), the acceleration
@@ -235,7 +243,7 @@ export function deriveState(data, asOf = todayLocal()) {
     switch (e.type) {
       case 'issue': {
         const cls = clsById[e.classId];
-        const cert = { id: e.id, label: nextCert(cls), holderId: e.holderId, classId: e.classId, shares: e.shares, price: e.price || 0, date: e.date, status: 'outstanding', source: e.source || 'purchase' };
+        const cert = { id: e.id, label: nextCert(cls, e.id), holderId: e.holderId, classId: e.classId, shares: e.shares, price: e.price || 0, date: e.date, status: 'outstanding', source: e.source || 'purchase' };
         const va = vestAmend.get(e.id), aa = accelAmend.get(e.id);
         const rv = (va && (va.restricted || { vestStart: va.vesting.vestStart || e.date, months: +va.vesting.months, cliffMonths: +va.vesting.cliff || 0, every: 1 })) || e.restricted || (e.vesting && +e.vesting.months > 0 ? { vestStart: e.date, months: +e.vesting.months, cliffMonths: +e.vesting.cliff || 0, every: 1 } : null);
         if (rv) { cert.restricted = { vestStart: rv.vestStart || e.date, months: +rv.months || 0, cliffMonths: +rv.cliffMonths || 0, every: +rv.every || 1, original: e.shares, ...(aa ? accelTerms(amendAccelSource(aa), {}) : accelTerms(e.restricted || {}, e.vesting || {})) }; cert.awardType = 'RSA'; cert.awardLabel = e.label || ''; }
@@ -245,27 +253,33 @@ export function deriveState(data, asOf = todayLocal()) {
       }
       case 'transfer': {
         const c = certs.find(x => x.id === e.certId && x.status === 'outstanding');
-        if (!c || e.shares > c.shares) break;
+        if (!c || e.shares > c.shares) { note(e, 'transfer_over', e.shares - (c ? c.shares : 0)); break; }
         c.status = 'transferred';
         const cls = clsById[c.classId];
-        certs.push({ ...c, id: e.id, label: nextCert(cls), holderId: e.toHolderId, shares: e.shares, date: e.date, status: 'outstanding', source: 'transfer from ' + c.label, restricted: scaled(c, e.shares) });
-        if (c.shares > e.shares) certs.push({ ...c, id: e.id + '_r', label: nextCert(cls), shares: c.shares - e.shares, date: e.date, status: 'outstanding', source: 'balance of ' + c.label, restricted: scaled(c, c.shares - e.shares) });
+        certs.push({ ...c, id: e.id, label: nextCert(cls, e.id), holderId: e.toHolderId, shares: e.shares, date: e.date, status: 'outstanding', source: 'transfer from ' + c.label, restricted: scaled(c, e.shares) });
+        if (c.shares > e.shares) certs.push({ ...c, id: e.id + '_r', label: nextCert(cls, e.id + '_r'), shares: c.shares - e.shares, date: e.date, status: 'outstanding', source: 'balance of ' + c.label, restricted: scaled(c, c.shares - e.shares) });
         break;
       }
       case 'cancel_cert': {
-        const c = certs.find(x => x.id === e.certId); if (c) c.status = 'cancelled';
+        const c = certs.find(x => x.id === e.certId);
+        note(e, 'cancel_unavailable', c && c.status === 'outstanding' ? 0 : 1);
+        if (c) c.status = 'cancelled';
         break;
       }
       case 'repurchase': {
         // The company buys back unvested restricted shares, by default at the price the holder paid.
         const c = certs.find(x => x.id === e.certId && x.status === 'outstanding');
-        if (!c || !c.restricted) break;
+        if (!c || !c.restricted) { note(e, 'repurchase_over', e.shares || 1); break; }
         // a termination recorded with the repurchase (e.terminationReason) counts for acceleration; a qualifying
         // double-trigger departure with no CoC yet cannot be repurchased until the pre-CoC period has passed
         const rc = e.terminated ? { ...c, restricted: { ...c.restricted, terminatedOn: e.date, terminationReason: terminationReasonOf(e.terminationReason) } } : c;
-        if (accelLimboUntil(restrictedAsGrant(rc.restricted), e.date, cocs) > e.date) { if (e.terminated) c.restricted = rc.restricted; break; }
+        if (accelLimboUntil(restrictedAsGrant(rc.restricted), e.date, cocs) > e.date) {
+          if (e.terminated) c.restricted = rc.restricted; else note(e, 'repurchase_held', e.shares || 1);
+          break;
+        }
         const unvested = c.shares - restrictedVested(rc, e.date, cocs);
         const n = Math.min(e.shares == null ? unvested : e.shares, unvested);
+        if (!e.terminated) note(e, 'repurchase_over', (e.shares ?? Math.max(1, unvested)) - Math.max(0, n));
         if (!(n > 0)) { if (e.terminated) c.restricted = rc.restricted; break; } // nothing to buy back (all vested, e.g. accelerated), but the departure still counts
         const px = e.price != null ? +e.price : c.price;
         c.status = 'repurchased';
@@ -273,7 +287,7 @@ export function deriveState(data, asOf = todayLocal()) {
         const p = pools.find(x => x.id === c.poolId); if (p) p.returned += n;
         if (c.shares > n) {
           const r = { ...c.restricted }; if (e.terminated) { r.terminatedOn = e.date; r.terminationReason = terminationReasonOf(e.terminationReason); }
-          certs.push({ ...c, id: e.id + '_r', label: nextCert(clsById[c.classId]), shares: c.shares - n, status: 'outstanding', source: 'balance of ' + c.label + ' after repurchase', restricted: r });
+          certs.push({ ...c, id: e.id + '_r', label: nextCert(clsById[c.classId], e.id + '_r'), shares: c.shares - n, status: 'outstanding', source: 'balance of ' + c.label + ' after repurchase', restricted: r });
         }
         break;
       }
@@ -287,7 +301,7 @@ export function deriveState(data, asOf = todayLocal()) {
         if (type === 'RSA') {
           // restricted stock is issued at grant as a certificate, not tracked as units
           const cls = grantClass(e);
-          certs.push({ id: e.id, label: nextCert(cls), holderId: e.holderId, classId: cls.id, shares: e.shares, price: +e.strike || 0, date: e.date, status: 'outstanding', source: 'restricted stock award ' + (e.label || ''), awardType: 'RSA', awardLabel: e.label || '', poolId: e.poolId || undefined,
+          certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: e.holderId, classId: cls.id, shares: e.shares, price: +e.strike || 0, date: e.date, status: 'outstanding', source: 'restricted stock award ' + (e.label || ''), awardType: 'RSA', awardLabel: e.label || '', poolId: e.poolId || undefined,
             restricted: { vestStart: e.vestStart || e.date, months: +e.months || 0, cliffMonths: +e.cliffMonths || 0, every: +e.every || 1, original: e.shares, ...accelTerms(e) } });
           break;
         }
@@ -296,23 +310,24 @@ export function deriveState(data, asOf = todayLocal()) {
       }
       case 'exercise': {
         const g = grants.find(x => x.id === e.grantId);
-        if (!g) break;
-        if (g.expiresOn && e.date > g.expiresOn) break; // lapsed
+        if (!g) { note(e, 'exercise_over', e.shares); break; }
+        if (g.expiresOn && e.date > g.expiresOn) { note(e, 'exercise_lapsed', e.shares); break; }
         const avail = Math.min(vestedNet(g, e.date, cocs) - g.exercised, g.shares - g.exercised - g.cancelled);
         const n = Math.min(e.shares, avail);
+        note(e, 'exercise_over', e.shares - Math.max(0, n));
         if (!(n > 0)) break;
         const cls = grantClass(g);
         if (g.awardType === 'SAR') {
           // pays the gain over the base price, as cash or as shares worth that gain at the current value
           const f = e.fmv != null ? { value: +e.fmv } : fmvAt(data, e.date);
-          if (!f || !(f.value > 0)) break;
+          if (!f || !(f.value > 0)) { note(e, 'exercise_no_value', n); break; }
           const spread = Math.max(0, f.value - g.strike);
           const mode = e.settleIn || g.settleIn || 'cash';
           g.exercised += n;
           let issued = 0;
           if (mode === 'shares') {
             issued = Math.floor(n * spread / f.value);
-            if (issued > 0) certs.push({ id: e.id, label: nextCert(cls), holderId: g.holderId, classId: cls.id, shares: issued, price: 0, date: e.date, status: 'outstanding', source: 'SAR settlement of ' + g.label });
+            if (issued > 0) certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: g.holderId, classId: cls.id, shares: issued, price: 0, date: e.date, status: 'outstanding', source: 'SAR settlement of ' + g.label });
             g.sharesIssued += issued;
           } else g.cashPaid += n * spread;
           payouts.push({ id: e.id, grantId: g.id, label: g.label, holderId: g.holderId, date: e.date, units: n, base: g.strike, fmv: f.value, spread, mode, cash: mode === 'shares' ? 0 : n * spread, shares: issued });
@@ -320,27 +335,29 @@ export function deriveState(data, asOf = todayLocal()) {
           break;
         }
         g.exercised += n;
-        certs.push({ id: e.id, label: nextCert(cls), holderId: g.holderId, classId: cls.id, shares: n, price: g.strike, date: e.date, status: 'outstanding', source: 'exercise of ' + g.label });
+        certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: g.holderId, classId: cls.id, shares: n, price: g.strike, date: e.date, status: 'outstanding', source: 'exercise of ' + g.label });
         break;
       }
       case 'settle': {
         // vested RSUs turn into shares; the holder pays nothing
         const g = grants.find(x => x.id === e.grantId);
-        if (!g || g.awardType !== 'RSU') break;
+        if (!g || g.awardType !== 'RSU') { note(e, 'settle_over', e.shares || 1); break; }
         const avail = Math.min(vestedNet(g, e.date, cocs) - g.exercised, g.shares - g.exercised - g.cancelled);
         const n = Math.min(e.shares == null ? avail : e.shares, avail);
+        note(e, 'settle_over', (e.shares ?? Math.max(1, avail)) - Math.max(0, n));
         if (!(n > 0)) break;
         const cls = grantClass(g);
         g.exercised += n; g.settled += n;
-        certs.push({ id: e.id, label: nextCert(cls), holderId: g.holderId, classId: cls.id, shares: n, price: 0, date: e.date, status: 'outstanding', source: 'settlement of ' + g.label });
+        certs.push({ id: e.id, label: nextCert(cls, e.id), holderId: g.holderId, classId: cls.id, shares: n, price: 0, date: e.date, status: 'outstanding', source: 'settlement of ' + g.label });
         break;
       }
       case 'forfeit': {
         // the holder gives up awards that have not been exercised or settled; unvested units go first
         const g = grants.find(x => x.id === e.grantId);
-        if (!g) break;
+        if (!g) { note(e, 'forfeit_over', e.shares || 1); break; }
         const outst = g.shares - g.exercised - g.cancelled;
         const n = Math.min(e.shares == null ? outst : e.shares, outst);
+        note(e, 'forfeit_over', (e.shares ?? Math.max(1, outst)) - Math.max(0, n));
         if (!(n > 0)) break;
         const exercisable = Math.max(0, vestedNet(g, e.date, cocs) - g.exercised);
         const fromUnvested = Math.min(n, Math.max(0, outst - exercisable));
@@ -373,12 +390,15 @@ export function deriveState(data, asOf = todayLocal()) {
         safes.push({ ...e, status: 'outstanding' });
         break;
       case 'safe_convert': {
-        const s = safes.find(x => x.id === e.safeId); if (s) s.status = 'converted';
+        const s = safes.find(x => x.id === e.safeId);
+        note(e, 'safe_unavailable', s && s.status === 'outstanding' ? 0 : 1);
+        if (s) s.status = 'converted';
         break;
       }
       case 'safe_amend': {
         // e.g. an MFN holder adopting a later SAFE's better terms: the new terms apply from e.date.
         const s = safes.find(x => x.id === e.safeId && x.status === 'outstanding');
+        note(e, 'safe_unavailable', s ? 0 : 1);
         if (s) { if (e.cap != null) s.cap = e.cap; if (e.discount != null) s.discount = e.discount; s.amendedOn = e.date; s.amendedFrom = e.fromSafeId || null; }
         break;
       }
@@ -420,6 +440,18 @@ export function deriveState(data, asOf = todayLocal()) {
   }
   for (const p of pools) p.available = p.reservedTotal - p.granted + p.returned;
   return { changesOfControl: cocs, certs: certs.filter(c => c.status === 'outstanding'), allCerts: certs, grants, safes, pools, repurchases, forfeits, payouts, asOf };
+}
+
+// Certificate numbers as the ledger first read, so correcting one entry does not renumber the others.
+function originalLabels(data) {
+  const original = (data.ledger || []).filter(e => !META_TYPES.includes(e.type));
+  const labels = { byId: new Map(), counters: {} };
+  for (const c of deriveState({ ...data, ledger: original }, '9999-12-31', { labels }).allCerts) {
+    labels.byId.set(c.id, c.label);
+    const [, prefix, n] = /^(.*)-(\d+)$/.exec(c.label) || [];
+    if (prefix !== undefined) labels.counters[prefix] = Math.max(labels.counters[prefix] || 0, +n);
+  }
+  return labels;
 }
 
 // ---------- Cap table ----------
@@ -550,7 +582,7 @@ export const INFO_TERMS = { annualDays: 120, quarterlyDays: 45, budget: true };
 // issue of a class carrying information rights; data.company.infoSent records what went out.
 export function infoReports(data, asOf, { aheadMonths = 12 } = {}) {
   const ids = new Set(data.classes.filter(c => c.kind === 'preferred' && c.infoRights).map(c => c.id));
-  const first = data.ledger.filter(t => t.type === 'issue' && ids.has(t.classId) && t.date <= asOf).map(t => t.date).sort()[0];
+  const first = effectiveLedger(data).filter(t => t.type === 'issue' && ids.has(t.classId) && t.date <= asOf).map(t => t.date).sort()[0];
   if (!first) return [];
   const terms = { ...INFO_TERMS, ...(data.company.infoTerms || {}) };
   const sent = data.company.infoSent || {};
@@ -743,7 +775,7 @@ export function estimateFMV(data, state, { scenarios, discountRate, dlom }) {
 const MILESTONE = { issue: 'Shares issued', pool: 'Plan reserve changed', grant: 'Options granted', safe: 'SAFE signed', safe_convert: 'SAFEs converted', exercise: 'Options exercised', transfer: 'Shares transferred', terminate: 'Service ended', settle: 'RSUs settled', forfeit: 'Award given up', repurchase: 'Shares repurchased', change_of_control: 'Change of control' };
 export function milestoneDates(data) {
   const byDate = {};
-  for (const t of data.ledger) {
+  for (const t of effectiveLedger(data)) {
     const cls = t.type === 'issue' ? data.classes.find(c => c.id === t.classId) : null;
     const label = cls && cls.kind === 'preferred' ? cls.name + ' financing' : MILESTONE[t.type] || t.type;
     (byDate[t.date] = byDate[t.date] || new Set()).add(label);
@@ -764,7 +796,7 @@ export function healthChecks(data, state) {
   for (const p of state.pools) if (p.available < 0) issues.push({ level: 'error', text: `${p.name} has granted ${Math.abs(p.available).toLocaleString()} more options than it reserves.` });
   for (const c of state.certs) if (!c.price && c.source !== 'transfer') issues.push({ level: 'warning', text: `Certificate ${c.label} has no price paid recorded.` });
   const inc = data.company.incorporated;
-  for (const t of data.ledger) if (inc && t.date < inc) issues.push({ level: 'warning', text: `A ledger entry (${t.type}) is dated ${t.date}, before incorporation on ${inc}.` });
+  for (const t of effectiveLedger(data)) if (inc && t.date < inc) issues.push({ level: 'warning', text: `A ledger entry (${t.type}) is dated ${t.date}, before incorporation on ${inc}.` });
   for (const g of state.grants) {
     const prefBefore = state.certs.filter(c => c.date <= g.date && data.classes.find(x => x.id === c.classId)?.kind === 'preferred');
     const priced = ['ISO', 'NSO', 'SAR'].includes(awardTypeOf(g)); // RSUs and warrants may have no price tied to a 409A
@@ -803,7 +835,7 @@ export function fmvAt(data, date) {
   const f = list[0]; if (!f) return null;
   const expires = fmvExpiry(f, data);
   const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
-  const roundAfter = data.ledger.find(t => t.type === 'issue' && pref.has(t.classId) && t.date > f.date && t.date <= date);
+  const roundAfter = effectiveLedger(data).find(t => t.type === 'issue' && pref.has(t.classId) && t.date > f.date && t.date <= date);
   return { ...f, expires, expired: date > expires, roundAfter: roundAfter ? roundAfter.date : null, valid: date <= expires && !roundAfter };
 }
 
@@ -813,8 +845,8 @@ export function fmvAt(data, date) {
 export function fmvHistory(data, asOf) {
   const list = [...(data.fmvs || [])].sort((a, b) => a.date.localeCompare(b.date));
   const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
-  const prefIssues = data.ledger.filter(t => t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion').sort((a, b) => a.date.localeCompare(b.date));
-  const grants = data.ledger.filter(t => t.type === 'grant' && t.date <= asOf);
+  const prefIssues = effectiveLedger(data).filter(t => t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion').sort((a, b) => a.date.localeCompare(b.date));
+  const grants = effectiveLedger(data).filter(t => t.type === 'grant' && t.date <= asOf);
   return list.map((f, i) => {
     const prev = list[i - 1];
     const lastPref = [...prefIssues].reverse().find(t => t.date <= f.date);
@@ -904,8 +936,8 @@ export function isoSplit(data, state) {
 
 // Form 3921: one record per ISO exercise in a calendar year.
 export function form3921(data, year) {
-  const grants = Object.fromEntries(data.ledger.filter(t => t.type === 'grant').map(t => [t.id, t]));
-  return data.ledger.filter(t => t.type === 'exercise' && t.date.startsWith(String(year)) && grants[t.grantId] && awardTypeOf(grants[t.grantId]) === 'ISO')
+  const grants = Object.fromEntries(effectiveLedger(data).filter(t => t.type === 'grant').map(t => [t.id, t]));
+  return effectiveLedger(data).filter(t => t.type === 'exercise' && t.date.startsWith(String(year)) && grants[t.grantId] && awardTypeOf(grants[t.grantId]) === 'ISO')
     .map(t => { const g = grants[t.grantId]; const f = fmvAt(data, t.date); return { holderId: g.holderId, grantLabel: g.label, grantDate: g.date, exerciseDate: t.date, exercisePrice: g.strike, fmvOnExercise: f ? f.value : null, shares: t.shares }; });
 }
 
@@ -929,7 +961,9 @@ export function qsbsStatus(data, state, { grossAssets = 0, cCorp = true } = {}) 
 // ---------- Stakeholder management ----------
 // Which ledger entries name a stakeholder (as holder, buyer or SAFE holder).
 export function stakeholderRefs(data, id) {
-  return data.ledger.filter(t => t.holderId === id || t.toHolderId === id).length
+  // Voided entries still name their holder in the history, so they count; a merged record's entries have moved.
+  const entries = mergedName(data, id) ? effectiveLedger(data) : [...new Set([...effectiveLedger(data), ...data.ledger])];
+  return entries.filter(t => t.holderId === id || t.toHolderId === id).length
     + (data.drafts || []).reduce((a, s) => a + s.rows.filter(r => r.holderId === id).length, 0)
     + (data.promised || []).filter(p => p.holderId === id).length;
 }
@@ -964,19 +998,21 @@ export function stakeholderReview(data, state) {
   }
   return dedup;
 }
-// Merge one stakeholder into another: every ledger entry and draft row moves to the kept record,
-// blank details are filled from the merged one, and the merged record is removed.
-export function mergeStakeholders(data, keepId, dropId) {
+// Merge one stakeholder into another. Saved ledger entries are left as they were: a 'holder_merge' entry says the two
+// records are one (effectiveLedger resolves it). Drafts and promises move to the kept record, blank details are filled
+// from the merged one, and the merged record is removed.
+export function mergeStakeholders(data, keepId, dropId, { by = '', date = todayLocal() } = {}) {
   if (keepId === dropId) return data;
   const keep = data.stakeholders.find(s => s.id === keepId), drop = data.stakeholders.find(s => s.id === dropId);
   if (!keep || !drop) return data;
   const swap = (v) => v === dropId ? keepId : v;
   const merged = { ...keep };
   for (const k of ['email', 'title', 'employeeId', 'costCenter', 'address']) if (!merged[k] && drop[k]) merged[k] = drop[k];
+  const record = { id: uid('tx'), recorded: new Date().toISOString(), by, type: 'holder_merge', date, fromId: dropId, toId: keepId, fromName: drop.name, note: `${drop.name} merged into ${keep.name}` };
   return {
     ...data,
     stakeholders: data.stakeholders.filter(s => s.id !== dropId).map(s => s.id === keepId ? merged : s),
-    ledger: data.ledger.map(t => ({ ...t, ...(t.holderId ? { holderId: swap(t.holderId) } : {}), ...(t.toHolderId ? { toHolderId: swap(t.toHolderId) } : {}) })),
+    ledger: [...data.ledger, record],
     drafts: (data.drafts || []).map(s => ({ ...s, rows: s.rows.map(r => ({ ...r, holderId: swap(r.holderId) })) })),
     ...(data.promised ? { promised: data.promised.map(p => ({ ...p, holderId: swap(p.holderId) })) } : {}),
   };
@@ -1040,7 +1076,7 @@ export function deadlines(data, state, { from = state.asOf, months = 12, lookBac
   for (const s of state.safes.filter(x => x.status === 'outstanding' && x.kind === 'note' && x.maturity)) add(s.maturity, `${s.label} matures`, 'Convert, extend or repay the note.', 'safes', 'finance', true);
   const pref = new Set(data.classes.filter(c => c.kind === 'preferred').map(c => c.id));
   const firstSale = {};
-  for (const t of data.ledger) if ((t.type === 'safe') || (t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion')) { const k = t.type === 'safe' ? 'safe-' + t.id : 'round-' + t.classId; if (!firstSale[k] || t.date < firstSale[k].date) firstSale[k] = t; }
+  for (const t of effectiveLedger(data)) if ((t.type === 'safe') || (t.type === 'issue' && pref.has(t.classId) && t.source !== 'SAFE conversion')) { const k = t.type === 'safe' ? 'safe-' + t.id : 'round-' + t.classId; if (!firstSale[k] || t.date < firstSale[k].date) firstSale[k] = t; }
   for (const t of Object.values(firstSale)) add(plusDays(t.date, 15), 'File Form D with the SEC', `Due 15 days after the first sale on ${t.date}; state notice filings may also apply.`, 'ledger', 'filing');
   for (const g of state.grants) {
     if (g.terminatedOn && g.exercisable > 0) add(plusDays(g.terminatedOn, 90), `${g.label}: exercise window closes`, 'Vested options usually lapse 90 days after service ends (and lose ISO treatment after 3 months).', 'grant/' + g.id, 'people');
@@ -1143,7 +1179,7 @@ export function votingPower(data, state) {
 
 // When the records were last touched: a ledger with no entries for a year is likely out of date.
 export function lastActivity(data) {
-  return (data.ledger || []).reduce((m, t) => (t.date > m ? t.date : m), '');
+  return effectiveLedger(data).reduce((m, t) => (t.date > m ? t.date : m), '');
 }
 
 // ---------- Add a co-founder:a document packet, signatures, issuance and the 83(b) clock ----------
@@ -1523,7 +1559,7 @@ export function fundingRounds(data) {
   const byDate = (a, b) => a.date.localeCompare(b.date);
   const out = [];
   const common = data.classes.filter(c => c.kind === 'common').map(c => c.id);
-  const founding = data.ledger.filter(t => t.type === 'issue' && common.includes(t.classId) && !t.source).sort(byDate);
+  const founding = effectiveLedger(data).filter(t => t.type === 'issue' && common.includes(t.classId) && !t.source).sort(byDate);
   if (founding.length) {
     const first = founding[0].date;
     const day = founding.filter(t => t.date === first);
@@ -1533,14 +1569,14 @@ export function fundingRounds(data) {
     out.push({ kind: 'common', name: data.classes.find(c => c.id === day[0].classId)?.name || 'Common', date: first, close: first, price: pps, cash, shares: day.reduce((a, t) => a + t.shares, 0), investors: new Set(day.map(t => t.holderId)).size, fd, post: pps * fd });
   }
   for (const c of data.classes.filter(k => k.kind === 'preferred')) {
-    const iss = data.ledger.filter(t => t.type === 'issue' && t.classId === c.id).sort(byDate);
+    const iss = effectiveLedger(data).filter(t => t.type === 'issue' && t.classId === c.id).sort(byDate);
     if (!iss.length) continue;
     const close = iss[iss.length - 1].date;
     const fd = capTable(data, deriveState(data, close)).fullyDiluted;
     const pps = c.issuePrice || iss[0].price || 0;
     out.push({ kind: 'priced', name: c.name, date: iss[0].date, close, price: pps, cash: iss.filter(t => t.source !== 'SAFE conversion').reduce((a, t) => a + t.shares * (t.price || 0), 0), shares: iss.reduce((a, t) => a + t.shares, 0), investors: new Set(iss.map(t => t.holderId)).size, fd, post: pps * fd });
   }
-  for (const s of data.ledger.filter(t => t.type === 'safe').sort(byDate)) {
+  for (const s of effectiveLedger(data).filter(t => t.type === 'safe').sort(byDate)) {
     const fd = capTable(data, deriveState(data, s.date)).fullyDiluted;
     out.push({ kind: s.kind === 'note' ? 'note' : 'safe', name: s.label || 'SAFE', date: s.date, close: s.date, price: s.cap && fd ? s.cap / fd : 0, cash: s.amount, shares: 0, investors: 1, fd, post: s.cap || 0 });
   }
@@ -1596,7 +1632,7 @@ export function awardsSummary(data, state) {
 // SAFE terms: how this company's SAFEs mix a valuation cap and a discount, the investor count,
 // and where each cap sits against benchmark caps the person enters (25th/50th/75th).
 export function safeTermsMix(data, { benchmarks } = {}) {
-  const list = data.ledger.filter(t => t.type === 'safe' && t.kind !== 'note');
+  const list = effectiveLedger(data).filter(t => t.type === 'safe' && t.kind !== 'note');
   const kind = (s) => s.cap && s.discount ? 'cap-discount' : s.cap ? 'cap' : s.discount ? 'discount' : 'neither';
   const mix = { cap: 0, 'cap-discount': 0, discount: 0, neither: 0 };
   for (const s of list) mix[kind(s)]++;
@@ -1642,7 +1678,7 @@ export function equityStatement(data, state, holderId, { exitValues = [] } = {})
   for (const c of certs) byClass[c.classId] = (byClass[c.classId] || 0) + c.shares;
   const shares = certs.reduce((a, c) => a + c.shares, 0);
   const f = fmvAt(data, state.asOf); const fmv = f ? f.value : 0;
-  const lastPref = data.ledger.filter(t => t.type === 'issue' && data.classes.find(k => k.id === t.classId)?.kind === 'preferred' && t.date <= state.asOf && t.source !== 'SAFE conversion').sort((a, b) => b.date.localeCompare(a.date))[0];
+  const lastPref = effectiveLedger(data).filter(t => t.type === 'issue' && data.classes.find(k => k.id === t.classId)?.kind === 'preferred' && t.date <= state.asOf && t.source !== 'SAFE conversion').sort((a, b) => b.date.localeCompare(a.date))[0];
   const roundPrice = lastPref ? lastPref.price : 0;
   const grants = state.grants.filter(g => g.holderId === holderId).map(g => {
     const vestedLeft = Math.max(0, Math.min(g.outstanding, g.vested - g.exercised));
@@ -1843,7 +1879,7 @@ export function elections83b(data, state, asOf = state.asOf) {
   const recs = data.elections83b || [];
   const packets = data.packets || [];
   const out = [];
-  for (const t of data.ledger) {
+  for (const t of effectiveLedger(data)) {
     if (t.date > asOf) continue;
     const rec = recs.find(r => r.txId === t.id);
     const restricted = (t.type === 'issue' && (t.restricted || (t.vesting && +t.vesting.months > 0))) || (t.type === 'grant' && awardTypeOf(t) === 'RSA');

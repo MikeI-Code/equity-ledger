@@ -6,7 +6,8 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { classifyDocument, extractFields, analyzeDocument, parseDate, LOW_CONFIDENCE, DOC_TYPES, TYPE_IDS, fieldLabel, fieldKind, EXPECTED_FIELDS } from './docTypes.js';
-import { proposeChanges, applyChanges, defaultSelection, NotConfirmedError, findHolder } from './docApply.js';
+import { proposeChanges, applyChanges as applyUnchecked, defaultSelection, NotConfirmedError, findHolder } from './docApply.js';
+import { checkSave } from './ledgerCheck.js';
 import { maskEin, maskValue, maskEinsInText, scrubEins, exportableData, isSensitiveField } from './docSensitive.js';
 import { normalizeOcrText } from './ocrText.js';
 import { emptyCompany, deriveState, capTable, elections83b, sampleCompany } from './model.js';
@@ -16,6 +17,18 @@ import { MemoryAccountStore } from '../api/_lib/accounts/store.js';
 import { handleAccount } from '../api/_lib/accounts.js';
 import { loadKeys, decryptBytes } from '../api/_lib/accounts/datakey.js';
 import { sniffType, MAX_FILE_BYTES } from '../api/_lib/accounts/documents.js';
+
+// Every apply in this file must also be a save the server accepts.
+function applyChanges(data, ...rest) {
+  const before = structuredClone(data);
+  const result = applyUnchecked(data, ...rest);
+  const refused = checkSave(before, data);
+  if (refused.length) {
+    console.error('FAIL the server would refuse this apply:', refused.map((p) => p.message).join(' '));
+    process.exit(1);
+  }
+  return result;
+}
 
 let failed = 0;
 const assert = (c, m) => { if (!c) { failed++; console.error('FAIL', m); } else console.log('ok', m); };

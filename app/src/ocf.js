@@ -2,6 +2,7 @@
 // Reference: github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF. Written from memory of the
 // public schema; items marked UNCERTAIN should be validated against the schema before filing.
 import { deriveState, vestedShares } from './model.js';
+import { effectiveLedger } from './corrections.js';
 
 const CUR = 'USD';
 const money = (n) => ({ amount: String(n ?? 0), currency: CUR }); // OCF Monetary.amount is a numeric string
@@ -15,7 +16,7 @@ export function toOCF(data, { asOf } = {}) {
   const clsById = Object.fromEntries(data.classes.map(c => [c.id, c]));
   const planClass = (poolId) => data.pools.find(p => p.id === poolId)?.classId;
   const SEC_ID = (id) => 'sec_' + id; // security ids are prefixed so they never collide with stakeholder/class ids
-  const events = [...data.ledger].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const events = [...effectiveLedger(data)].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   const tx = [];
   const poolSeen = {};
 
@@ -110,7 +111,7 @@ export function toOCF(data, { asOf } = {}) {
         break;
       }
       case 'safe_convert': {
-        const res = data.ledger.find(x => x.type === 'issue' && x.source === 'SAFE conversion' && x.date === e.date && x.shares === e.shares);
+        const res = effectiveLedger(data).find(x => x.type === 'issue' && x.source === 'SAFE conversion' && x.date === e.date && x.shares === e.shares);
         tx.push({ object_type: 'TX_CONVERTIBLE_CONVERSION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.safeId), resulting_security_ids: res ? [SEC_ID(res.id)] : [] });
         break;
       }

@@ -500,7 +500,10 @@ export function ocfToLedger(input, { existing = null } = {}) {
       const pi = planInfo.get(t.stock_plan_id), pid = planMap.get(t.stock_plan_id), n = numOf(t.shares_reserved);
       if (!pi || !pid) { skip(t, `stock plan ${t.stock_plan_id} was not imported`); continue; }
       if (!Number.isInteger(n) || n < 0) { skip(t, 'shares_reserved is not a whole number'); continue; }
-      entries.push({ id: mint(t.id), type: 'pool', date, poolId: pid, shares: n - pi.last, note: 'Plan reserve adjusted', origin: origin(t) }); pi.last = n; ok(t); continue;
+      const change = { id: mint(t.id), type: 'pool', date, poolId: pid, shares: n - pi.last };
+      // an unchanged reserve records nothing
+      if (change.shares !== 0) entries.push({ ...change, note: 'Plan reserve adjusted', origin: origin(t) });
+      pi.last = n; ok(t); continue;
     }
     if (T === 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT') {
       const cid = clsMap.get(t.stock_class_id), n = numOf(t.new_shares_authorized);

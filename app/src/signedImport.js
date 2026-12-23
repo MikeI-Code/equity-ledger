@@ -16,6 +16,7 @@
 //
 // The hash we can check is the one the issuing install printed in its certificate: SHA-256 of the signed PDF's exact
 // bytes. We do not validate the PAdES seal itself (see SIGNED-IMPORT.md, "What verification does and does not prove").
+import { effectiveLedger } from './corrections.js';
 
 export class SignedImportError extends Error { constructor(message, code = 'invalid') { super(message); this.name = 'SignedImportError'; this.code = code; } }
 
@@ -264,7 +265,7 @@ export function ledgerLinks(data, proposal) {
   for (const it of proposal?.items || []) {
     if (it.kind !== 'ledger' || it.op?.op !== 'addLedger') continue;
     const e = it.op.entry, h = (data?.stakeholders || []).find((x) => norm(x.name) === norm(e.holderName));
-    const tx = h && (data?.ledger || []).find((t) => !ids.has(t.id) && t.type === e.type && t.holderId === h.id && t.date === e.date && (e.amount != null ? +t.amount === +e.amount : +t.shares === +e.shares));
+    const tx = h && effectiveLedger(data || {}).find((t) => !ids.has(t.id) && t.type === e.type && t.holderId === h.id && t.date === e.date && (e.amount != null ? +t.amount === +e.amount : +t.shares === +e.shares));
     if (tx) { ids.add(tx.id); out.push({ item: it.id, label: it.label, txId: tx.id }); }
   }
   return out;

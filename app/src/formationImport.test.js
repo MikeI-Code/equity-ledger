@@ -5,7 +5,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { emptyCompany, deriveState, capTable, normalizeData } from './model.js';
-import { applyChanges } from './docApply.js';
+import { applyChanges as applyUnchecked } from './docApply.js';
+import { checkSave } from './ledgerCheck.js';
 import { exportableData } from './docSensitive.js';
 import * as F from './formationImport.js';
 import { zipStore } from './zipWrite.js';
@@ -17,6 +18,18 @@ import { handleAccount } from '../api/_lib/accounts.js';
 import { handleMcp } from '../api/_lib/mcp.js';
 import { loadKeys, decryptBytes, decryptJson } from '../api/_lib/accounts/datakey.js';
 import { _resetLimiter } from '../api/_lib/portal.js';
+
+// Every apply in this file must also be a save the server accepts.
+function applyChanges(data, ...rest) {
+  const before = structuredClone(data);
+  const result = applyUnchecked(data, ...rest);
+  const refused = checkSave(before, data);
+  if (refused.length) {
+    console.error('FAIL the server would refuse this apply:', refused.map((p) => p.message).join(' '));
+    process.exit(1);
+  }
+  return result;
+}
 
 let failed = 0;
 const assert = (c, m) => { if (!c) { failed++; console.error('FAIL', m); } else console.log('ok', m); };
