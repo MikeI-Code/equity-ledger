@@ -2,6 +2,7 @@
 // Reads back the marks this app writes on its own OCF files (ocfMarkers.js): vesting figures, departures, splits and
 // the other things OCF states only in part. A file from elsewhere has no marks and is read as before.
 import { LEAVING_REASONS, isWindow } from './exerciseWindow.js';
+import { isConditions } from './fieldRules.js';
 import { marksOf } from './ocfMarkers.js';
 
 /** @typedef {Record<string, any>} Row */
@@ -51,29 +52,62 @@ export function restrictedAward(issue, tx, refused) {
   };
 }
 
+const isText = (/** @type {unknown} */ v) => typeof v === 'string' && v.length <= 200;
+const isCount = (/** @type {unknown} */ v) => Number.isSafeInteger(v) && Number(v) >= 0;
+const json = (/** @type {string | undefined} */ text) => {
+  try {
+    return JSON.parse(text || 'null');
+  } catch {
+    return null;
+  }
+};
+
 /**
- * The tender offer a buyback was marked with, in the ids of the imported records; null when there is none.
+ * The tender offer a company buyback was marked with, field by field, in the ids of the imported records. The file is
+ * not trusted: an offer is what lets a buyback take vested shares, so one that does not add up is dropped.
  * @param {Row} tx
  * @param {Map<string, string>} classes OCF class id to imported id
  * @returns {Row | null}
  */
 export function markedTender(tx, classes) {
-  try {
-    const offer = JSON.parse(marksOf(tx).tender?.offer || 'null');
-    const classId = offer && classes.get(offer.classId);
-    return classId && typeof offer.id === 'string' ? { ...offer, classId, holderIds: [] } : null;
-  } catch {
-    return null;
-  }
+  const offer = json(marksOf(tx).tender?.offer);
+  const classId = offer && classes.get(offer.classId);
+  const sound = classId && isText(offer.id) && offer.id && isText(offer.name ?? '') && offer.buyer === 'company'
+    && Number.isFinite(offer.price) && offer.price > 0 && isDay(offer.opensOn) && isDay(offer.closesOn)
+    && isCount(offer.maxShares) && isCount(offer.perHolderLimit) && !offer.cancelled;
+  if (!sound) return null;
+  const { id, name, price, buyer, opensOn, closesOn, maxShares, perHolderLimit } = offer;
+  return { id, name: name || 'Tender offer', classId, price, buyer, opensOn, closesOn, maxShares, perHolderLimit,
+    holderIds: [] };
+}
+
+/**
+ * The acceleration terms, conditions and results an award or restricted stock was marked with.
+ * @param {Row} tx
+ * @returns {{ acceleration: Row, conditions: Row, results: Row[] }} empty where the file says nothing usable
+ */
+export function markedTerms(tx) {
+  const marks = marksOf(tx);
+  const terms = json(marks.accel?.terms) || {};
+  const conditions = json(marks.conditions?.list);
+  const results = json(marks.results?.list);
+  const figures = ['accelPct', 'doubleTriggerWindowMonths', 'preWindowMonths']
+    .filter((key) => Number.isFinite(terms[key]) && terms[key] >= 0 && terms[key] <= 1200);
+  return {
+    acceleration: ['single', 'double'].includes(terms.acceleration) ? {
+      acceleration: terms.acceleration, ...Object.fromEntries(figures.map((key) => [key, terms[key]])),
+      ...(terms.accelIfNotAssumed === true ? { accelIfNotAssumed: true } : {}),
+    } : {},
+    conditions: isConditions(conditions) ? { conditions } : {},
+    results: (Array.isArray(results) ? results : []).filter((r) => r && isDay(r.date) && isText(r.conditionId)
+      && Number.isFinite(r.pct) && r.pct >= 0 && r.pct <= 100),
+  };
 }
 
 /** The departure a repurchase records with it. */
 export function markedRepurchase(/** @type {Row} */ tx) {
-  const { tender, left } = marksOf(tx);
-  return {
-    ...(tender?.id ? { tenderId: tender.id } : {}),
-    ...(left ? { terminated: true, terminationReason: left.reason } : {}),
-  };
+  const { left } = marksOf(tx);
+  return left ? { terminated: true, terminationReason: left.reason } : {};
 }
 
 /**
@@ -113,30 +147,56 @@ export function markedSar(/** @type {Row} */ tx) {
   return fmv && (m?.mode === 'cash' || m?.mode === 'shares') ? { fmv, settleIn: m.mode } : null;
 }
 
+/** Puts an entry after the others of its day, but ahead of the kinds that depend on it. */
+function place(/** @type {Row[]} */ entries, /** @type {Row} */ entry, /** @type {string[]} */ ahead) {
+  const at = entries.findIndex((e) => e.date > entry.date || (e.date === entry.date && ahead.includes(e.type)));
+  entries.splice(at < 0 ? entries.length : at, 0, entry);
+}
+
+const from = (/** @type {Row} */ tx) => ({ format: 'ocf', id: tx.id, object_type: tx.object_type });
+
 /**
- * Ends service again for every security marked as belonging to someone who had left. Entered before any repurchase of
- * the same day, which is how the departure was recorded in the first place.
+ * Enters what OCF states only as its effects, or not at all: sales of the company, the results of performance
+ * conditions, and the departure of everyone marked as having left (before any repurchase of the same day, which is how
+ * it was recorded in the first place).
  * @param {Row[]} entries in date order; changed in place
  * @param {Map<string, { tx: Row, kind: string, entryId: string }>} made securities by OCF id
+ * @param {Row | null | undefined} issuer
  * @param {(id: string) => string} mint
  */
-export function restoreDepartures(entries, made, mint) {
+export function restoreEvents(entries, made, issuer, mint) {
+  const sales = json(marksOf(issuer).control?.sales);
+  for (const sale of Array.isArray(sales) ? sales : []) {
+    if (!isDay(sale?.date)) continue;
+    place(entries, {
+      id: mint('sale_' + sale.date), type: 'change_of_control', date: sale.date,
+      ...(typeof sale.acquirerAssumes === 'boolean' ? { acquirerAssumes: sale.acquirerAssumes } : {}),
+    }, []);
+  }
+  for (const { tx, kind, entryId } of made.values()) {
+    if (kind !== 'grant') continue;
+    for (const { date, conditionId, pct } of markedTerms(tx).results) {
+      place(entries, {
+        id: mint(`${tx.id}_${conditionId}`), type: 'performance', date, grantId: entryId, conditionId, pct,
+        origin: from(tx),
+      }, ['exercise', 'settle', 'cash_out', 'forfeit']);
+    }
+  }
   for (const { tx, kind, entryId } of made.values()) {
     const m = marksOf(tx).left;
     if (!m || !isDay(m.on) || (kind !== 'grant' && kind !== 'cert')) continue;
-    const entry = {
+    place(entries, {
       id: mint(tx.id + '_left'), type: 'terminate', date: m.on,
       ...(kind === 'grant' ? { grantId: entryId } : { certId: entryId }),
       reason: LEAVING_REASONS.includes(m.reason) ? m.reason : 'other',
-      ...(isDay(m.until) ? { exercisableUntil: m.until } : {}),
-      origin: { format: 'ocf', id: tx.id, object_type: tx.object_type },
-    };
-    const at = entries.findIndex((e) => e.date > entry.date || (e.date === entry.date && e.type === 'repurchase'));
-    entries.splice(at < 0 ? entries.length : at, 0, entry);
+      ...(isDay(m.until) ? { exercisableUntil: m.until } : {}), origin: from(tx),
+    }, ['repurchase']);
   }
 }
 
-/** Whether a cancellation only repeats what a departure will do again when the ledger is replayed. */
-export const followsFromDeparture = (/** @type {Row} */ tx, /** @type {Row | undefined} */ issuance) => (
-  !!marksOf(tx).derived && !!marksOf(issuance).left
-);
+/** Whether a cancellation only repeats what replaying a departure or a result will do again. */
+export function followsFromReplay(/** @type {Row} */ tx, /** @type {Row | undefined} */ issuance) {
+  const by = marksOf(tx).derived?.by;
+  const marks = marksOf(issuance);
+  return by === 'performance' ? !!marks.results : !!by && !!marks.left;
+}

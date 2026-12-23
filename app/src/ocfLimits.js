@@ -6,14 +6,16 @@ import { effectiveLedger } from './corrections.js';
 
 /** @typedef {Record<string, any>} Row */
 
-const PREFIX = 'Not in this file: ';
+const PREFIX = 'OCF cannot hold: ';
+// written as comments (ocfMarkers.js), so this app reads them back and no other tool will
+const OWN = ': written only in notes this app reads, so other tools will not see them';
 
 const counted = (/** @type {number} */ n, /** @type {string} */ one, /** @type {string} */ many) => (
   `${n} ${n === 1 ? one : many}`
 );
 
 /**
- * The records left out, one plain sentence each.
+ * The records the format cannot hold, one plain sentence each, saying what happens to them.
  * @param {any} data
  * @param {string} [asOf]
  * @returns {string[]} [] when the file holds everything
@@ -29,11 +31,10 @@ export function omissions(data, asOf) {
   const found = /** @type {[number, string, string, string][]} */ ([
     [state.phantoms.length, 'phantom award', 'phantom awards', ', which are paid in cash and are not securities'],
     [state.grants.filter((/** @type {Row} */ g) => g.conditions?.length).length, 'award with performance conditions',
-      'awards with performance conditions', ': the conditions and their results. Such an award reads back as vesting '
-      + 'with time only'],
+      'awards with performance conditions', OWN],
     [terms.filter((t) => t.acceleration && t.acceleration !== 'none').length, 'set of acceleration terms',
-      'sets of acceleration terms', ', so nothing vests early when the file is read back'],
-    [of('change_of_control'), 'change of control', 'changes of control', ''],
+      'sets of acceleration terms', OWN],
+    [of('change_of_control'), 'change of control', 'changes of control', OWN],
     [[...offered.grants, ...offered.rsaAwards].filter((a) => a.offerStatus === 'offered').length,
       'offer not yet answered', 'offers not yet answered', ': those awards read back as accepted'],
     [awards.filter((a) => a.approval).length, 'award approval record', 'award approval records', ''],

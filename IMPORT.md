@@ -61,31 +61,26 @@ objects concerned: exact vesting figures, departures, restricted stock awards, s
 offers, split figures and anti-dilution adjustments. The import reads them back, so holdings, vesting, plan balances
 and prices come out as they were. Other tools ignore these lines, and a file without them is read by the rules above.
 
-The export does not hold the following, and lists whichever apply to the company in the file (`issuer.comments`), on
+OCF has no place for the following. The export lists whichever apply to the company in the file (`issuer.comments`), on
 screen before the download, and in the assistant tool's answer. The import repeats the list as warnings.
 
+- Performance conditions and their results, acceleration terms and changes of control. These are written in the `el:`
+  lines, so this app reads them back; other tools see only the cancellations and exercises that followed.
+
+And these are not in the file at all:
+
 - Phantom units (paid in cash, not securities).
-- Performance conditions and their results (the units a result cancelled are written as cancellations).
-- Acceleration terms and changes of control.
 - Offers not yet answered (they read back as accepted) and award approval records.
 - The history of SAFE, note and vesting amendments, corrections and merged stakeholders: the file has the terms and
   records in force.
 - Board and internal valuations (only 409A valuations are written).
 
-### Acceleration terms are not carried by OCF here (a known gap)
+### Acceleration terms in files from elsewhere
 
-Awards and restricted stock can carry acceleration terms in the ledger: single or double trigger, the percent of unvested
-shares, the window before and after a change in control and the qualifying terminations (see the README and
-[MCP.md](MCP.md)). The export writes only the schedule (months, cliff, period) as OCF vesting terms. It does not write the
-acceleration terms, and the import does not read them. OCF has no field for "accelerate N% if terminated without cause
-within M months of a change in control". The closest constructs are event-based vesting conditions, which cannot say what
-the terms mean, and the `TX_VESTING_ACCELERATION` transaction, which records an acceleration that has already happened (a
-quantity on a date) rather than the terms that cause one. Both are left unmapped rather than guessed.
-
-A round trip through OCF therefore drops the acceleration terms of an award or restricted stock certificate, and vested
-counts on dates after an acceleration will differ. A `vesting_amend` entry (how terms are recorded for restricted stock
-issued earlier) is written as the schedule of the shares, not as an event. Keep the terms with the agreement and re-enter them in the ledger
-after an import.
+OCF has no field for "accelerate N% if terminated without cause within M months of a change in control". Event-based
+vesting conditions cannot say what the terms mean, and `TX_VESTING_ACCELERATION` records an acceleration that has
+happened rather than the terms that cause one. Both are left unmapped rather than guessed, so enter the terms in the
+ledger after importing a file from another tool.
 
 ## Reconciliation
 

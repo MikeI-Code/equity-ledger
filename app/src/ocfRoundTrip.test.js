@@ -59,6 +59,12 @@ const safe = (/** @type {Row} */ more = {}) => ({
   discount: 20, rate: 0, maturity: '', label: 'SAFE-1', ...more,
 });
 
+const sale = (/** @type {Row} */ more = {}) => ({ id: 'coc', type: 'change_of_control', date: '2025-03-01', ...more });
+const launch = { id: 'c', name: 'Launch', kind: 'event', due: '2027-01-01', units: 1000 };
+const met = (/** @type {number} */ pct) => (
+  { id: 'pf', type: 'performance', date: '2024-06-01', grantId: 'g1', conditionId: 'c', pct }
+);
+
 /** Everything that round-trips, by name. */
 const CASES = {
   'shares issued': company([stock(), preferred]),
@@ -145,6 +151,21 @@ const CASES = {
   'SAFE converted': company([safe(), stock({ id: 'sc', date: '2025-03-01', holderId: 'bo', classId: 'pre',
     shares: 60000, price: 1.6, source: 'SAFE conversion', safeId: 'sf' }),
   { id: 'cn', type: 'safe_convert', date: '2025-03-01', safeId: 'sf', shares: 60000 }]),
+  'sale speeds up vesting': company([grant({ acceleration: 'single' }), sale(), exercise({ shares: 4800 })]),
+  'sale, then the holder leaves': company([grant({ acceleration: 'single', accelPct: 50 }), sale(),
+    leave({ grantId: 'g1', date: '2025-07-01' })]),
+  'leaving soon after a sale': company([grant({ acceleration: 'double' }), sale({ acquirerAssumes: true }),
+    leave({ grantId: 'g1', date: '2025-07-01', reason: 'without_cause' })]),
+  'restricted stock sped up by a sale': company([stock({ restricted: { vestStart: '2024-01-10', months: 48,
+    cliffMonths: 12, every: 1, acceleration: 'single' } }), sale()]),
+  'condition met and exercised early': company([grant({ conditions: [launch] }), met(100),
+    exercise({ date: '2024-07-01', shares: 1000 })]),
+  'condition met in part, holder leaves': company([grant({ conditions: [launch] }), met(40),
+    leave({ grantId: 'g1', date: '2025-07-01' })]),
+  'units earned by a condition settled': company([grant({ awardType: 'RSU', optionType: 'RSU', strike: 0,
+    conditions: [launch] }), met(100), { id: 'st', type: 'settle', date: '2024-07-01', grantId: 'g1', shares: 1000 }]),
+  'warrant forfeited': company([grant({ awardType: 'WARRANT', optionType: 'WARRANT', poolId: undefined,
+    classId: 'com' }), { id: 'ff', type: 'forfeit', date: '2025-06-01', grantId: 'g1', shares: 1000 }]),
   'corrected and merged': /** @type {any} */ ({ ...company([stock(), stock({ id: 's2', holderId: 'bo' }),
     { id: 'c1', type: 'correction', date: '2024-02-01', targetId: 's1', action: 'void', reason: 'entered twice' },
     { id: 'hm', type: 'holder_merge', date: '2024-02-02', fromId: 'bo', toId: 'ada', fromName: 'Bo Sample' }]) }),
@@ -202,6 +223,42 @@ for (const [name, data] of Object.entries(CASES)) {
     { files: [], report });
   const refused = checkSave(host, merged);
   assert(!refused.length, `${name}: it can be added to a company ${refused.map((p) => p.message).join('; ')}`);
+}
+
+// ---------- a file dated in the past says what was true then ----------
+for (const [name, data] of Object.entries(CASES)) {
+  const wrong = DATES.filter((date) => {
+    const { draft, report } = ocfToLedger(toOCF(data, { asOf: date }));
+    const back = companyFromDraft(draft, draft.company.name, /** @type {any} */ ({ report }));
+    return JSON.stringify(picture(back, date)) !== JSON.stringify(picture(data, date)) || !report.reconciliation.ok;
+  });
+  assert(!wrong.length, `${name}: a file as of a date matches that date ${wrong.join(' ')}`);
+}
+
+// an amendment made later is not in a file dated before it
+const amended = company([stock(), { id: 'va', type: 'vesting_amend', date: '2025-06-01', certId: 's1',
+  restricted: { vestStart: '2024-01-10', months: 48, cliffMonths: 12, every: 1 } }]);
+const earlier = ocfToLedger(toOCF(amended, { asOf: '2024-03-01' })).draft.entries.find((e) => e.type === 'issue');
+assert(earlier && !/** @type {Row} */ (earlier).restricted, 'a vesting amendment dated after the file is not in it');
+
+// ---------- a tender buyback read back into a company that has the offer already ----------
+{
+  const data = CASES['tender buyback'];
+  const host = { ...company([]), tenderOffers: structuredClone(data.tenderOffers) };
+  const { draft, report } = ocfToLedger(toOCF(data), { existing: host });
+  const merged = applyDraftToData(structuredClone(host), draft, { files: [], report });
+  const refused = checkSave(host, merged);
+  assert(!refused.length, `tender offer already there: can be added ${refused.map((p) => p.message).join('; ')}`);
+  // an offer the file only half states is not taken: the buyback is then reported, as for any other file
+  const bad = /** @type {Row} */ (toOCF(data));
+  for (const item of bad['Transactions.ocf.json'].items) {
+    item.comments = item.comments?.map((/** @type {string} */ c) => (c.startsWith('el:tender')
+      ? `el:tender id=tender1 offer=${encodeURIComponent(JSON.stringify({ id: 'tender1', classId: 'com',
+        price: 'lots', closesOn: 'soon', extra: { anything: 1 } }))}` : c));
+  }
+  const read = ocfToLedger(bad);
+  assert(!read.draft.tenderOffers && read.report.skipped.some((s) => s.id === 'tx_tb'),
+    'a tender offer that does not add up is not believed');
 }
 
 // ---------- what the format cannot carry is named in the file ----------

@@ -12,8 +12,8 @@ import { confirmDialog } from './ui.js';
  */
 export async function exportOcf(data, options, { confirm = confirmDialog, download = downloadOCF } = {}) {
   const left = omissions(data, options.asOf);
-  const agreed = !left.length || await confirm('Some records will not be in this file', {
-    text: `Open Cap Table Format cannot hold them: ${left.join(' ')} Keep your own record of them.`,
+  const agreed = !left.length || await confirm('Some records do not fit in this file', {
+    text: `Open Cap Table Format cannot hold: ${left.join(' ')} Keep your own record of them.`,
     confirmLabel: 'Download the file',
   });
   if (agreed) download(data, options);

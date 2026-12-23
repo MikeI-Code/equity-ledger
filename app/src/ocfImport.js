@@ -12,8 +12,8 @@ import { windowFromOcf, fromComments } from './ocfEvents.js';
 import { marksOf, isMark } from './ocfMarkers.js';
 import { statedOmissions } from './ocfLimits.js';
 import {
-  markedVesting, markedWindow, markedRepurchase, markedTender, restrictedAward, splitEntry, markedAdjustment, markedSar, restoreDepartures,
-  followsFromDeparture,
+  markedVesting, markedWindow, markedRepurchase, markedTender, restrictedAward, splitEntry, markedAdjustment, markedSar, restoreEvents,
+  followsFromReplay, markedTerms,
 } from './ocfRestore.js';
 
 export class OCFImportError extends Error {
@@ -236,7 +236,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
   const skip = (o, reason) => skipped.push({ object_type: o?.object_type || 'UNKNOWN', id: o?.id ?? null, reason });
   const ok = (o) => { mapped++; byType[o.object_type] = (byType[o.object_type] || 0) + 1; };
   const warn = (m) => { if (!warnings.includes(m)) warnings.push(m); };
-  const taken = new Set([...arr(existing?.stakeholders), ...arr(existing?.classes), ...arr(existing?.pools || existing?.plans), ...arr(existing?.ledger)].map(x => x.id));
+  const taken = new Set([...arr(existing?.stakeholders), ...arr(existing?.classes), ...arr(existing?.pools || existing?.plans), ...arr(existing?.ledger), ...arr(existing?.tenderOffers)].map(x => x.id));
   const mint = (id) => { let n = String(id), k = 1; while (taken.has(n)) n = (k === 1 ? 'ocf_' : 'ocf' + k + '_') + id, k++; taken.add(n); return n; };
 
   // --- company ---
@@ -379,7 +379,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
         if (t.stock_plan_id) { const pid = planMap.get(t.stock_plan_id); if (pid) e.poolId = pid; else warn(`Issuance ${t.id} refers to plan ${t.stock_plan_id}, which was not imported; it is not counted against a plan.`); }
         const vf = vestingFor(t);
         if (vf.error) warn(`Issuance ${t.id}: ${vf.error}; the shares are imported as fully vested.`);
-        else if (!vf.none) e.restricted = { vestStart: vf.vestStart, months: vf.months, cliffMonths: vf.cliffMonths, every: vf.every };
+        else if (!vf.none) e.restricted = { vestStart: vf.vestStart, months: vf.months, cliffMonths: vf.cliffMonths, every: vf.every, ...markedTerms(t).acceleration };
         if (arr(t.vestings).length) warn(`Issuance ${t.id} lists dated vestings; the ledger recomputes vesting from the schedule instead.`);
         entries.push(restrictedAward(e, t, refused.has(t.security_id))); track(t.security_id, { kind: 'cert', entryId: e.id, holderId, classId, shares, restricted: !!e.restricted }); ok(t); continue;
       }
@@ -413,6 +413,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
         if (vf.none) { if (warrant) { e.vestStart = date; e.months = 0; e.cliffMonths = 0; e.every = 1; } else { e.vestStart = date; e.months = 1; e.cliffMonths = 0; e.every = 1; if (!noVestWarn) { noVestWarn = true; warn('Some grants have no vesting terms; the ledger needs a schedule, so they are imported as vesting in full one month after the grant date.'); } } }
         else { e.vestStart = vf.vestStart; e.months = vf.months; e.cliffMonths = vf.cliffMonths; e.every = vf.every; }
         if (t.early_exercisable) e.allowEarlyExercise = true;
+        Object.assign(e, markedTerms(t).acceleration, markedTerms(t).conditions);
         if (arr(t.termination_exercise_windows).length) warn('Termination exercise windows are not imported (the ledger does not track them).');
         entries.push(e); // the class a split of it goes by: its own, else its plan's, else common
         const classId = e.classId || plans.find(p => p.id === e.poolId)?.classId || commonCls?.id;
@@ -483,18 +484,19 @@ export function ocfToLedger(input, { existing = null } = {}) {
       if (!sec || sec.kind !== 'cert') { gone(); kept(false); continue; }
       const q = posInt(t.quantity), px = monetary(t.price);
       const extra = markedRepurchase(t);
-      if (!sec.restricted && !extra.tenderId) { skip(t, 'the ledger can only repurchase unvested restricted stock, and this certificate has no vesting'); kept(false); continue; }
+      const offer = markedTender(t, clsMap);
+      if (offer && !tenders.has(offer.id)) tenders.set(offer.id, { ...offer, id: mint(offer.id) });
+      if (offer) extra.tenderId = tenders.get(offer.id).id;
+      if (!sec.restricted && !offer) { skip(t, 'the ledger can only repurchase unvested restricted stock, and this certificate has no vesting'); kept(false); continue; }
       if (!(q > 0) || q > sec.shares || !(px >= 0)) { skip(t, 'quantity or price is invalid'); kept(false); continue; }
       entries.push({ id: mint(t.id), type: 'repurchase', date, certId: sec.entryId, shares: q, price: px, ...extra, ...note(t), origin: origin(t) });
-      const offer = markedTender(t, clsMap);
-      if (offer) tenders.set(offer.id, offer);
       if (q < sec.shares) { const nid = t.balance_security_id; if (nid) { track(nid, { ...sec, entryId: entries[entries.length - 1].id + '_r', shares: sec.shares - q }); } warn(`Repurchase ${t.id} leaves a balance; later transactions on it are only imported if the balance security id is given.`); }
       kept(q < sec.shares);
       secs.delete(t.security_id); ok(t); continue;
     }
     if (GRANT_CANCEL.has(T)) {
       if (!sec || sec.kind !== 'grant') { gone(); continue; }
-      if (followsFromDeparture(t, issBySec.get(t.security_id))) { ok(t); continue; }
+      if (followsFromReplay(t, issBySec.get(t.security_id))) { ok(t); continue; }
       const q = posInt(t.quantity), left = sec.shares - sec.used;
       if (!(q > 0) || q > left) { skip(t, 'quantity is not a positive whole number within the outstanding units'); continue; }
       const paid = fromComments(t.comments).cashOut;
@@ -590,6 +592,8 @@ export function ocfToLedger(input, { existing = null } = {}) {
     }
     if (T === 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT') { skip(t, 'the company-wide authorized total is not tracked; authorized shares are kept per class'); continue; }
     if (T === 'TX_VESTING_START') {
+      // shares bought early started vesting before the exercise that made them
+      if (child.has(t.security_id)) { ok(t); continue; }
       if (!sec || (sec.kind !== 'grant' && sec.kind !== 'cert')) { gone(); continue; }
       ok(t); continue; // applied as the vesting start of the security when it was imported
     }
@@ -629,7 +633,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
 
   // sort entries by date (stable)
   entries.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-  restoreDepartures(entries, made, mint);
+  restoreEvents(entries, made, iss, mint);
   const draft = { company, stakeholders, classes, plans, fmvs, entries, ...(tenders.size ? { tenderOffers: [...tenders.values()] } : {}) };
   const asOf = [...allDates, normDate(P.manifest?.as_of)].filter(Boolean).sort().pop() || '';
   const reconciliation = reconcile(O, draft, asOf, { shMap, clsMap, planMap, warn });

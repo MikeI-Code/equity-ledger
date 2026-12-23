@@ -90,18 +90,14 @@ export function departedGrants(data, events, e) {
 }
 
 /**
- * Units of a grant that ending service cancelled. After a split, a result, an early exercise or a cash-out the grant
- * entry no longer says what was left, so the ledger is read with and without the departure.
+ * Units of a grant that ending service cancelled: the ledger read with and without the departure, so that splits,
+ * results, early exercises, forfeits and acceleration are all counted.
  * @param {CompanyData} data
  * @param {Record<string, any>} e the terminate entry
- * @returns {number | null} null when the grant entry's own figures are still right
+ * @returns {number}
  */
 export function cancelledByDeparture(data, e) {
   const ledger = /** @type {Record<string, any>[]} */ (effectiveLedger(data));
-  const changed = ledger.some((x) => x.date <= e.date && (x.type === 'split'
-    || (x.grantId === e.grantId && (x.type === 'cash_out' || x.type === 'performance' || x.early))
-    || (x.id === e.grantId && x.conditions)));
-  if (!changed) return null;
   const at = (/** @type {Record<string, any>[]} */ entries) => deriveState(
     { ...data, ledger: /** @type {any} */ (entries) }, e.date,
   ).grants.find((g) => g.id === e.grantId)?.cancelled || 0;

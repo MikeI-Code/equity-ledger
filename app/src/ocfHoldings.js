@@ -3,7 +3,7 @@
 // notes, and the marks that let this app read a departure or a vesting schedule back as it was.
 import { windowDays, LEAVING_REASONS, DEFAULT_WINDOW_DAYS } from './exerciseWindow.js';
 import { asIssued } from './ocfEvents.js';
-import { mark, addComments } from './ocfMarkers.js';
+import { mark, addComments, marksOf } from './ocfMarkers.js';
 
 /** @typedef {Record<string, any>} Row */
 /**
@@ -15,6 +15,38 @@ import { mark, addComments } from './ocfMarkers.js';
  */
 
 const SEC = (/** @type {string} */ id) => 'sec_' + id;
+
+const ACCELERATION = ['acceleration', 'accelPct', 'doubleTriggerWindowMonths', 'preWindowMonths',
+  'accelIfNotAssumed'];
+
+/** The acceleration terms of an award or of restricted stock, which OCF has no field for. */
+function accelerationMarks(/** @type {Row} */ terms) {
+  if (!terms.acceleration || terms.acceleration === 'none') return [];
+  return [mark('accel', { terms: Object.fromEntries(ACCELERATION.map((key) => [key, terms[key]])) })];
+}
+
+/**
+ * The terms of an award OCF cannot state: acceleration, performance conditions and the results recorded for them.
+ * @param {Row} grant
+ * @param {Row[]} ledger the entries in force up to the date of the file
+ * @returns {string[]}
+ */
+export function awardMarks(grant, ledger) {
+  const results = ledger.filter((e) => e.type === 'performance' && e.grantId === grant.id)
+    .map(({ date, conditionId, pct }) => ({ date, conditionId, pct }));
+  return [
+    ...accelerationMarks(grant),
+    ...(grant.conditions?.length ? [mark('conditions', { list: grant.conditions })] : []),
+    ...(results.length ? [mark('results', { list: results })] : []),
+  ];
+}
+
+/** The sales of the company, which set off acceleration. */
+export function saleMarks(/** @type {Row[]} */ ledger) {
+  const sales = ledger.filter((e) => e.type === 'change_of_control')
+    .map(({ date, acquirerAssumes }) => ({ date, acquirerAssumes }));
+  return sales.length ? [mark('control', { sales })] : [];
+}
 
 /**
  * The vesting of a schedule: the OCF terms for other tools, and the exact figures for this one.
@@ -48,7 +80,8 @@ export function stockIssuance(cert, tx, held) {
   };
   const vesting = cert.restricted ? vestingOf(cert.restricted, held) : null;
   if (vesting?.vesting_terms_id) Object.assign(item, { vesting_terms_id: vesting.vesting_terms_id });
-  return addComments(item, ...(tx.comments || []), ...(vesting ? [vesting.comment] : []));
+  return addComments(item, ...(tx.comments || []),
+    ...(vesting ? [vesting.comment, ...accelerationMarks(cert.restricted)] : []));
 }
 
 /**
@@ -129,6 +162,29 @@ const left = (/** @type {string} */ on, /** @type {string} */ reason, /** @type 
 );
 
 /**
+ * OCF dates the start of vesting in a transaction of its own, and names warrant cancellations apart.
+ * @param {Row[]} transactions changed in place
+ */
+export function completeTransactions(transactions) {
+  const warrants = new Set(transactions.filter((t) => t.object_type === 'TX_WARRANT_ISSUANCE')
+    .map((t) => t.security_id));
+  const starts = [];
+  for (const tx of transactions) {
+    if (tx.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION' && warrants.has(tx.security_id)) {
+      tx.object_type = 'TX_WARRANT_CANCELLATION';
+    }
+    const start = tx.vesting_terms_id && marksOf(tx).vesting?.start;
+    if (start && start !== tx.date) {
+      starts.push({
+        object_type: 'TX_VESTING_START', id: tx.id + '_vs', date: start, security_id: tx.security_id,
+        vesting_condition_id: tx.vesting_terms_id + '_start',
+      });
+    }
+  }
+  transactions.unshift(...starts);
+}
+
+/**
  * Says on each security that its holder's service ended, so that reading the file back ends it again. OCF only has the
  * cancellations a departure caused, and a departure that cancelled nothing would be lost.
  * @param {Row[]} transactions
@@ -142,8 +198,7 @@ export function markDepartures(transactions, held, asOf = '9999-12-31') {
     if (!/_ISSUANCE$/.test(tx.object_type)) continue;
     const grant = grants.get(tx.security_id);
     const restricted = stock.get(tx.security_id)?.restricted;
-    // what a departure cancels of an award with conditions cannot be worked out again without them
-    if (grant?.terminatedOn && !grant.conditions && grant.terminatedOn <= asOf) {
+    if (grant?.terminatedOn && grant.terminatedOn <= asOf) {
       addComments(tx, left(grant.terminatedOn, grant.terminationReason, grant.windowClosesOn || 'none'));
     } else if (restricted?.terminatedOn && restricted.terminatedOn <= asOf && restricted.terminatedOn >= tx.date) {
       addComments(tx, left(restricted.terminatedOn, restricted.terminationReason, ''));

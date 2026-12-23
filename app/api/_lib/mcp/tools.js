@@ -168,7 +168,7 @@ export const TOOLS = [
       const { data } = await load(ctx);
       const files = Object.entries(toOCF(data, { asOf: args.asOf })).map(([name, json]) => ({ name, json }));
       const left = omissions(data, args.asOf);
-      const gaps = left.length ? ` Not in the files: ${left.join(' ')}` : '';
+      const gaps = left.length ? ` OCF cannot hold: ${left.join(' ')}` : '';
       return { summary: `Exported ${files.length} OCF files: ${files.map(f => f.name).join(', ')}.${gaps}`, data: { files, notIncluded: left } };
     },
   },

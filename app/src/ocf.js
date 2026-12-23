@@ -1,10 +1,10 @@
 // Open Cap Table Format (OCF) export (requirement 3.3). Maps the ledger to OCF 1.x JSON files.
 // Reference: github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF. Written from memory of the
 // public schema; items marked UNCERTAIN should be validated against the schema before filing.
-import { deriveState, vestedShares, awardTypeOf } from './model.js';
+import { deriveState, awardTypeOf } from './model.js';
 import {
   vestingOf, stockIssuance, exerciseTransactions, forfeitTransactions, convertibleIssuance, markDepartures,
-  windowMarks,
+  windowMarks, awardMarks, saleMarks, completeTransactions,
 } from './ocfHoldings.js';
 import { mark, addComments } from './ocfMarkers.js';
 import { omissionComments } from './ocfLimits.js';
@@ -24,14 +24,17 @@ export function toOCF(data, { asOf } = {}) {
   currency = data.company?.currency || 'USD';
   const st = deriveState(data, '9999-12-31');
   const certById = Object.fromEntries(st.allCerts.map(c => [c.id, c]));
+  const inForce = deriveState(data, asOf || '9999-12-31'); // SAFE and vesting terms as amended by then
+  // the numbers come from the whole history; the vesting of shares is the one on the date of the file
+  for (const c of inForce.allCerts) if (certById[c.id]) certById[c.id] = { ...certById[c.id], restricted: c.restricted };
   const clsById = Object.fromEntries(data.classes.map(c => [c.id, c]));
   const planClass = (poolId) => data.pools.find(p => p.id === poolId)?.classId;
   const SEC_ID = (id) => 'sec_' + id; // security ids are prefixed so they never collide with stakeholder/class ids
   const events = securityEntries([...effectiveLedger(data)]).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const dated = events.filter(e => !asOf || e.date <= asOf);
   const tx = [];
   const poolSeen = {};
   const held = { state: st, certs: certById, money, termsFor: (schedule) => (schedule.months ? vtId(schedule) : undefined) };
-  const inForce = deriveState(data, asOf || '9999-12-31'); // the terms of a SAFE as amended by then
 
   // Stakeholders
   const stakeholders = data.stakeholders.map(s => ({
@@ -104,12 +107,11 @@ export function toOCF(data, { asOf } = {}) {
         const warrant = award === 'WARRANT';
         const vesting = vestingOf({ vestStart: e.vestStart || e.date, months: e.months, cliffMonths: e.cliffMonths, every: e.every }, held);
         const terms = vesting.vesting_terms_id ? { vesting_terms_id: vesting.vesting_terms_id } : {};
-        if (vesting.vesting_terms_id && e.vestStart && e.vestStart !== e.date) tx.push({ object_type: 'TX_VESTING_START', id: 'tx_' + e.id + '_vs', date: e.vestStart, security_id: SEC_ID(e.id), vesting_condition_id: terms.vesting_terms_id + '_start' });
         const common = { id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.id), custom_id: e.label || e.id, stakeholder_id: e.holderId, quantity: num(e.shares), ...(e.poolId ? { stock_plan_id: e.poolId } : {}), ...terms, security_law_exemptions: [] };
         const issuance = warrant
           ? { object_type: 'TX_WARRANT_ISSUANCE', ...common, ...(e.classId ? { stock_class_id: e.classId } : {}), exercise_price: money(e.strike || 0), purchase_price: money(0), exercise_triggers: [], warrant_expiration_date: e.expiresOn || null }
           : { object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE', ...common, ...(e.allowEarlyExercise ? { early_exercisable: true } : {}), ...compensationOf({ ...e, awardType: award }, money), stock_class_id: e.classId || planClass(e.poolId), expiration_date: e.expiresOn || null, termination_exercise_windows: exerciseWindows(data, e) };
-        tx.push(addComments(issuance, vesting.comment, ...windowMarks(data, e)));
+        tx.push(addComments(issuance, vesting.comment, ...windowMarks(data, e), ...awardMarks(e, dated)));
         break;
       }
       case 'exercise': case 'settle': {
@@ -127,7 +129,7 @@ export function toOCF(data, { asOf } = {}) {
         for (const one of departedGrants(data, events, e)) {
           const g = events.find(x => x.type === 'grant' && x.id === one.grantId);
           if (!g) continue;
-          const unvested = cancelledByDeparture(data, one) ?? g.shares - vestedShares(g, e.date);
+          const unvested = cancelledByDeparture(data, one);
           const id = e.grantId ? 'tx_' + e.id : `tx_${e.id}_${g.id}`;
           if (unvested > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id, date: e.date, security_id: SEC_ID(g.id), quantity: num(unvested), reason_text: 'Service ended: unvested options cancelled', comments: [mark('derived', { by: 'departure' })] });
         }
@@ -155,7 +157,7 @@ export function toOCF(data, { asOf } = {}) {
       case 'performance': {
         const missed = (id) => deriveState({ ...data, ledger: effectiveLedger(data).filter(x => x.id !== id) }, e.date).grants.find(x => x.id === e.grantId)?.cancelled || 0;
         const gone = (deriveState(data, e.date).grants.find(x => x.id === e.grantId)?.cancelled || 0) - missed(e.id);
-        if (gone > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(gone), reason_text: 'Performance condition not met' });
+        if (gone > 0) tx.push({ object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION', id: 'tx_' + e.id, date: e.date, security_id: SEC_ID(e.grantId), quantity: num(gone), reason_text: 'Performance condition not met', comments: [mark('derived', { by: 'performance' })] });
         break;
       }
       // What has no case here (safe_amend, approval, offer, ...) is named in the issuer comments (ocfLimits.js).
@@ -164,6 +166,7 @@ export function toOCF(data, { asOf } = {}) {
   tx.push(...lapseTransactions(data, asOf), ...refusalTransactions(data, asOf));
   if (asOf) for (let i = tx.length - 1; i >= 0; i--) if (tx[i].date > asOf) tx.splice(i, 1);
   markDepartures(tx, held, asOf);
+  completeTransactions(tx);
 
   // Valuations from data.fmvs. Board determinations and internal estimates are not 409A valuations, so they are not exported as one. UNCERTAIN: valuation_type '409A'; stock_class_id should be the common class.
   const common = data.classes.find(c => c.kind === 'common');
@@ -172,7 +175,7 @@ export function toOCF(data, { asOf } = {}) {
   const files = {};
   const wrap = (file_type, items) => ({ file_type, items });
   const issuer = { id: 'issuer_1', legal_name: data.company.name, country_of_formation: 'US', ...(data.company.incorporated ? { formation_date: data.company.incorporated } : {}), ...(data.company.state ? { country_subdivision_of_formation: data.company.state === 'Delaware' ? 'US-DE' : data.company.state } : {}) };
-  addComments(issuer, ...omissionComments(data, asOf));
+  addComments(issuer, ...omissionComments(data, asOf), ...saleMarks(dated));
   const manifest = { file_type: 'OCF_MANIFEST_FILE', ocf_version: '1.0.0', schema_version: '1.0.0', generated_by: 'Equity Ledger', issuer, as_of: asOf || undefined, stakeholders_files: [{ filepath: FILES.stakeholders }], stock_classes_files: [{ filepath: FILES.classes }], stock_plans_files: [{ filepath: FILES.plans }], transactions_files: [{ filepath: FILES.transactions }] };
   files[FILES.stakeholders] = wrap('OCF_STAKEHOLDERS_FILE', stakeholders);
   files[FILES.classes] = wrap('OCF_STOCK_CLASSES_FILE', stockClasses);
