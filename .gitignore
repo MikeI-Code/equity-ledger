@@ -1,14 +1,9 @@
-# local research and tooling output
-investigation.cany/
-capture/
-checks/
-inbox/
-agent-session.jsonl
-build-activity.log
-craft.json
-feed.json
-usage.json
 node_modules/
+
+# settings and secrets
+.env
+.env.*
+!.env.example
 
 # holder portal dev data (accounts, sessions)
 app/server/.portal-data.json
