@@ -2,6 +2,7 @@
 // Loading a company file over the open company. On the server the ledger is append-only, so a file that would change
 // or drop recorded entries cannot replace it; it can become a new company instead.
 import { checkSave } from './ledgerCheck.js';
+import { markedFields } from './plainValues.js';
 import { attributionProblems } from './attribution.js';
 import { normalizeData } from './model.js';
 import { serverMode, createCompany, currentCompany, flush, syncStatus } from './store.js';
@@ -20,6 +21,9 @@ import { confirmDialog, toast } from './ui.js';
  */
 export async function importCompanyFile(parsed, ctx) {
   if (!Array.isArray(parsed?.ledger) || !Array.isArray(parsed?.classes)) return toast('Not a company file.', 'error');
+  if (markedFields(ctx.data(), parsed).length) {
+    return toast('This file has ids, dates or amounts that are not readable, so it was not loaded.', 'error');
+  }
   const file = normalizeData(parsed);
   // a file loaded over an empty ledger is a history import: it keeps the names and times it has
   const historyImport = !ctx.data()?.ledger?.length;

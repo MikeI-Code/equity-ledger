@@ -272,7 +272,8 @@ The NSO estimate for such units assumes the election is filed.
 Enter a window (opening and closing day), a settlement price per share, the award types, and whether only people still
 in service may ask. A unit pays the price less its exercise price (RSUs and phantom units: the price). The holder asks
 and signs, you approve or decline, you pay through your bank, then **Record payout**: one `cash_out` entry cancels the
-units and records the amount, date and reference.
+units and records the amount, date and reference. The holder can withdraw the request until you approve it; after that,
+calling it off is yours to do.
 
 ## Email notifications (Amazon SES)
 
@@ -378,7 +379,7 @@ Holder (cookie `portal_session`):
 | `POST /2fa/start`, `/2fa/enable`, `/2fa/disable` | Authenticator app setup; 8 backup codes shown once. |
 | `POST /requests/quote` | `{grantId, shares, kind, method, early}` -> the terms, their hash and the estimate. |
 | `POST /requests` | The quote's choices with `{name, termsHash, note}`. Without saved records: `{grantId, shares, note}`. |
-| `POST /requests/:id/cancel`, `/payment` | Withdraw before paying. `{reference, paidOn, uploadId}` reports a payment. |
+| `POST /requests/:id/cancel`, `/payment` | Withdraw before paying (a cash-out: before it is approved). `{reference, paidOn, uploadId}` reports a payment. |
 | `POST /sign/envelopes/:id/embed-link`, `GET /sign/envelopes/:id/files/signed` | Signing, restricted to the holder's own envelopes (see below). |
 
 Requests and offer answers share one store and one state list (`api/_lib/portal/requestStates.js`): pending,
@@ -399,8 +400,9 @@ pending, approved, completed.
   the page removes it from the address bar at once.
 - **Passwords.** scrypt (N=16384, r=8, p=1, 16-byte salt), at least 10 characters. Unknown emails take the same time
   as wrong passwords and give the same message.
-- **Lockout.** Five wrong passwords or codes lock the account for 15 minutes (stored in the database, so it works
-  across serverless instances). A per-address limiter (30 attempts per 10 minutes) is in memory only, so treat it as a
+- **Lockout.** Five wrong codes lock the account for 15 minutes. Five wrong passwords from one address lock it for that
+  address only, so someone who knows a holder's email cannot keep them out; 50 from all addresses together lock it for
+  everyone. Guesses are counted before they are checked, and stored in the database, so this works across instances. A per-address limiter (30 attempts per 10 minutes) is in memory only, so treat it as a
   speed bump; the account lockout is the real control.
 - **Two-step.** Each person chooses an authenticator app (recommended) or codes by email.
   - App: TOTP (RFC 6238, the same `totp.js` as the admin app), each code usable once, 8 hashed backup codes.
@@ -415,7 +417,7 @@ pending, approved, completed.
   matches the host or `APP_ORIGIN`.
 - **Signing.** "Sign here" calls `/api/portal/sign/...`, which checks that the envelope and signer id are in the
   signed-in holder's own snapshot and marked as theirs, then asks SignuDoc for the embed link. The SignuDoc API key
-  stays on the server. The holder bundle sets `EQUITY_SIGN_API` so `openEmbedded` in `src/signing.js` uses that route.
+  stays on the server. With the server's signing records in use, the envelope must also belong to the holder's company. The holder bundle sets `EQUITY_SIGN_API` so `openEmbedded` in `src/signing.js` uses that route.
 - **Admin token.** One shared secret compared in constant time. It sits in the admin's `sessionStorage` while they
   work. This matches the single-admin model of the app; it is not per-user admin auth.
 - **Holder bundle.** `portal.html` loads only `portalMain.js`, `portalView.js` and the small signing client; it contains

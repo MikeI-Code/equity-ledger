@@ -600,14 +600,15 @@ async function mine(/** @type {RequestContext} */ ctx, /** @type {Row} */ sessio
 }
 
 /**
- * The holder withdraws a request before they have paid.
+ * The holder withdraws a request before they have paid. A cash-out only until the company answers: once it is approved
+ * the company owes the payment, so calling it off is the company's to do.
  * @param {RequestContext} ctx
  * @param {Row} session
  * @param {string} id
  */
 export async function holderCancel(ctx, session, id) {
   const row = await mine(ctx, session, id);
-  const before = ['pending', 'approved', 'awaiting_payment'];
+  const before = row.kind === 'cashout' ? ['pending'] : ['pending', 'approved', 'awaiting_payment'];
   if (!before.includes(row.status) || row.confirmed) {
     throw conflict('This request can no longer be cancelled here. Ask the company.', 'not_allowed');
   }

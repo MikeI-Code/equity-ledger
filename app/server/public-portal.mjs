@@ -6,7 +6,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync, createReadStream } from 'node:fs';
 import { extname, join } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, pipeline } from 'node:stream';
 import { sendResponse } from '../api/_lib/bridge.js';
 import { handlePortal } from '../api/_lib/portal.js';
 
@@ -78,9 +78,6 @@ export function createPublicPortal({ root, env = process.env, origin, handler = 
       const headers = { host: new URL(origin).host, 'x-forwarded-proto': 'https', 'x-forwarded-for': String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '') };
       for (const h of ['content-type', 'origin', 'cookie', 'sec-fetch-site', ...(upload ? ['content-length', 'x-file-name', 'x-file-note'] : [])]) if (req.headers[h]) headers[h] = String(req.headers[h]);
       const response = await handler(new Request(origin + path, { method: req.method, headers, body, ...(upload ? { duplex: 'half' } : {}) }), env);
-      // Refused before the whole file arrived: throw the rest away as it comes, so the sender gets the answer and not a
-      // broken connection. Nothing is kept, and Node ends any request after five minutes.
-      if (upload && !req.complete) { req.removeAllListeners('data'); req.resume(); }
       for (const [k, v] of Object.entries(security)) if (!response.headers.has(k)) res.setHeader(k, v);
       return sendResponse(res, response);
     }
@@ -91,7 +88,8 @@ export function createPublicPortal({ root, env = process.env, origin, handler = 
       const file = join(root, path); let st; try { st = statSync(file); } catch { /* missing */ }
       if (st?.isFile()) {
         res.writeHead(200, { ...security, 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'content-length': st.size, 'cache-control': 'public, max-age=31536000, immutable' });
-        return req.method === 'HEAD' ? res.end() : createReadStream(file).on('error', () => res.destroy()).pipe(res);
+        if (req.method === 'HEAD') return res.end();
+        return pipeline(createReadStream(file), res, () => {}); // closes the file when the visitor leaves early
       }
     }
     return send(res, 404, 'Not found');

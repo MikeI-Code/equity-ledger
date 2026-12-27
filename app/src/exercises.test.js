@@ -305,6 +305,8 @@ assert(!JSON.stringify(toOCF(/** @type {any} */ (base()))).includes(BANK)
   const approved = await t.decide(id, { decision: 'approved' });
   assert(approved.json.request.status === 'approved' && kinds() === 'cashout.requested cashout.decided'
     && (await t.me(t.ada)).exercise.payment === null, 'decided; nothing for the holder to pay');
+  assert((await t.post(`/requests/${id}/cancel`, {}, t.ada)).status === 409,
+    'the holder cannot call off an approved one');
   const { entry } = (await t.act(id, 'confirm', { reference: 'PAY-9' })).json;
   assert(entry.type === 'cash_out' && entry.units === 50 && entry.pricePerUnit === 4 && entry.amount === 200
     && entry.payment.reference === 'PAY-9' && t.record(entry).length === 0, 'the payout and the units, in one entry');

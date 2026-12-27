@@ -75,9 +75,13 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
   it unless that route was written to admit it. See [Custom roles](#custom-roles).
 - **Passwords** scrypt (shared with the portal), 10+ characters. Unknown emails take the same time and answer.
   5 wrong passwords or codes lock the account for 15 minutes (stored, so it holds across processes); a per-IP limiter
-  sits in front.
+  sits in front. Guesses are counted before they are checked. Passwords asked for inside a session (changing the
+  password, turning two-step off) are counted apart, 5 in 15 minutes, so someone guessing at the sign-in page cannot
+  stop the signed-in owner from changing the password.
 - **Two-step**: TOTP, each code once; 8 hashed backup codes. After the password the server issues a 5-minute single-use
-  ticket instead of keeping the password around.
+  ticket instead of keeping the password around. Changing the password ends the ticket.
+- **Invitations** are worth what their sender may still give: when a member leaves or gets a smaller role, the unused
+  invitations they could no longer send are withdrawn.
 - **Sessions**: cookie `account_session`, `HttpOnly; Secure; SameSite=Lax; Path=/api`; only SHA-256 of the id is stored;
   12 h idle, 7 days absolute. Users can list and revoke their sessions; a password change signs out other sessions.
 - **CSRF**: non-GET calls need `Content-Type: application/json` and an `Origin` in `APP_ORIGIN`.

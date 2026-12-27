@@ -6,6 +6,8 @@
 // Server mode (DATABASE_URL, ACCOUNT_DATA_FILE or SIGNING_AUTH=on; see signing/store.js): every route except the
 // webhook and /config needs an account session (cookie account_session) and membership of the company concerned.
 // Otherwise the bridge behaves as before: Origin check only, nothing stored.
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { verifyWebhook, seenBefore, forgetSeen, noteWebhook, lastWebhookSeen } from './webhook.js';
 import { originCsrfOk, readCookie } from './accounts.js';
 import { createAccountStore } from './accounts/store.js';
@@ -13,6 +15,7 @@ import { getAuth, validId, ROLES } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
 import { createSigningStore, signingServerMode } from './signing/store.js';
 import * as sg from './signing/service.js';
+import { readCapped, readText } from './requestBody.js';
 
 const JSON_H = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const json = (status, body, extra = {}) => new Response(JSON.stringify(body), { status, headers: { ...JSON_H, ...extra } });
@@ -48,10 +51,11 @@ async function relay(res) {
   return new Response(text, { status: res.status, headers: h });
 }
 
-async function readBody(req) {
-  const buf = new Uint8Array(await req.arrayBuffer());
-  if (buf.length > MAX_BODY) throw Object.assign(new Error('Request too large'), { status: 413 });
-  return buf;
+const readBody = async (req) => new Uint8Array(await readCapped(req, MAX_BODY, 'Request too large'));
+// The small JSON some routes take; one that is missing or not JSON counts as empty.
+async function readOptions(req) {
+  const text = await readText(req, 64 * 1024);
+  try { return JSON.parse(text) || {}; } catch { return {}; }
 }
 
 const str = (v, n) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, n);
@@ -194,7 +198,7 @@ async function sendStored(ctx, row, kind) {
 }
 
 async function webhook(req, env, getContext, now) {
-  const raw = await req.text();
+  const raw = await readText(req, 1024 * 1024);
   const v = verifyWebhook({ headers: req.headers, rawBody: raw, secret: env.SIGNUDOC_WEBHOOK_SECRET, now });
   if (!v.ok) { console.warn('[signudoc-webhook] rejected:', v.reason); return err(v.reason === 'no_secret' ? 500 : 401, 'invalid_signature', 'Webhook rejected: ' + v.reason); }
   if (seenBefore(v.id, now)) return json(200, { received: true, duplicate: true });
@@ -326,11 +330,11 @@ export async function handleSign(req, env = process.env, opts = {}) {
       }
       if (rest === 'remind' && m === 'POST') return relay(await upstream(env, `/envelopes/${id}/remind`, { method: 'POST' }));
       if (rest === 'void' && m === 'POST') {
-        let b = {}; try { b = await req.json(); } catch { /* no body */ }
+        const b = await readOptions(req);
         return relay(await upstream(env, `/envelopes/${id}/void`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: String(b.reason || '').slice(0, 500) }) }));
       }
       if (rest === 'embed-link' && m === 'POST') {
-        let b = {}; try { b = await req.json(); } catch { /* no body */ }
+        const b = await readOptions(req);
         if (!ID.test(String(b.signerId || ''))) return err(400, 'invalid_request', 'signerId is required.');
         const allowed = origins(env); const origin = allowed.includes(b.origin) ? b.origin : allowed[0];
         if (!origin) return err(503, 'not_configured', 'Set APP_ORIGIN on the server.');
@@ -363,7 +367,18 @@ export function toRequest(req) {
 export async function sendResponse(res, response) {
   res.statusCode = response.status;
   response.headers.forEach((v, k) => res.setHeader(k, v));
+  drain(res.req);
   if (!response.body) return res.end();
-  const { Readable } = await import('node:stream');
-  Readable.fromWeb(response.body).pipe(res);
+  try { await pipeline(Readable.fromWeb(response.body), res); }
+  catch (e) {
+    // the visitor left, or the file stopped coming: cut the connection, so half a file never looks like a whole one
+    if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('[send]', e.code || e.message);
+    res.destroy();
+  }
+}
+// Answered before the whole request arrived: throw the rest away as it comes, so the sender gets the answer and not a
+// broken connection. Nothing is kept, and Node ends any request after five minutes.
+function drain(req) {
+  if (!req || req.complete || req.method === 'GET' || req.method === 'HEAD') return;
+  req.removeAllListeners('data'); req.removeAllListeners('readable'); req.resume();
 }

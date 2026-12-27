@@ -28,22 +28,6 @@ export function cleanFilename(name, mime) {
   return n;
 }
 
-// Reads a request body up to `max` bytes and stops there, so a large or endless one is never held in memory.
-export async function readCapped(req, max) {
-  const over = () => new PortalError(413, 'payload_too_large', `Files may be at most ${Math.floor(max / 1048576)} MB.`);
-  if (Number(req.headers.get('content-length') || 0) > max) throw over();
-  if (!req.body) return Buffer.alloc(0);
-  const chunks = []; let n = 0;
-  const reader = req.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks);
-    n += value.length;
-    if (n > max) throw over(); // not cancelled: that would cut the connection before the sender reads why
-    chunks.push(Buffer.from(value));
-  }
-}
-
 const mine = (row, rec) => ({ id: row.id, filename: rec.filename, note: rec.note || '', size: row.size, status: row.status, createdAt: row.createdAt, decidedAt: row.decidedAt || null, decisionNote: rec.decisionNote || '' });
 
 // Checked before the body is read: is there room for another file?

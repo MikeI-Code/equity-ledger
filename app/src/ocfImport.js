@@ -7,6 +7,7 @@
 //   ocfToLedger(objects)     sync   -> { draft: { company, stakeholders, classes, plans, fmvs, entries }, report }
 // Rules: never guess (anything without a clean mapping goes to report.skipped with a reason), and dates stay plain
 // 'YYYY-MM-DD' strings, never Date objects, so no time zone can move them.
+import { isPlainId } from './plainValues.js';
 import { deriveState, capTable } from './model.js';
 import { windowFromOcf, fromComments } from './ocfEvents.js';
 import { marksOf, isMark } from './ocfMarkers.js';
@@ -237,7 +238,9 @@ export function ocfToLedger(input, { existing = null } = {}) {
   const ok = (o) => { mapped++; byType[o.object_type] = (byType[o.object_type] || 0) + 1; };
   const warn = (m) => { if (!warnings.includes(m)) warnings.push(m); };
   const taken = new Set([...arr(existing?.stakeholders), ...arr(existing?.classes), ...arr(existing?.pools || existing?.plans), ...arr(existing?.ledger), ...arr(existing?.tenderOffers)].map(x => x.id));
-  const mint = (id) => { let n = String(id), k = 1; while (taken.has(n)) n = (k === 1 ? 'ocf_' : 'ocf' + k + '_') + id, k++; taken.add(n); return n; };
+  // an id is used as it is only when it is a plain one; every reference goes through the maps below
+  let unnamed = 0;
+  const mint = (given) => { const id = isPlainId(String(given)) ? given : 'item' + ++unnamed; let n = String(id), k = 1; while (taken.has(n)) n = (k === 1 ? 'ocf_' : 'ocf' + k + '_') + id, k++; taken.add(n); return n; };
 
   // --- company ---
   const iss = O.issuer || P.manifest?.issuer || {};
@@ -337,7 +340,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
   const splits = new Map();
   const tenders = new Map(); // tender offers the buybacks in this file settle
   const track = (id, sec) => { secs.set(id, sec); made.set(id, { tx: issBySec.get(id), kind: sec.kind, entryId: sec.entryId }); };
-  const origin = (t) => ({ format: 'ocf', id: t.id, object_type: t.object_type });
+  const origin = (t) => ({ format: 'ocf', id: isPlainId(t.id) ? t.id : null, object_type: t.object_type });
   const note = (t) => { const s = txt(t); return s ? { note: s } : {}; };
   const classUpdates = [];
   const resolved = new Map(); // child security id -> true when its parent mapped it
@@ -623,7 +626,7 @@ export function ocfToLedger(input, { existing = null } = {}) {
     skip(t, 'transaction type is not supported');
   }
   // issuances whose parent was never reached (e.g. the parent had no usable date)
-  for (const [id, c] of child) if (!resolved.has(id)) { const iss = issBySec.get(id); if (iss && !skipped.some(s => s.id === iss.id) && !entries.some(e => e.origin?.id === iss.id)) skip(iss, `result of ${c.parent.id}, which was not imported`); }
+  for (const [id, c] of child) if (!resolved.has(id)) { const iss = issBySec.get(id); if (iss && !skipped.some(s => s.id === iss.id) && !entries.some(e => e.origin?.id === iss.id && iss.id)) skip(iss, `result of ${c.parent.id}, which was not imported`); }
   for (const o of O.other) skip(o, o.object_type ? 'object type is not supported' : 'object has no object_type');
 
   // class updates apply as the final value (the ledger keeps one authorized figure per class)

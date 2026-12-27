@@ -1,6 +1,7 @@
 // Pluggable storage for the portal. One tiny async interface over six tables:
 //   get(table, key) -> value|null     put(table, key, value, {holderId, expiresAt})
 //   del(table, key)                   list(table, {holderId}) -> [{key, value}]
+//   change(table, key, fn)            changes a row in one step
 // Tables: snapshots, invites, accounts, sessions, requests, elections (tender offers). Values may carry companyId (migration 003 column). Implementations: MemoryStore (tests),
 // JsonFileStore (dev: one JSON file), PgStore (production: DATABASE_URL, see server/migrations).
 import { connectPool } from '../pgPool.js';
@@ -29,6 +30,16 @@ export class MemoryStore {
     if (!now || now.status !== was.status || now.createdAt !== was.createdAt || now.rev !== was.rev) return false;
     await this.put(t, key, value, options);
     return true;
+  }
+  // fn changes the row as it is now, with nothing able to come in between, and must not wait for anything. When fn
+  // answers false nothing is written, and a row that is gone is never written again. -> the value written, or null
+  async change(t, key, fn) {
+    const r = this.t[check(t)][key];
+    if (!r) return null;
+    const value = clone(r.value);
+    if (fn(value) === false) return null;
+    this.t[t][key] = { ...r, value: clone(value) }; this._changed();
+    return value;
   }
   async list(t, { holderId } = {}) { return Object.entries(this.t[check(t)]).filter(([, r]) => holderId == null || r.holderId === String(holderId)).map(([key, r]) => ({ key, value: clone(r.value) })); }
   async sweep(now = Date.now()) { for (const t of TABLES) for (const [k, r] of Object.entries(this.t[t])) if (r.expiresAt && r.expiresAt < now) delete this.t[t][k]; this._changed(); }
@@ -67,6 +78,17 @@ export class PgStore {
     [key, String(holderId || value?.holderId || ''), JSON.stringify(value), value?.companyId || null,
       String(was.status), String(was.createdAt), was.rev === undefined ? null : String(was.rev)]);
     return r.rowCount === 1;
+  }
+  async change(t, key, fn) {
+    const c = await this.pool.connect();
+    try {
+      await c.query('BEGIN');
+      const value = (await c.query(`SELECT data FROM portal_${check(t)} WHERE key=$1 FOR UPDATE`, [key])).rows[0]?.data;
+      const written = value && fn(value) !== false;
+      if (written) await c.query(`UPDATE portal_${t} SET data=$2, updated_at=now() WHERE key=$1`, [key, JSON.stringify(value)]);
+      await c.query('COMMIT');
+      return written ? value : null;
+    } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
   }
   async del(t, key) { await this.pool.query(`DELETE FROM portal_${check(t)} WHERE key=$1`, [key]); }
   async list(t, { holderId } = {}) {

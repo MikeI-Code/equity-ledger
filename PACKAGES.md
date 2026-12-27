@@ -79,6 +79,8 @@ the browser builds the zip and uploads it; you get a link `/p/<token>` once.
   `no-referrer`, `noindex`, with a locked-down content security policy.
 - **Rate limits.** Per address (from `X-Forwarded-For`, else the proxy's header): 60 requests per 10 minutes, and 10 wrong tokens per
   10 minutes lock that address out for the window. The limits are in memory, so they reset on restart and are per process.
+- **Downloads at once.** Two per address and four in all, because each holds the zip in memory while it is sent. Others are asked to
+  try again in a minute, and a download that is not being taken for a minute is ended.
 - **Log.** Each view and download records time, address and browser. HEAD requests (link previews) are not logged. Only owners and admins can read the log.
 - **Size.** Up to 150 MB per package.
 

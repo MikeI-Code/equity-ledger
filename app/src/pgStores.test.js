@@ -35,10 +35,54 @@ async function portalSuite(store, /** @type {string} */ on) {
       store.replaceIf(table, key, read, { ...value, rev: 1, writer: n }))));
     assert(writes.filter(Boolean).length === 1, `${on} ${table}: of writers at once, one wins`);
     assert(await store.replaceIf(table, key, read, value) === false, `${on} ${table}: an old read cannot write`);
+    await Promise.all([1, 2, 3, 4, 5].map(() => (
+      store.change(table, key, (/** @type {any} */ v) => { v.n = (v.n || 0) + 1; }))));
+    assert((await store.get(table, key)).n === 5, `${on} ${table}: changes made at once all count`);
+    assert(await store.change(table, key, () => false) === null && (await store.get(table, key)).n === 5,
+      `${on} ${table}: a declined change writes nothing`);
     await store.del(table, key);
+    assert(await store.change(table, key, () => true) === null && await store.get(table, key) === null,
+      `${on} ${table}: a change does not bring a row back`);
     assert(await store.get(table, key) === null && await store.replaceIf(table, key, read, value) === false,
       `${on} ${table}: gone, and not brought back`);
   }
+}
+
+/** Changes to one account, and the use of a session. @param {any} accounts an account store */
+async function changeSuite(accounts, /** @type {string} */ on, /** @type {number} */ at) {
+  await Promise.all([1, 2, 3, 4, 5].map(() => (
+    accounts.changeUser('u1', (/** @type {any} */ u) => { u.n = (u.n || 0) + 1; }))));
+  const refused = await accounts.changeUser('u1', (/** @type {any} */ u) => {
+    u.n = 99;
+    throw new Error('no');
+  })
+    .catch((/** @type {Error} */ e) => e.message);
+  assert(refused === 'no' && (await accounts.getUser('u1')).n === 5
+    && await accounts.changeUser('u1', () => false) === null, `${on}: account changes all count, or write nothing`);
+  assert(await accounts.changeUser('nobody', () => true) === null && await accounts.getUser('nobody') === null,
+    `${on}: changing an account that is not there makes none`);
+  await accounts.putSession({
+    key: 's1', publicId: 'pub1', userId: 'u1', createdAt: at, lastSeenAt: at, expiresAt: at + 1000,
+  });
+  await accounts.touchSession('s1', at + 5);
+  await accounts.touchSession('s2', at + 5);
+  assert((await accounts.getSession('s1')).lastSeenAt === at + 5 && await accounts.getSession('s2') === null,
+    `${on}: a session is marked as used, never made`);
+  await accounts.deleteSession('s1');
+}
+
+/** Share links and their files. @param {any} accounts an account store */
+async function shareSuite(accounts, /** @type {string} */ on, /** @type {number} */ at) {
+  const share = { id: 'shr1', companyId: 'co1', packageId: 'p1', tokenHash: 'h1', recipientName: 'Bo',
+    recipientEmail: '', createdBy: 'u1', createdAt: at, expiresAt: at + 9, revokedAt: null, revokedBy: null, size: 3,
+    zipSha256: 'x', zip: box(), meta: box() };
+  await accounts.putShare(share);
+  await accounts.putShare({ ...share, id: 'shr2', tokenHash: 'h2', zip: null });
+  const found = [await accounts.getShareByTokenHash('h1'), await accounts.getShareByTokenHash('h2')];
+  assert(found[0].hasZip === true && !found[0].zip && found[1].hasZip === false && same(found[0].meta, share.meta),
+    `${on}: a share link says whether it has its file, without reading it`);
+  assert((await accounts.listShares('co1', 'p1')).every((/** @type {any} */ s) => !s.zip)
+    && (await accounts.getShare('co1', 'shr1')).zip.tag === share.zip.tag, `${on}: only a download reads the file`);
 }
 
 /** @param {any} accounts an account store */
@@ -48,6 +92,7 @@ async function accountSuite(accounts, /** @type {string} */ on) {
   await accounts.insertUser(user);
   assert((await accounts.getUserBySso('https://id.test', 's'))?.id === 'u1'
     && await accounts.getUserBySso('https://other.test', 's') === null, `${on}: a single sign-on identity`);
+  await changeSuite(accounts, on, at);
   await accounts.insertCompany(
     { id: 'co1', name: 'Acme Test Inc.', createdBy: 'u1', createdAt: at },
     { userId: 'u1', companyId: 'co1', role: 'owner', createdAt: at },
@@ -97,6 +142,8 @@ async function accountSuite(accounts, /** @type {string} */ on) {
   const touched = await accounts.getMcpToken('hash1');
   assert(touched.revokedAt === at + 1 && touched.lastUsedAt === at + 2 && await accounts.getMcpToken('nobody') === null,
     `${on}: using a token changes only when it was last used`);
+
+  await shareSuite(accounts, on, at);
 
   await accounts.deleteCompany('co1');
   assert((await accounts.listRoles('co1')).length === 0 && (await accounts.listBeneficiaries('co1')).length === 0

@@ -16,10 +16,12 @@ import * as rooms from './portal/rooms.js';
 import * as codes from './portal/emailCodes.js';
 import { emailConfig, sendEmail } from './email.js';
 import { portalEmbedLink, portalSignedFile } from './bridge.js';
+import { createSigningStore, signingServerMode } from './signing/store.js';
 import { createAccountStore } from './accounts/store.js';
 import { portalAdminFor } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
 import * as up from './portal/uploads.js';
+import { readCapped, readText } from './requestBody.js';
 import * as tenders from './portal/tenders.js';
 import { actor } from './portal/requests.js';
 import { adminOfferRoute, answerForHolder, offersForHolder } from './portal/offerRoutes.js';
@@ -44,8 +46,10 @@ const origins = (env) => [env.PORTAL_URL, ...String(env.APP_ORIGIN || '').split(
 
 // ---- small in-memory limiter (best effort per server instance; the account lockout is the real control) ----
 const hits = new Map();
-export function limited(key, max, windowMs, now = Date.now()) {
+// countRefused: false for a limit a stranger could use against someone: asking again and again must not extend it.
+export function limited(key, max, windowMs, now = Date.now(), { countRefused = true } = {}) {
   const h = (hits.get(key) || []).filter(t => now - t < windowMs);
+  if (!countRefused && h.length >= max) return true;
   h.push(now); hits.set(key, h);
   if (hits.size > 5000) for (const [k, v] of hits) if (!v.some(t => now - t < windowMs)) hits.delete(k);
   return h.length > max;
@@ -75,8 +79,7 @@ function originOk(req, env) {
 async function body(req) {
   if (req.method === 'GET') return {};
   if (!(req.headers.get('content-type') || '').startsWith('application/json')) throw new PortalError(415, 'unsupported_media_type', 'Send JSON.');
-  const text = await req.text();
-  if (text.length > 6 * 1024 * 1024) throw new PortalError(413, 'payload_too_large', 'Request too large.');
+  const text = await readText(req);
   try { return text ? JSON.parse(text) : {}; } catch { throw new PortalError(400, 'invalid_request', 'Invalid JSON.'); }
 }
 
@@ -143,6 +146,16 @@ async function invitedPerson(env, accounts, invite) {
   const company = await uploadContext(env, accounts, { companyId: invite.companyId || '' });
   const { holderIds } = await asPerson(env, company, { holderId: invite.holderId });
   return holderIds && new Set(holderIds);
+}
+
+/**
+ * Whether the envelope belongs to the company the signed-in person's page is from. The envelope named on that page is
+ * not enough: the page is written by the company. Without signing records of its own a server cannot tell.
+ */
+async function ofThisCompany(env, signing, company, envelopeId) {
+  if (!signingServerMode(env, !!signing)) return true;
+  const row = await (signing || await createSigningStore(env)).getEnvelope(envelopeId);
+  return !!row && !!company && row.companyId === company.companyId;
 }
 
 /** Announcements, statements and email choices; the page still loads when they cannot be read. */
@@ -227,7 +240,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         if (!id && m === 'GET') return json(200, { rooms: await rooms.listRooms(acc, keys, co, await svc.holderStatuses(store, now, scope)) });
         if (!id && post) return json(200, await rooms.createRoom(acc, keys, co, me, data, now));
         if (id && !what && post) return json(200, await rooms.updateRoom(acc, keys, co, me, id, data, now));
-        if (what === 'files' && !sub && post) return json(200, await rooms.addFile(acc, keys, co, me, id, { filename: headerText(req, 'x-file-name'), folder: headerText(req, 'x-folder'), bytes: await up.readCapped(req, rooms.MAX_ROOM_FILE) }, now));
+        if (what === 'files' && !sub && post) return json(200, await rooms.addFile(acc, keys, co, me, id, { filename: headerText(req, 'x-file-name'), folder: headerText(req, 'x-folder'), bytes: await readCapped(req, rooms.MAX_ROOM_FILE) }, now));
         if (what === 'files' && sub && !op && post) return json(200, await rooms.changeFile(acc, keys, co, me, id, sub, data, now));
         if (what === 'files' && sub && !op && m === 'GET') return fileResponse(await rooms.adminFile(acc, keys, co, id, sub));
         if (what === 'documents' && !sub && m === 'GET') return json(200, { documents: await rooms.listSources(acc, keys, co, id) });
@@ -294,11 +307,11 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         const portal = origins(env)[0], email = svc.normEmail(data.email);
         if (!mail || !portal) return err(503, 'email_unavailable', 'Password links cannot be emailed here. Ask the company to send you a new invitation.');
         // Answer first and the same way every time, so this does not show who has an account.
-        if (email.length <= 254 && !limited('forgot:' + email, 3, 3600000, now)) codes.requestReset(store, email, { mail, portal }, now).catch((e) => console.error('[email] reset link not sent:', e.message));
+        if (email.length <= 254 && !limited('forgot:' + email, 3, 3600000, now, { countRefused: false })) codes.requestReset(store, email, { mail, portal }, now).catch((e) => console.error('[email] reset link not sent:', e.message));
         return json(200, { ok: true });
       }
       if (path === '/password/reset') { const s = await codes.resetPassword(store, data, { mail }, now); return s.needsCode ? json(200, s) : json(200, { ok: true }, setSession(s, env)); }
-      const r = await svc.login(store, data, now, { mail });
+      const r = await svc.login(store, data, now, { mail, address: ip });
       if (r.needsCode) return json(200, r);
       return json(200, { ok: true }, setSession(r.session, env));
     }
@@ -345,7 +358,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (!ctx) return err(404, 'not_found', 'No such route.');
       return json(200, await saveHolderChoices({ ...ctx, holderId: session.holderId }, data.off));
     }
-    if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password); return json(200, { ok: true }); }
+    if (path === '/2fa/disable' && m === 'POST') { await svc.disableTwoStep(store, needSession(), data.password, now); return json(200, { ok: true }); }
     const rm = path.match(/^\/rooms\/([A-Za-z0-9_-]{1,80})\/files\/([A-Za-z0-9_-]{1,80})$/);
     if (rm && m === 'GET') {
       needSession();
@@ -362,7 +375,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       if (wm) return json(200, await up.withdrawUpload(ctx.accounts, ctx.keys, ctx.companyId, session, wm[1], now));
       await up.checkRoom(ctx.accounts, ctx.companyId, session);
       const filename = headerText(req, 'x-file-name'), note = headerText(req, 'x-file-note');
-      const upload = await up.createUpload(ctx.accounts, ctx.keys, ctx.companyId, session, { bytes: await up.readCapped(req, up.MAX_UPLOAD_BYTES), filename, note }, now);
+      const upload = await up.createUpload(ctx.accounts, ctx.keys, ctx.companyId, session, { bytes: await readCapped(req, up.MAX_UPLOAD_BYTES), filename, note }, now);
       await tell(notify, (n) => n.uploadReceived(ctx.accounts, { id: ctx.companyId, name: ctx.companyName }, { id: session.holderId, name: session.name || session.email }));
       return json(200, { upload });
     }
@@ -427,21 +440,25 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       needSession();
       const envelopeId = decodeURIComponent(sm[1]);
       if (!ID.test(envelopeId)) return err(400, 'invalid_request', 'Bad envelope.');
+      const NOT_YOURS = () => err(403, 'forbidden', 'You are not a signer on that document.');
+      const company = await uploadContext(env, accounts, session);
+      if (!(await ofThisCompany(env, signing, company, envelopeId))) return NOT_YOURS();
+      const who = await asPerson(env, company, session);
       if (sm[2] === 'embed-link' && m === 'POST') {
         const signerId = String(data.signerId || '');
-        const ok = await svc.holderSigner(store, await person(), envelopeId, signerId);
-        if (!ok) return err(403, 'forbidden', 'You are not a signer on that document.');
+        const ok = await svc.holderSigner(store, who, envelopeId, signerId);
+        if (!ok) return NOT_YOURS();
         if (['completed', 'declined', 'voided', 'expired'].includes(ok.signature.status) || ok.signer.status === 'signed') return err(409, 'not_open', 'This document is no longer open for signing.');
         return await portalEmbedLink(env, envelopeId, signerId, data.origin);
       }
       if (m === 'GET' && sm[3]) {
-        if (!(await svc.holderOwnsEnvelope(store, await person(), envelopeId))) return err(403, 'forbidden', 'You are not a signer on that document.');
+        if (!(await svc.holderOwnsEnvelope(store, who, envelopeId))) return NOT_YOURS();
         return await portalSignedFile(env, envelopeId, sm[3], { signing });
       }
     }
     return err(404, 'not_found', 'No such route.');
   } catch (e) {
-    if (e instanceof PortalError) return err(e.status, e.code, e.message);
+    if (e instanceof PortalError || e.status === 413) return err(e.status, e.code, e.message);
     console.error('[portal]', e);
     return err(e.status || 500, e.code || 'internal_error', e.status ? e.message : 'Something went wrong.');
   }

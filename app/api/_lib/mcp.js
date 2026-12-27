@@ -10,6 +10,7 @@
 // Auth: `Authorization: Bearer elmcp_...` (a personal access token, see MCP.md), else 401. Origin: a present Origin
 // must be listed in APP_ORIGIN (DNS rebinding protection); clients that are not browsers send none.
 // Every authenticated call is written to the audit log (tool names and argument names, never company data).
+import { readText } from './requestBody.js';
 import { createAccountStore } from './accounts/store.js';
 import { loadKeys, isProduction } from './accounts/datakey.js';
 import { authenticateToken } from './accounts/mcp.js';
@@ -63,8 +64,7 @@ export async function handleMcp(req, env = process.env, { store: given, now = Da
     const who = authn;
     if (limited('mcp:' + who.token.id, 300, 60000, now)) return send(429, rpcErr(null, E.INTERNAL, 'Too many requests. Slow down.'), { 'retry-after': '30' });
 
-    const text = await req.text();
-    if (text.length > 6 * 1024 * 1024) return send(413, rpcErr(null, E.INVALID, 'Request too large.'));
+    let text; try { text = await readText(req); } catch (e) { if (e.status !== 413) throw e; return send(413, rpcErr(null, E.INVALID, 'Request too large.')); }
     let body; try { body = JSON.parse(text); } catch { return send(400, rpcErr(null, E.PARSE, 'Parse error: the body is not valid JSON.')); }
 
     const hv = req.headers.get('mcp-protocol-version');

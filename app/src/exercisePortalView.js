@@ -179,7 +179,8 @@ function requestHtml(/** @type {Row} */ view, /** @type {Row} */ r) {
     r.paid && `you reported paying on ${esc(r.paid.paidOn)}`,
     r.electionDue && `<b>83(b) election due ${esc(r.electionDue)}</b>`,
     r.decisionNote && esc(r.decisionNote)].filter(Boolean).join(' · ');
-  const cancel = CANCELLABLE.includes(r.status) && (r.tracked ? !r.confirmed : r.status === 'pending')
+  const open = r.kind === 'cashout' ? r.status === 'pending' : CANCELLABLE.includes(r.status);
+  const cancel = open && (r.tracked ? !r.confirmed : r.status === 'pending')
     ? `<button class="btn small" data-portal-act="cancel" data-id="${esc(r.id)}">Cancel request</button>` : '';
   return `<div class="request"><p><b>${what}: ${esc(r.grantLabel)}</b> <span class="tag ${tag}">${words}</span></p>
     <p class="muted">${facts}</p>${r.status === 'awaiting_payment' ? paymentHtml(view, r) : ''}${

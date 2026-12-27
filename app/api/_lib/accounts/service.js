@@ -4,15 +4,19 @@
 //    server-side. No membership -> 404 (the same answer as a company that does not exist, so ids cannot be probed).
 //  - viewer = read only; admin = write data, rename, manage admins/viewers; owner = everything incl. delete.
 //  - Session ids, second-step tickets and invite tokens are random 256-bit values; only SHA-256 is stored.
-//  - Passwords: scrypt (shared with the holder portal). 5 wrong passwords or codes -> 15 minute lockout.
+//  - Passwords: scrypt (shared with the holder portal). 5 wrong passwords or codes -> 15 minute lockout. Every guess is
+//    counted before it is checked, so guesses sent together count one by one.
+//  - An account changes only through store.changeUser, which works on the record as it is at that moment. What was
+//    checked before (a password, a code) is compared again there.
 //  - Company data is encrypted at rest (datakey.js) with the company id as AAD; writes are compare-and-set on version.
-import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify, safeEqual } from '../portal/crypto.js';
+import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify, safeEqual, useCode } from '../portal/crypto.js';
 import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { encryptJson, decryptJson } from './datakey.js';
 import { stampFormat } from './dataFormat.js';
 import { ConflictError } from './store.js';
 import { checkNewCompany } from '../../../src/ledgerCheck.js';
 import { refused, refusalDetail } from './ledgerWrites.js';
+import { withCompanyLock } from '../companyLock.js';
 
 export class AccountError extends Error {
   constructor(status, code, message, extra) { super(message); this.status = status; this.code = code; if (extra) this.extra = extra; }
@@ -67,6 +71,8 @@ export async function startSession(store, user, now = Date.now(), { ua = '', ip 
   const id = randomToken(32);
   const s = { key: sha256(id), publicId: newId('s'), userId: user.id, createdAt: now, lastSeenAt: now, expiresAt: now + SESSION_MAX_MS, ua: String(ua).slice(0, 200), ip: String(ip).slice(0, 64) };
   await store.putSession(s);
+  // a password change ends every other session: also one that was being made for the old password at that moment
+  if ((await store.getUser(user.id))?.passwordHash !== user.passwordHash) { await store.deleteSession(s.key); throw BAD_LOGIN(); }
   return { sessionId: id, expiresAt: s.expiresAt, publicId: s.publicId };
 }
 // -> {user, session} | null
@@ -78,7 +84,7 @@ export async function getAuth(store, sessionId, now = Date.now()) {
   if (s.expiresAt <= now || s.lastSeenAt + SESSION_IDLE_MS <= now) { await store.deleteSession(key); return null; }
   const user = await store.getUser(s.userId);
   if (!user) { await store.deleteSession(key); return null; }
-  if (now - s.lastSeenAt > 60000) { s.lastSeenAt = now; await store.putSession(s); }
+  if (now - s.lastSeenAt > 60000) { s.lastSeenAt = now; await store.touchSession(key, now); }
   return { user, session: s };
 }
 export const endSession = (store, sessionId) => typeof sessionId === 'string' && sessionId.length <= 200 ? store.deleteSession(sha256(sessionId)) : null;
@@ -98,52 +104,83 @@ export async function revokeSession(store, auth, publicId, now = Date.now()) {
 // ---------- sign-in ----------
 const BAD_LOGIN = () => new AccountError(401, 'bad_credentials', 'Email or password is incorrect.');
 const LOCKED = () => new AccountError(429, 'locked', 'Too many attempts. Try again in 15 minutes.');
-async function fail(store, user, now) {
-  user.failed = (user.failed || 0) + 1;
-  if (user.failed >= MAX_FAILS) { user.lockedUntil = now + LOCK_MS; user.failed = 0; }
-  await store.updateUser(user);
-  await audit(store, { userId: user.id, action: 'account.login_failed' }, now);
+const loginFailed = (store, userId, now) => audit(store, { userId, action: 'account.login_failed' }, now);
+
+// Guesses at the sign-in page and guesses made inside a session are counted apart: a stranger guessing at the sign-in
+// page must not keep the signed-in owner from changing the password.
+const SIGN_IN = { n: 'failed', until: 'lockedUntil' }, IN_SESSION = { n: 'confirmFailed', until: 'confirmLockedUntil' };
+
+// Counts one guess, before it is checked. -> the account as it is now
+async function countGuess(store, userId, now, c = SIGN_IN) {
+  const user = await store.changeUser(userId, (u) => {
+    if (u[c.until] > now) throw LOCKED();
+    u[c.until] = 0; u[c.n] = (u[c.n] || 0) + 1;
+    if (u[c.n] >= MAX_FAILS) { u[c.until] = now + LOCK_MS; u[c.n] = 0; }
+  });
+  if (!user) throw BAD_LOGIN();
+  return user;
 }
-async function succeed(store, user, now, meta) {
-  user.failed = 0; user.lockedUntil = 0; user.lastLogin = now;
-  await store.updateUser(user);
+// The guess was right, but the sign-in is not finished: take back that one guess and nothing else.
+const uncountGuess = (store, counted, c = SIGN_IN) => store.changeUser(counted.id, (u) => {
+  if (counted[c.until] && u[c.until] === counted[c.until]) { u[c.until] = 0; u[c.n] = MAX_FAILS - 1; } else u[c.n] = Math.max(0, (u[c.n] || 0) - 1);
+});
+/** Whether the password and the authenticator are still the ones that were checked. */
+const sameLogin = (a, b) => a.passwordHash === b.passwordHash && (a.totpSecret || null) === (b.totpSecret || null);
+
+async function succeed(store, checked, now, meta, use = () => true) {
+  const user = await store.changeUser(checked.id, (u) => {
+    if (!sameLogin(u, checked) || !use(u)) return false;
+    u.failed = 0; u.lockedUntil = 0; u.lastLogin = now;
+  });
+  if (!user) return null;
+  const session = await startSession(store, user, now, meta);
   await audit(store, { userId: user.id, action: 'account.login' }, now);
-  return { user: publicUser(user), session: await startSession(store, user, now, meta) };
+  return { user: publicUser(user), session };
 }
+
+// The second step belongs to the password that was given: changing the password ends it.
+const ticketFor = (user) => sha256('ticket:' + user.passwordHash);
+export async function startSecondStep(store, user, now) {
+  const ticket = randomToken(32);
+  await store.putTicket({ key: sha256(ticket), userId: user.id, kind: 'mfa', login: ticketFor(user), expiresAt: now + TICKET_TTL_MS });
+  return ticket;
+}
+
 // -> {user, session} | {needsCode, ticket}
 export async function login(store, { email, password }, now = Date.now(), meta = {}) {
-  const user = await store.getUserByEmail(normEmail(email));
-  if (!user) { await dummyVerify(String(password || '')); throw BAD_LOGIN(); }
-  if (user.lockedUntil > now) throw LOCKED();
-  if (!(await verifyPassword(String(password || ''), user.passwordHash))) { await fail(store, user, now); throw BAD_LOGIN(); }
+  const found = await store.getUserByEmail(normEmail(email));
+  if (!found) { await dummyVerify(String(password || '')); throw BAD_LOGIN(); }
+  const user = await countGuess(store, found.id, now);
+  if (!(await verifyPassword(String(password || ''), user.passwordHash))) { await loginFailed(store, user.id, now); throw BAD_LOGIN(); }
   if (user.totpSecret) {
-    const ticket = randomToken(32);
-    await store.putTicket({ key: sha256(ticket), userId: user.id, kind: 'mfa', expiresAt: now + TICKET_TTL_MS });
-    return { needsCode: true, ticket };
+    await uncountGuess(store, user);
+    return { needsCode: true, ticket: await startSecondStep(store, user, now) };
   }
-  return succeed(store, user, now, meta);
+  const done = await succeed(store, user, now, meta);
+  if (!done) throw BAD_LOGIN();
+  return done;
 }
 // Second step: an authenticator code (each works once) or a backup code (each works once).
 export async function verifySecondStep(store, { ticket, code }, now = Date.now(), meta = {}) {
+  const EXPIRED = () => new AccountError(401, 'ticket_expired', 'Start again from the sign-in page.');
   const key = sha256(String(ticket || ''));
   const t = typeof ticket === 'string' && ticket.length <= 200 ? await store.getTicket(key) : null;
-  if (!t || t.kind !== 'mfa' || t.expiresAt <= now) throw new AccountError(401, 'ticket_expired', 'Start again from the sign-in page.');
-  const user = await store.getUser(t.userId);
-  if (!user || !user.totpSecret) throw new AccountError(401, 'ticket_expired', 'Start again from the sign-in page.');
-  if (user.lockedUntil > now) throw LOCKED();
-  const c = String(code || '').trim();
-  let ok = false;
-  const plain = c.replace(/\s/g, '');
-  if (/^\d{6}$/.test(plain)) {
-    ok = plain !== user.lastCode && await verifyTotp(user.totpSecret, plain, now);
-    if (ok) user.lastCode = plain;
-  } else if (c) {
-    const i = (user.recovery || []).indexOf(sha256(c.toUpperCase().replace(/[\s-]/g, '')));
-    if (i >= 0) { user.recovery.splice(i, 1); ok = true; }
-  }
-  if (!ok) { await fail(store, user, now); throw new AccountError(401, 'bad_code', 'That code is not right. Check your authenticator app and try again.'); }
+  if (!t || t.kind !== 'mfa' || t.expiresAt <= now) throw EXPIRED();
+  const found = await store.getUser(t.userId);
+  if (!found?.totpSecret || t.login !== ticketFor(found)) throw EXPIRED();
+  const user = await countGuess(store, t.userId, now);
+  const c = String(code || '').trim(), plain = c.replace(/\s/g, ''), backup = sha256(c.toUpperCase().replace(/[\s-]/g, ''));
+  const byApp = /^\d{6}$/.test(plain);
+  // using a code up is part of the same step that signs in, so a code sent twice at once works once
+  const use = byApp ? (u) => useCode(u, plain) : (u) => {
+    const i = (u.recovery || []).indexOf(backup);
+    if (i >= 0) u.recovery.splice(i, 1);
+    return i >= 0;
+  };
+  const done = (byApp ? await verifyTotp(user.totpSecret, plain, now) : !!c) && await succeed(store, user, now, meta, use);
+  if (!done) { await loginFailed(store, user.id, now); throw new AccountError(401, 'bad_code', 'That code is not right. Check your authenticator app and try again.'); }
   await store.deleteTicket(key);
-  return succeed(store, user, now, meta);
+  return done;
 }
 
 // ---------- account settings ----------
@@ -151,41 +188,58 @@ export function me(auth) {
   const u = auth.user;
   return { user: publicUser(u), twoStep: { enabled: !!u.totpSecret, backupLeft: (u.recovery || []).length } };
 }
+// Checks the signed-in person's password; five wrong ones stop it for 15 minutes. -> the account as it was checked
+async function confirmPassword(store, auth, password, message, now) {
+  const u = await countGuess(store, auth.user.id, now, IN_SESSION);
+  if (await verifyPassword(String(password || ''), u.passwordHash)) return u;
+  await loginFailed(store, u.id, now);
+  throw new AccountError(401, 'bad_credentials', message);
+}
+const CHANGED = () => new AccountError(409, 'account_changed', 'Your account changed in the meantime. Try again.');
+
 export async function changePassword(store, auth, { current, password }, now = Date.now()) {
-  const u = await store.getUser(auth.user.id);
-  if (u.lockedUntil > now) throw LOCKED();
-  if (!(await verifyPassword(String(current || ''), u.passwordHash))) { await fail(store, u, now); throw new AccountError(401, 'bad_credentials', 'Your current password is not right.'); }
-  checkPassword(password);
-  u.passwordHash = await hashPassword(password); u.failed = 0;
-  await store.updateUser(u);
+  const u = await confirmPassword(store, auth, current, 'Your current password is not right.', now);
+  try { checkPassword(password); } catch (e) { await uncountGuess(store, u, IN_SESSION); throw e; }
+  const passwordHash = await hashPassword(password);
+  const saved = await store.changeUser(u.id, (x) => {
+    if (x.passwordHash !== u.passwordHash) return false;
+    x.passwordHash = passwordHash; x.failed = 0; x.lockedUntil = 0; x.confirmFailed = 0; x.confirmLockedUntil = 0;
+  });
+  if (!saved) throw CHANGED();
   await store.deleteSessions(u.id, { exceptKey: auth.session.key }); // other devices are signed out
   await audit(store, { userId: u.id, action: 'account.password_changed' }, now);
   return { ok: true };
 }
 export async function startTwoStep(store, auth) {
-  const u = await store.getUser(auth.user.id);
-  if (u.totpSecret) throw new AccountError(409, 'already_enabled', 'Two-step sign-in is already on.');
-  u.pendingSecret = newSecret();
-  await store.updateUser(u);
+  const u = await store.changeUser(auth.user.id, (x) => {
+    if (x.totpSecret) throw new AccountError(409, 'already_enabled', 'Two-step sign-in is already on.');
+    x.pendingSecret = newSecret();
+  });
+  if (!u) throw CHANGED();
   return { secret: u.pendingSecret, uri: otpauthUri(u.pendingSecret, u.email, 'Equity Ledger') };
 }
 export async function enableTwoStep(store, auth, code, now = Date.now()) {
   const u = await store.getUser(auth.user.id);
-  if (!u.pendingSecret) throw bad('Start two-step setup first.');
+  if (!u?.pendingSecret) throw bad('Start two-step setup first.');
   if (!(await verifyTotp(u.pendingSecret, code, now))) throw new AccountError(400, 'bad_code', 'That code does not match. Check the key and try the newest code.');
   const codes = Array.from({ length: 8 }, () => randomToken(8).replace(/[^A-Za-z0-9]/g, '').slice(0, 10).toUpperCase().padEnd(10, 'X'));
-  u.totpSecret = u.pendingSecret; u.pendingSecret = null; u.lastCode = String(code).replace(/\s/g, '');
-  u.recovery = codes.map(c => sha256(c));
-  await store.updateUser(u);
+  const saved = await store.changeUser(u.id, (x) => {
+    if (x.pendingSecret !== u.pendingSecret || x.totpSecret) return false;
+    x.totpSecret = x.pendingSecret; x.pendingSecret = null; x.usedCodes = [];
+    useCode(x, String(code).replace(/\s/g, ''));
+    x.recovery = codes.map(c => sha256(c));
+  });
+  if (!saved) throw CHANGED();
   await audit(store, { userId: u.id, action: 'account.2fa_enabled' }, now);
   return { backupCodes: codes };
 }
 export async function disableTwoStep(store, auth, password, now = Date.now()) {
-  const u = await store.getUser(auth.user.id);
-  if (u.lockedUntil > now) throw LOCKED();
-  if (!(await verifyPassword(String(password || ''), u.passwordHash))) { await fail(store, u, now); throw new AccountError(401, 'bad_credentials', 'Your password is not right.'); }
-  u.totpSecret = null; u.pendingSecret = null; u.recovery = []; u.lastCode = null;
-  await store.updateUser(u);
+  const u = await confirmPassword(store, auth, password, 'Your password is not right.', now);
+  const saved = await store.changeUser(u.id, (x) => {
+    if (!sameLogin(x, u)) return false;
+    x.totpSecret = null; x.pendingSecret = null; x.recovery = []; x.lastCode = null; x.usedCodes = []; x.confirmFailed = 0; x.confirmLockedUntil = 0;
+  });
+  if (!saved) throw CHANGED();
   await audit(store, { userId: u.id, action: 'account.2fa_disabled' }, now);
   return { ok: true };
 }
@@ -275,6 +329,12 @@ export async function listMembers(store, auth, companyId, now = Date.now()) {
 }
 // owner may grant any role; admin may invite/assign admin or viewer only.
 const mayAssign = (actorRole, role) => ROLES.includes(role) && (actorRole === 'owner' || (actorRole === 'admin' && role !== 'owner'));
+// custom roles are an owner's to give
+const mayInvite = (actorRole, role) => role === 'custom' ? actorRole === 'owner' : mayAssign(actorRole, role);
+/** Withdraws the unused invitations a member could not send any more, now that their role is `role` (none: they left). */
+export async function dropInvitesOf(store, companyId, userId, role) {
+  for (const i of await store.listInvites(companyId)) if (!i.usedAt && i.invitedBy === userId && !mayInvite(role, i.role)) await store.deleteInviteById(companyId, i.id);
+}
 export async function createInvite(store, auth, companyId, { email, role }, now = Date.now()) {
   const m = await requireRole(store, auth.user.id, companyId, WRITE);
   email = normEmail(email); role = String(role || 'viewer');
@@ -300,6 +360,9 @@ async function liveInvite(store, token, now) {
   if (!inv || inv.usedAt) throw new AccountError(400, 'invalid_invite', 'This invitation link is not valid or was already used.');
   if (inv.expiresAt <= now) throw new AccountError(410, 'invite_expired', 'This invitation has expired. Ask for a new one.');
   if (!(await store.getCompany(inv.companyId))) throw new AccountError(400, 'invalid_invite', 'This invitation link is not valid.');
+  // an invitation is worth what its sender may still give
+  const sender = await store.getMembership(inv.invitedBy, inv.companyId);
+  if (!mayInvite(sender?.role, inv.role)) throw new AccountError(400, 'invalid_invite', 'This invitation is no longer valid. Ask for a new one.');
   return inv;
 }
 export async function inspectInvite(store, token, now = Date.now()) {
@@ -309,7 +372,11 @@ export async function inspectInvite(store, token, now = Date.now()) {
 }
 // The signed-in user's email must be the invited email. Single use.
 export async function acceptInvite(store, auth, token, now = Date.now()) {
-  const inv = await liveInvite(store, token, now);
+  const { companyId } = await liveInvite(store, token, now);
+  return withCompanyLock(store, companyId, () => join(store, auth, token, now));
+}
+async function join(store, auth, token, now) {
+  const inv = await liveInvite(store, token, now); // again, now that nobody else can use or withdraw it
   if (inv.email !== auth.user.email) throw new AccountError(403, 'wrong_account', `This invitation is for ${inv.email}. Sign in with that email to accept it.`);
   const had = await store.getMembership(auth.user.id, inv.companyId);
   const custom = inv.role === 'custom';
@@ -323,7 +390,12 @@ export async function acceptInvite(store, auth, token, now = Date.now()) {
   return { company: { id: c.id, name: c.name, role: had ? had.role : inv.role } };
 }
 async function owners(store, companyId) { return (await store.listMembers(companyId)).filter(m => m.role === 'owner').length; }
-export async function changeRole(store, auth, companyId, userId, role, now = Date.now()) {
+// Members change one at a time, so that two owners cannot both step down at once and leave none.
+export const changeRole = (store, auth, companyId, userId, role, now = Date.now()) => (
+  withCompanyLock(store, String(companyId), () => setRole(store, auth, companyId, userId, role, now)));
+export const removeMember = (store, auth, companyId, userId, now = Date.now()) => (
+  withCompanyLock(store, String(companyId), () => dropMember(store, auth, companyId, userId, now)));
+async function setRole(store, auth, companyId, userId, role, now) {
   const actor = await requireRole(store, auth.user.id, companyId, WRITE);
   const target = await store.getMembership(String(userId), companyId);
   if (!target) throw new AccountError(404, 'not_found', 'Member not found.');
@@ -332,10 +404,11 @@ export async function changeRole(store, auth, companyId, userId, role, now = Dat
   if (!mayAssign(actor.role, role) || (actor.role !== 'owner' && target.role === 'owner')) throw new AccountError(403, 'forbidden', 'Only an owner can change an owner or make someone an owner.');
   if (target.role === 'owner' && role !== 'owner' && (await owners(store, companyId)) <= 1) throw new AccountError(409, 'last_owner', 'A company needs at least one owner.');
   await store.putMembership({ ...target, role, roleId: undefined });
+  await dropInvitesOf(store, companyId, target.userId, role);
   await audit(store, { companyId, userId: auth.user.id, action: 'member.role_changed', detail: { member: target.userId, role } }, now);
   return { ok: true };
 }
-export async function removeMember(store, auth, companyId, userId, now = Date.now()) {
+async function dropMember(store, auth, companyId, userId, now) {
   userId = String(userId);
   const self = userId === auth.user.id;
   const actor = await requireRole(store, auth.user.id, companyId, self ? [...ROLES, 'custom'] : WRITE); // anyone may leave
@@ -344,6 +417,7 @@ export async function removeMember(store, auth, companyId, userId, now = Date.no
   if (!self && actor.role !== 'owner' && target.role === 'owner') throw new AccountError(403, 'forbidden', 'Only an owner can remove an owner.');
   if (target.role === 'owner' && (await owners(store, companyId)) <= 1) throw new AccountError(409, 'last_owner', 'A company needs at least one owner. Delete the company or make someone else owner first.');
   await store.deleteMembership(userId, companyId);
+  await dropInvitesOf(store, companyId, userId, null);
   await audit(store, { companyId, userId: auth.user.id, action: self ? 'member.left' : 'member.removed', detail: { member: userId } }, now);
   return { ok: true };
 }

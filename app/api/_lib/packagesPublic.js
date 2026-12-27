@@ -7,7 +7,7 @@
 // and repeated misses lock an address out for the window. See PACKAGES.md.
 import { createAccountStore } from './accounts/store.js';
 import { loadKeys } from './accounts/datakey.js';
-import { findLiveShare, readShareMeta, readShareZip, recordAccess } from './accounts/packageShares.js';
+import { findLiveShare, withZip, readShareMeta, readShareZip, recordAccess } from './accounts/packageShares.js';
 import { limited } from './portal.js';
 
 const WINDOW = 10 * 60 * 1000, MAX_REQUESTS = 60, MAX_MISSES = 10;
@@ -44,6 +44,41 @@ function page(token, meta, row) {
   <p class="note">This link works until ${esc(day(row.expiresAt))} and can be withdrawn by the sender. Each view and download is recorded. The zip contains an index, a manifest of SHA-256 hashes you can check against the list above, and the files.</p>`);
 }
 
+// A zip can be 150 MB and is held in memory while it is sent, so few are sent at once, and one that is not being
+// taken is given up.
+const MAX_SENDING = 4, MAX_SENDING_EACH = 2, STALL_MS = 60 * 1000, LONGEST_MS = 60 * 60 * 1000, PIECE = 64 * 1024;
+const sending = new Map(); // address -> downloads under way
+function takeTurn(ip) {
+  const mine = sending.get(ip) || 0;
+  if (mine >= MAX_SENDING_EACH || [...sending.values()].reduce((a, n) => a + n, 0) >= MAX_SENDING) return null;
+  sending.set(ip, mine + 1);
+  let over = false;
+  return () => {
+    if (over) return;
+    over = true;
+    const left = sending.get(ip) - 1;
+    if (left) sending.set(ip, left); else sending.delete(ip);
+  };
+}
+/** The file in pieces, each read when the last has gone. done() is called once, however it ends. */
+function inPieces(bytes, done, { stallMs = STALL_MS, longestMs = LONGEST_MS } = {}) {
+  let at = 0, rest = bytes, stalled, late;
+  const end = () => { clearTimeout(stalled); clearTimeout(late); rest = null; done(); };
+  const giveUp = (c) => { end(); c.error(new Error('the download was not taken')); };
+  const after = (ms, c) => { const t = setTimeout(giveUp, ms, c); t.unref?.(); return t; };
+  return new ReadableStream({
+    start(c) { stalled = after(stallMs, c); late = after(longestMs, c); },
+    pull(c) {
+      clearTimeout(stalled);
+      if (at >= rest.length) { end(); c.close(); return; }
+      stalled = after(stallMs, c);
+      c.enqueue(new Uint8Array(rest.subarray(at, at += PIECE)));
+    },
+    cancel: end,
+  }, { highWaterMark: 1 });
+}
+export const _inPieces = inPieces;
+
 export async function handlePackagePublic(req, env = process.env, { store: given, now = Date.now() } = {}) {
   try {
     if (req.method !== 'GET' && req.method !== 'HEAD') return new Response(null, { status: 405, headers: { ...HEAD, allow: 'GET, HEAD' } });
@@ -59,9 +94,18 @@ export async function handlePackagePublic(req, env = process.env, { store: given
     if (!row) { recordMiss(ip, now); return gone(); }
     const who = { ip, userAgent: req.headers.get('user-agent') || '' };
     if (m[2]) {
-      const meta = readShareMeta(keys, row), bytes = readShareZip(keys, row);
-      await recordAccess(store, row, 'download', who, now);
-      return new Response(req.method === 'HEAD' ? null : bytes, { status: 200, headers: { ...HEAD, 'content-type': 'application/zip', 'content-length': String(bytes.length), 'content-disposition': `attachment; filename="${meta.zipName}"` } });
+      const meta = readShareMeta(keys, row);
+      const headers = { ...HEAD, 'content-type': 'application/zip', 'content-length': String(row.size), 'content-disposition': `attachment; filename="${meta.zipName}"` };
+      if (req.method === 'HEAD') return new Response(null, { status: 200, headers });
+      const done = takeTurn(ip);
+      if (!done) return html(503, shell('Busy', '<h1>Other downloads are under way</h1><p class="sub">Try again in a minute.</p>'), { 'retry-after': '60' });
+      try {
+        const full = await withZip(store, row, now);
+        if (!full) { done(); return gone(); }
+        const bytes = readShareZip(keys, full);
+        await recordAccess(store, row, 'download', who, now);
+        return new Response(inPieces(bytes, done), { status: 200, headers });
+      } catch (e) { done(); throw e; }
     }
     const meta = readShareMeta(keys, row);
     if (req.method === 'GET') await recordAccess(store, row, 'view', who, now);

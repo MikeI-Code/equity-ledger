@@ -30,3 +30,12 @@ export async function verifyPassword(password, stored) {
 // Burn the same time as a real check when the account does not exist, so timing does not reveal it.
 let dummy;
 export async function dummyVerify(password) { dummy ||= await hashPassword('not-a-real-password'); await verifyPassword(password, dummy); }
+
+// An authenticator code works once. Codes either side of the current one are accepted too, so a few are remembered.
+// Changes the account; the caller saves it. -> false when this code was used already
+export function useCode(account, code) {
+  const used = account.usedCodes || [];
+  if (code === account.lastCode || used.includes(code)) return false;
+  account.lastCode = code; account.usedCodes = [code, ...used].slice(0, 5);
+  return true;
+}

@@ -33,11 +33,20 @@ export class MemoryAccountStore {
   // single sign-on: the account already linked to a provider's id (sso.js)
   async getUserBySso(issuer, sub) { return clone(Object.values(this.d.users).find(u => u.sso?.issuer === issuer && u.sso?.sub === sub) || null); }
   async insertUser(u) { if (Object.values(this.d.users).some(x => x.email === u.email)) throw new ConflictError('email exists'); this.d.users[u.id] = clone(u); this._changed(); }
-  async updateUser(u) { if (!this.d.users[u.id]) return; this.d.users[u.id] = clone(u); this._changed(); }
+  // The one way to change an account: fn changes the record as it is now, with nothing able to come in between, and
+  // must not wait for anything. When fn answers false nothing is written. -> the record written, or null
+  async changeUser(id, fn) {
+    const u = clone(this.d.users[id] || null);
+    if (!u || fn(u) === false) return null;
+    this.d.users[id] = clone(u); this._changed();
+    return u;
+  }
   async countUsers() { return Object.keys(this.d.users).length; }
   // sessions and tickets
   async putSession(s) { this.d.sessions[s.key] = clone(s); this._changed(); }
   async getSession(key) { return clone(this.d.sessions[key] || null); }
+  // only a session that is still there: one that was ended stays ended
+  async touchSession(key, at) { const s = this.d.sessions[key]; if (s) { s.lastSeenAt = at; this._changed(); } }
   async deleteSession(key) { delete this.d.sessions[key]; this._changed(); }
   async listSessions(userId) { return Object.values(this.d.sessions).filter(s => s.userId === userId).map(clone); }
   async deleteSessions(userId, { exceptKey } = {}) { for (const [k, s] of Object.entries(this.d.sessions)) if (s.userId === userId && k !== exceptKey) delete this.d.sessions[k]; this._changed(); }
@@ -157,8 +166,9 @@ export class MemoryAccountStore {
   async settleUpload(u) { const cur = (this.d.uploads || {})[u.id]; if (!cur || cur.companyId !== u.companyId || cur.status !== 'pending') return false; this.d.uploads[u.id] = clone({ ...u, file: null }); this._changed(); return true; }
   async putShare(s) { (this.d.packageShares || (this.d.packageShares = {}))[s.id] = clone(s); this._changed(); }
   async getShare(companyId, id) { const s = (this.d.packageShares || {})[id]; return s && s.companyId === companyId ? clone(s) : null; }
-  async getShareByTokenHash(hash) { const s = Object.values(this.d.packageShares || {}).find(x => x.tokenHash === hash); return s ? clone(s) : null; }
-  async listShares(companyId, packageId) { return Object.values(this.d.packageShares || {}).filter(s => s.companyId === companyId && (!packageId || s.packageId === packageId)).sort((a, b) => b.createdAt - a.createdAt).map(clone); }
+  // `hasZip` instead of the zip itself, as in every list: only a download reads the file
+  async getShareByTokenHash(hash) { const s = Object.values(this.d.packageShares || {}).find(x => x.tokenHash === hash); return s ? clone({ ...s, zip: null, hasZip: !!s.zip }) : null; }
+  async listShares(companyId, packageId) { return Object.values(this.d.packageShares || {}).filter(s => s.companyId === companyId && (!packageId || s.packageId === packageId)).sort((a, b) => b.createdAt - a.createdAt).map(s => clone({ ...s, zip: null, hasZip: !!s.zip })); }
   async addShareAccess(a) { (this.d.packageAccess || (this.d.packageAccess = [])).push(clone(a)); this._changed(); }
   async listShareAccess(companyId, shareId, limit = 200) { return (this.d.packageAccess || []).filter(a => a.companyId === companyId && a.shareId === shareId).slice(-limit).reverse().map(clone); }
   // holder views (server/migrations/020_holder_views.sql): cap table level per person, and beneficiaries
@@ -207,6 +217,10 @@ const b64 = (buf) => buf == null ? null : Buffer.from(buf).toString('base64');
 const buf = (s) => s == null ? null : Buffer.from(s, 'base64');
 const dataRow = (r) => r && { companyId: r.company_id, version: r.version, ciphertext: b64(r.ciphertext), iv: b64(r.iv), tag: b64(r.tag), keyId: r.key_id, updatedAt: ms(r.updated_at), updatedBy: r.updated_by };
 
+// a share link without its zip, which can be 150 MB
+const SHARE_LIST = `id, company_id, package_id, token_hash, recipient_name, recipient_email, created_by, created_at, expires_at,
+  revoked_at, revoked_by, size, zip_sha256, zip_ciphertext IS NOT NULL AS has_zip, meta_ciphertext, meta_iv, meta_tag, meta_key_id`;
+
 export class PgAccountStore {
   constructor(pool) { this.pool = pool; }
   static async connect(url, env = process.env) {
@@ -226,7 +240,14 @@ export class PgAccountStore {
     try { await this.q('INSERT INTO app_users (id, email, data) VALUES ($1,$2,$3)', [u.id, u.email, JSON.stringify(u)]); }
     catch (e) { if (e.code === '23505') throw new ConflictError('email exists'); throw e; }
   }
-  async updateUser(u) { await this.q('UPDATE app_users SET data=$2, updated_at=now() WHERE id=$1', [u.id, JSON.stringify(u)]); }
+  async changeUser(id, fn) {
+    return this.tx(async (x) => {
+      const u = (await x.query('SELECT data FROM app_users WHERE id=$1 FOR UPDATE', [id])).rows[0]?.data;
+      if (!u || fn(u) === false) return null;
+      await x.query('UPDATE app_users SET data=$2, updated_at=now() WHERE id=$1', [id, JSON.stringify(u)]);
+      return u;
+    });
+  }
   async countUsers() { const r = await this.q('SELECT count(*)::int AS n FROM app_users'); return r.rows[0].n; }
   // sessions and tickets
   async putSession(s) {
@@ -234,6 +255,7 @@ export class PgAccountStore {
       ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data, expires_at=EXCLUDED.expires_at`, [s.key, s.publicId, s.userId, JSON.stringify(s), ts(s.expiresAt)]);
   }
   async getSession(key) { const r = await this.q('SELECT data FROM app_sessions WHERE key=$1', [key]); return r.rows[0]?.data ?? null; }
+  async touchSession(key, at) { await this.q("UPDATE app_sessions SET data=jsonb_set(data,'{lastSeenAt}',to_jsonb($2::bigint)) WHERE key=$1", [key, at]); }
   async deleteSession(key) { await this.q('DELETE FROM app_sessions WHERE key=$1', [key]); }
   async listSessions(userId) { const r = await this.q('SELECT data FROM app_sessions WHERE user_id=$1', [userId]); return r.rows.map(x => x.data); }
   async deleteSessions(userId, { exceptKey } = {}) { await this.q('DELETE FROM app_sessions WHERE user_id=$1 AND key<>$2', [userId, exceptKey || '']); }
@@ -425,7 +447,7 @@ export class PgAccountStore {
     if (!x) return null;
     const blob = (p) => x[p + '_ciphertext'] == null ? null : { ciphertext: b64(x[p + '_ciphertext']), iv: b64(x[p + '_iv']), tag: b64(x[p + '_tag']), keyId: x[p + '_key_id'] };
     return { id: x.id, companyId: x.company_id, packageId: x.package_id, tokenHash: x.token_hash, recipientName: x.recipient_name, recipientEmail: x.recipient_email, createdBy: x.created_by, createdAt: ms(x.created_at),
-      expiresAt: ms(x.expires_at), revokedAt: ms(x.revoked_at), revokedBy: x.revoked_by, size: x.size, zipSha256: x.zip_sha256, zip: blob('zip'), meta: blob('meta') };
+      expiresAt: ms(x.expires_at), revokedAt: ms(x.revoked_at), revokedBy: x.revoked_by, size: x.size, zipSha256: x.zip_sha256, zip: blob('zip'), ...(x.has_zip === undefined ? {} : { hasZip: x.has_zip }), meta: blob('meta') };
   }
   async putShare(s) {
     const z = s.zip || {}, m = s.meta || {};
@@ -440,9 +462,9 @@ export class PgAccountStore {
         buf(z.ciphertext), buf(z.iv), buf(z.tag), z.keyId ?? null, buf(m.ciphertext), buf(m.iv), buf(m.tag), m.keyId ?? null]);
   }
   async getShare(companyId, id) { const r = await this.q('SELECT * FROM package_shares WHERE company_id=$1 AND id=$2', [companyId, id]); return this._share(r.rows[0]); }
-  async getShareByTokenHash(hash) { const r = await this.q('SELECT * FROM package_shares WHERE token_hash=$1', [hash]); return this._share(r.rows[0]); }
+  async getShareByTokenHash(hash) { const r = await this.q(`SELECT ${SHARE_LIST} FROM package_shares WHERE token_hash=$1`, [hash]); return this._share(r.rows[0]); }
   async listShares(companyId, packageId) {
-    const r = packageId ? await this.q('SELECT * FROM package_shares WHERE company_id=$1 AND package_id=$2 ORDER BY created_at DESC', [companyId, packageId]) : await this.q('SELECT * FROM package_shares WHERE company_id=$1 ORDER BY created_at DESC', [companyId]);
+    const r = packageId ? await this.q(`SELECT ${SHARE_LIST} FROM package_shares WHERE company_id=$1 AND package_id=$2 ORDER BY created_at DESC`, [companyId, packageId]) : await this.q(`SELECT ${SHARE_LIST} FROM package_shares WHERE company_id=$1 ORDER BY created_at DESC`, [companyId]);
     return r.rows.map(x => this._share(x));
   }
   async addShareAccess(a) { await this.q('INSERT INTO package_share_access (share_id, company_id, at, action, ip, user_agent) VALUES ($1,$2,$3,$4,$5,$6)', [a.shareId, a.companyId, ts(a.at), a.action, a.ip || '', a.userAgent || '']); }

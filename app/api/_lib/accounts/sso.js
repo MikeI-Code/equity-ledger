@@ -8,9 +8,9 @@
 // the person also signs in to the account with its password, in the same browser; that sign-in makes the link.
 // The state, nonce and PKCE verifier live in an encrypted, short-lived cookie, which ties the answer to the browser
 // that asked.
-import { sha256, randomToken, safeEqual } from '../portal/crypto.js';
+import { safeEqual } from '../portal/crypto.js';
 import { encryptJson, decryptJson, isProduction } from './datakey.js';
-import { startSession, audit, normEmail, TICKET_TTL_MS } from './service.js';
+import { startSession, startSecondStep, audit, normEmail } from './service.js';
 import { discover, newFlow, authorizationUrl, exchangeCode, verifyIdToken, OidcError } from './oidc.js';
 
 /** @typedef {Record<string, any>} Row */
@@ -95,7 +95,12 @@ export async function linkAfterPassword({ store, keys, now, linkCookie, userId }
   const user = await store.getUser(userId);
   // one account keeps one identity, and one identity one account
   if (!user || user.sso?.issuer === waiting.issuer || await store.getUserBySso(waiting.issuer, waiting.sub)) return;
-  await store.updateUser({ ...user, sso: { issuer: waiting.issuer, sub: waiting.sub, linkedAt: now } });
+  const linked = await store.changeUser(userId, (/** @type {Row} */ u) => {
+    if (u.sso?.issuer === waiting.issuer) return false;
+    u.sso = { issuer: waiting.issuer, sub: waiting.sub, linkedAt: now };
+    return true;
+  });
+  if (!linked) return;
   await audit(store, { userId, action: 'account.sso_linked' }, now);
 }
 
@@ -119,13 +124,17 @@ async function accountFor(/** @type {any} */ store, /** @type {Row} */ claims, /
 async function signIn(/** @type {any} */ c, /** @type {string} */ origin, /** @type {Row} */ user) {
   const { store, env, now, meta } = c;
   if (user.totpSecret) {
-    const ticket = randomToken(32);
-    await store.putTicket({ key: sha256(ticket), userId: user.id, kind: 'mfa', expiresAt: now + TICKET_TTL_MS });
-    return redirect(`${origin}/#/sso/${ticket}`);
+    return redirect(`${origin}/#/sso/${await startSecondStep(store, user, now)}`);
   }
-  await store.updateUser({ ...user, failed: 0, lockedUntil: 0, lastLogin: now });
+  const saved = await store.changeUser(user.id, (/** @type {Row} */ u) => {
+    // locked, or two-step sign-in turned on, since the account was looked up
+    if (u.lockedUntil > now || u.totpSecret) return false;
+    Object.assign(u, { failed: 0, lockedUntil: 0, lastLogin: now });
+    return true;
+  });
+  if (!saved) return redirect(`${origin}/#/login/sso-expired`, cookie('', env, 0));
   await audit(store, { userId: user.id, action: 'account.sso_login' }, now);
-  const session = await startSession(store, user, now, meta);
+  const session = await startSession(store, saved, now, meta);
   return redirect(origin + '/', c.sessionCookie(session.sessionId, env, Math.floor((session.expiresAt - now) / 1000)));
 }
 

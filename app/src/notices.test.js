@@ -95,7 +95,7 @@ async function world(accounts, tag) {
   const call = async (/** @type {string} */ who, /** @type {string} */ method, /** @type {string} */ path,
     /** @type {any} */ body = undefined, now = at('2027-03-01')) => {
     // a fresh session each time: the tests move the clock by months, and sessions end after 12 idle hours
-    const session = users[who] && await accountSession(accounts, /** @type {any} */ ({ id: users[who].id }), now);
+    const session = users[who] && await accountSession(accounts, await accounts.getUser(users[who].id), now);
     const res = await handleAccount(new Request('https://app.test/api/account' + path, {
       method, body: body === undefined ? undefined : JSON.stringify(body),
       headers: {
@@ -144,7 +144,7 @@ async function world(accounts, tag) {
     call('owner', 'PUT', co + '/settings', body, at(day)));
   const holderCall = async (/** @type {string} */ who, /** @type {string} */ path,
     /** @type {any} */ body = undefined) => {
-    const session = await startSession(portal, { holderId: who, email: holder[who] }, Date.now());
+    const session = await startSession(portal, await portal.get('accounts', holder[who]), Date.now());
     const res = await handlePortal(new Request('https://app.test/api/portal' + path, {
       method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : JSON.stringify(body),
       headers: {

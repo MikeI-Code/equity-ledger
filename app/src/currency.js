@@ -24,7 +24,10 @@ export const FX_FIELDS = /** @type {Record<string, string>} */ ({
 export const reportingCurrency = (/** @type {Row | null | undefined} */ data) => data?.company?.currency || 'USD';
 
 /** What is written before an amount in a currency. */
-export const prefixOf = (/** @type {string} */ code) => (Object.hasOwn(PREFIXES, code) ? PREFIXES[code] : code + ' ');
+export const prefixOf = (/** @type {string} */ code) => {
+  if (Object.hasOwn(PREFIXES, code)) return PREFIXES[code];
+  return /^[A-Z]{3}$/.test(code) ? code + ' ' : '? ';
+};
 
 let shown = '$';
 

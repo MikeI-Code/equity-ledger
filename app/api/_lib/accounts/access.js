@@ -3,7 +3,8 @@
 // company here. No HTTP: accessRoutes.js serves these. The narrow saves are in ledgerWrites.js (putRoleChange).
 import { sha256, randomToken, newId } from '../portal/crypto.js';
 import { encryptBytes, decryptJson } from './datakey.js';
-import { AccountError, requireRole, normEmail, audit, INVITE_TTL_MS } from './service.js';
+import { AccountError, requireRole, normEmail, audit, INVITE_TTL_MS, dropInvitesOf } from './service.js';
+import { withCompanyLock } from '../companyLock.js';
 import { CUSTOM, roleScope, openRole, loadAccess, noAccess, can } from './accessCheck.js';
 import { buildAccessView, viewCsv } from './accessView.js';
 import { parseRole, isScoped } from '../../../src/accessModel.js';
@@ -103,7 +104,10 @@ export async function deleteRole(t, roleId) {
  * @param {string} userId
  * @param {string} roleId
  */
-export async function assignRole(t, userId, roleId) {
+export const assignRole = (t, userId, roleId) => (
+  withCompanyLock(t.store, t.companyId, () => setCustomRole(t, userId, roleId)));
+
+async function setCustomRole(/** @type {Target} */ t, /** @type {string} */ userId, /** @type {string} */ roleId) {
   await asOwner(t);
   const target = await t.store.getMembership(userId, t.companyId);
   if (!target) throw new AccountError(404, 'not_found', 'Member not found.');
@@ -113,6 +117,7 @@ export async function assignRole(t, userId, roleId) {
     throw new AccountError(409, 'last_owner', 'A company needs at least one owner.');
   }
   await t.store.putMembership({ ...target, role: CUSTOM, roleId });
+  await dropInvitesOf(t.store, t.companyId, userId, CUSTOM);
   await log(t, 'member.role_changed', { member: userId, role: CUSTOM, roleId });
   return { ok: true };
 }

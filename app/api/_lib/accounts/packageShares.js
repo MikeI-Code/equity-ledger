@@ -30,7 +30,7 @@ export function shareStatus(row, now = Date.now()) {
   if (!row) return 'revoked';
   if (row.revokedAt) return 'revoked';
   if (row.expiresAt <= now) return 'expired';
-  if (!row.zip) return 'pending';
+  if (!row.zip && !row.hasZip) return 'pending';
   return 'active';
 }
 const summary = (row, now, counts = {}) => ({
@@ -109,6 +109,11 @@ export async function findLiveShare(store, token, now = Date.now()) {
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) return null;
   const row = await store.getShareByTokenHash(hashToken(token));
   return row && shareStatus(row, now) === 'active' ? row : null;
+}
+// The row again with its zip, or null when the link has been withdrawn since.
+export async function withZip(store, row, now = Date.now()) {
+  const full = await store.getShare(row.companyId, row.id);
+  return shareStatus(full, now) === 'active' ? full : null;
 }
 export function readShareMeta(keys, row) { return JSON.parse(decryptBytes(keys, row.companyId, row.meta, metaScope(row.id)).toString('utf8')); }
 export function readShareZip(keys, row) { return decryptBytes(keys, row.companyId, row.zip, zipScope(row.id)); }

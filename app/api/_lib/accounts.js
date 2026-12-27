@@ -18,6 +18,7 @@ import * as sso from './accounts/sso.js';
 import { accessRoute } from './accounts/accessRoutes.js';
 import { integrationRoute } from './accounts/integrationRoutes.js';
 import { limited } from './portal.js';
+import { readCapped, readText } from './requestBody.js';
 import { handleNotices } from './notices/routes.js';
 import { createStore as createPortalStore } from './portal/store.js';
 import { sharedNotifier } from './notify.js';
@@ -57,8 +58,7 @@ export function originCsrfOk(req, env) {
 }
 async function readBody(req) {
   if (req.method === 'GET' || req.method === 'HEAD') return {};
-  const text = await req.text();
-  if (text.length > 6 * 1024 * 1024) throw new AccountError(413, 'payload_too_large', 'Request too large.');
+  const text = await readText(req);
   try { const v = text ? JSON.parse(text) : {}; return v && typeof v === 'object' ? v : {}; } catch { throw new AccountError(400, 'invalid_request', 'Invalid JSON.'); }
 }
 
@@ -135,6 +135,11 @@ export async function handleAccount(req, env = process.env, { store: given, now 
     const cm = path.match(/^\/companies\/([^/]+)(\/.*)?$/);
     if (cm) {
       const id = decodeURIComponent(cm[1]); const sub = cm[2] || '';
+      // a file is read only for someone who may store it, and only up to its limit
+      const sentFile = async (max, message) => {
+        await svc.requireRole(store, auth.user.id, id, ['owner', 'admin']);
+        return readCapped(req, max, message);
+      };
       // custom roles (accessRoutes.js)
       const ifMatchHeader = (req.headers.get('if-match') || '').replace(/^W\//, '').replace(/"/g, '').trim();
       const portal = async () => portalStore || createPortalStore(env);
@@ -188,8 +193,8 @@ export async function handleAccount(req, env = process.env, { store: given, now 
         const fileId = decodeURIComponent(wm[1]);
         if (m === 'GET') return new Response(await words.getWordFile(store, keys, auth, id, fileId), { status: 200, headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
         if (m === 'PUT') {
-          if (+(req.headers.get('content-length') || 0) > words.MAX_WORD_BYTES) return err(413, 'payload_too_large', 'Templates may be at most 5 MB.');
-          return json(200, await words.putWordFile(store, keys, auth, { companyId: id, fileId, bytes: new Uint8Array(await req.arrayBuffer()), now }));
+          const bytes = new Uint8Array(await sentFile(words.MAX_WORD_BYTES, 'Templates may be at most 5 MB.'));
+          return json(200, await words.putWordFile(store, keys, auth, { companyId: id, fileId, bytes, now }));
         }
       }
       // uploaded documents (Documents > Import a document): viewers read, owners and admins write
@@ -205,11 +210,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
           const name = String(f.filename).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'document';
           return new Response(f.bytes, { status: 200, headers: { 'content-type': f.mime, 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
         }
-        if (dm[2] && m === 'PUT') {
-          const len = +(req.headers.get('content-length') || 0);
-          if (len > docs.MAX_FILE_BYTES) return err(413, 'payload_too_large', 'Files may be at most 25 MB.');
-          return json(200, await docs.putDocumentFile(store, keys, auth, id, did, Buffer.from(await req.arrayBuffer()), now));
-        }
+        if (dm[2] && m === 'PUT') return json(200, await docs.putDocumentFile(store, keys, auth, id, did, await sentFile(docs.MAX_FILE_BYTES), now));
       }
       // formation provider import (FORMATION-IMPORT.md): owners and admins stage a record plus documents already stored as 'pending'
       if (sub === '/formation-imports/stage' && m === 'POST') return json(200, await fmi.stageFormationImport(store, keys, auth, id, body, now));
@@ -228,10 +229,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
         const gid = decodeURIComponent(gm[1]);
         if (!gm[2] && m === 'GET') return json(200, await sgi.getSignedImport(store, keys, auth, id, gid));
         if (gm[2] === '/stage' && m === 'POST') return json(200, await sgi.stageSignedImport(store, keys, auth, id, gid, body, now));
-        if (gm[3] && m === 'PUT') {
-          if (+(req.headers.get('content-length') || 0) > sgi.MAX_FILE_BYTES) return err(413, 'payload_too_large', 'Files may be at most 25 MB.');
-          return json(200, await sgi.putSignedFile(store, keys, auth, id, gid, gm[3], Buffer.from(await req.arrayBuffer()), now));
-        }
+        if (gm[3] && m === 'PUT') return json(200, await sgi.putSignedFile(store, keys, auth, id, gid, gm[3], await sentFile(sgi.MAX_FILE_BYTES), now));
         if (gm[3] && m === 'GET') {
           const f = await sgi.getSignedImportFile(store, keys, auth, id, gid, gm[3]);
           const name = String(f.filename).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'document.pdf';
@@ -248,10 +246,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
       const ps = sub.match(/^\/package-shares\/([^/]+)(\/file|\/revoke|\/log)?$/);
       if (ps) {
         const sid = decodeURIComponent(ps[1]);
-        if (ps[2] === '/file' && m === 'PUT') {
-          if (+(req.headers.get('content-length') || 0) > pshare.MAX_ZIP_BYTES) return err(413, 'payload_too_large', 'A shared package may be at most 150 MB.');
-          return json(200, await pshare.putShareFile(store, keys, auth, id, sid, Buffer.from(await req.arrayBuffer()), now));
-        }
+        if (ps[2] === '/file' && m === 'PUT') return json(200, await pshare.putShareFile(store, keys, auth, id, sid, await sentFile(pshare.MAX_ZIP_BYTES, 'A shared package may be at most 150 MB.'), now));
         if (ps[2] === '/revoke' && m === 'POST') return json(200, await pshare.revokeShare(store, auth, id, sid, now));
         if (ps[2] === '/log' && m === 'GET') return json(200, await pshare.shareLog(store, auth, id, sid));
       }

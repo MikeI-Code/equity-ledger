@@ -124,15 +124,20 @@ async function viaAnthropic(s, sent, kind, client) {
   return parseJsonReply((res?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''));
 }
 
+const tooLong = (n) => new AiExtractError(413, 'too_long', `This document has ${n.toLocaleString('en-US')} characters of text; AI reading takes at most ${MAX_AI_TEXT.toLocaleString('en-US')}.`);
+
 export async function extractWithAi({ text, type }, env = process.env, { fetch: doFetch = globalThis.fetch, client } = {}) {
   const s = aiSettings(env);
   if (!s.enabled) throw new AiExtractError(404, 'ai_off', 'AI document reading is not set up on this server.');
   const kind = type === 'profile' || TYPE_IDS.includes(type) ? type : 'unknown';
-  const sent = prepareText(text);
+  const raw = String(text ?? '');
+  // cleaning only shortens a text, so one this long is refused before any work is done on it
+  if (raw.length > 4 * MAX_AI_TEXT) throw tooLong(raw.length);
+  const sent = prepareText(raw);
   if (sent.length < 20) throw new AiExtractError(400, 'too_little_text', 'There is too little text in this document to read.');
-  if (sent.length > MAX_AI_TEXT) throw new AiExtractError(413, 'too_long', `This document has ${sent.length.toLocaleString('en-US')} characters of text; AI reading takes at most ${MAX_AI_TEXT.toLocaleString('en-US')}.`);
-  const raw = s.provider === 'anthropic'
+  if (sent.length > MAX_AI_TEXT) throw tooLong(sent.length);
+  const answer = s.provider === 'anthropic'
     ? await viaAnthropic({ ...s, fallback: str(env.AI_EXTRACT_FALLBACK).toLowerCase() !== 'off' }, sent, kind, client)
     : await viaOpenAi(s, sent, kind, doFetch);
-  return { ...checkAiAnswer(sent, kind, raw), model: s.model };
+  return { ...checkAiAnswer(sent, kind, answer), model: s.model };
 }

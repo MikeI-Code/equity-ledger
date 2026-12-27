@@ -5,6 +5,7 @@
 // is the signer's passed-check cookie, and the visitor's address is the one Cloudflare saw (CF-Connecting-IP).
 import http from 'node:http';
 import { isIP } from 'node:net';
+import { pipeline } from 'node:stream';
 
 const T = '[A-Za-z0-9_-]{1,128}';
 const SMALL = 64 * 1024, LARGE = 21 * 1024 * 1024; // LARGE: a submission with drawn signatures; SignuDoc's own limit
@@ -108,8 +109,7 @@ export function createPublicSign({ origin, host, upstream, internalHosts = [] },
       if (cookies.length) h['set-cookie'] = cookies;
       if (h.location !== undefined) { const to = location(h.location); if (to === null) delete h.location; else h.location = to; }
       res.writeHead(back.statusCode, h);
-      back.on('error', () => res.destroy());
-      back.pipe(res);
+      pipeline(back, res, () => {}); // ends both when either side stops
     };
     const out = http.request({ host: upstream.hostname, port: upstream.port || 80, method: req.method, path: req.url, headers, agent: false }, (back) => {
       // thrown here, outside the request handler, it would end the process and the mail relay with it

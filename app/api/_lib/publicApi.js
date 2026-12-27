@@ -3,6 +3,7 @@
 // is the only credential: no cookie is read and no cross-origin header is sent. What a key is given comes from the
 // same builder as a custom role's view (accessView.js), so a field that is not listed there does not leave.
 // The one write is POST /drafts, which stages a pending import exactly as the assistant tool does (mcp/tools.js).
+import { readText } from './requestBody.js';
 import { createAccountStore } from './accounts/store.js';
 import { loadKeys, decryptJson } from './accounts/datakey.js';
 import { authenticateKey } from './accounts/apiKeys.js';
@@ -135,8 +136,7 @@ async function draft(/** @type {Call} */ c) {
   if (!(c.req.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) {
     throw new AccountError(415, 'unsupported_media_type', 'Send JSON.');
   }
-  const text = await c.req.text();
-  if (text.length > MAX_BODY) throw new AccountError(413, 'payload_too_large', 'Request too large.');
+  const text = await readText(c.req, MAX_BODY);
   let args;
   try {
     args = JSON.parse(text);

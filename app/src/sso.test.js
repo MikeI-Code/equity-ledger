@@ -190,9 +190,11 @@ check(refused((await signIn(ada, { noCookie: true })).done, 'sso-expired'), 'ano
 
 // lockout and two-step sign-in still apply
 const user = await store.getUserByEmail('owner@example.test');
-await store.updateUser({ ...user, lockedUntil: Date.now() + 60000 });
+const change = (/** @type {object} */ fields) => (
+  store.changeUser(user.id, (/** @type {object} */ u) => { Object.assign(u, fields); }));
+await change({ lockedUntil: Date.now() + 60000 });
 check(refused((await signIn(ada)).done, 'sso-locked'), 'a locked account stays locked');
-await store.updateUser({ ...user, lockedUntil: 0, totpSecret: newSecret() });
+await change({ lockedUntil: 0, totpSecret: newSecret() });
 const two = (await signIn(ada)).done;
 check(two.location.startsWith(ORIGIN + '/#/sso/') && !two.cookie.startsWith('account_session='),
   'two-step sign-in asks for the code, with no session yet');

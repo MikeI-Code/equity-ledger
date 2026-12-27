@@ -17,6 +17,7 @@ import { lockProblems } from './expenseLocks.js';
 import { awardProblems } from './ledgerAwards.js';
 import { conditionsFit, isConditions } from './fieldRules.js';
 import { multiplyMoney } from './money.js';
+import { markedFields } from './plainValues.js';
 
 /**
  * @typedef {object} Problem
@@ -432,6 +433,11 @@ function containerProblems(data) {
   return bad.map((k) => problem('bad_data', `"${k}" must be a list.`));
 }
 
+/** @type {(previous: unknown, next: unknown) => Problem[]} */
+const markupProblems = (previous, next) => markedFields(previous, next).slice(0, MAX_PROBLEMS).map((field) => (
+  problem('bad_value', 'An id, date, amount or choice holds characters that do not belong there '
+    + `("${field.slice(0, 40)}").`)));
+
 /**
  * Data that creates a company (an import, or moving in from the browser-only version). Entries must be readable and of
  * a known type; broken rules are left to the health checks, as they are today, so an old file is never turned away.
@@ -442,7 +448,7 @@ export function checkNewCompany(data) {
   if (data === null || data === undefined) return [];
   const container = containerProblems(data);
   if (container.length) return container;
-  const out = [];
+  const out = markupProblems(null, data);
   for (const e of list(data.ledger)) {
     if (!isObject(e)) out.push(problem('bad_entry', 'A ledger entry is not readable.'));
     else if (typeof e.type !== 'string' || !Object.hasOwn(ENTRY_RULES, e.type)) {
@@ -469,7 +475,7 @@ export function checkSave(previousData, nextData) {
     return saved.length ? [problem('entry_removed', 'A save cannot clear the ledger. An owner can clear the company '
       + 'from the Settings page.')] : [];
   }
-  const container = containerProblems(nextData);
+  const container = [...containerProblems(nextData), ...markupProblems(previousData, nextData)];
   if (container.length) return container;
   const previous = shaped(previousData);
   let next = shaped(nextData);

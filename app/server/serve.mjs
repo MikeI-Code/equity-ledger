@@ -5,7 +5,9 @@
 //   PORTAL.md), plus the env vars in SIGNING.md, PORTAL.md and ACCOUNTS.md.
 // Refuses to start when NODE_ENV=production and DATA_ENCRYPTION_KEY is missing or malformed.
 import http from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, readFileSync, statSync } from 'node:fs';
+import { pipeline } from 'node:stream';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleSign, toRequest, sendResponse } from '../api/_lib/bridge.js';
@@ -33,6 +35,15 @@ const SECURITY = {
   'Strict-Transport-Security': 'max-age=31536000',
 };
 
+// Scripts run only from this server. The two exceptions are named by their hash: the theme script inside the pages, and
+// the Print button of the documents the app opens, which are held to the policy of the page they came from.
+const hashOf = (code) => `'sha256-${createHash('sha256').update(code).digest('base64')}'`;
+const inlineScripts = ['index.html', 'portal.html'].flatMap((name) => {
+  let html = ''; try { html = readFileSync(join(root, name), 'utf8'); } catch { /* not built: nothing to serve either */ }
+  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => hashOf(m[1]));
+});
+const PAGE_POLICY = `script-src ${["'self'", "'wasm-unsafe-eval'", ...new Set(inlineScripts), "'unsafe-hashes'", hashOf('print()')].join(' ')}; object-src 'none'; base-uri 'none'`;
+
 function serveStatic(req, res) {
   let path; try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); if (path.includes('\0')) throw new Error('bad path'); }
   catch { res.statusCode = 400; return res.end('Bad request'); } // a malformed address must not stop the server
@@ -40,11 +51,19 @@ function serveStatic(req, res) {
   if (!file.startsWith(root.replace(/[\\/]$/, '') + sep) && file !== root) { res.statusCode = 403; return res.end(); }
   let st; try { st = statSync(file); if (st.isDirectory()) { file = join(file, 'index.html'); st = statSync(file); } }
   catch { res.statusCode = 404; return res.end('Not found'); }
-  res.writeHead(200, { ...SECURITY, 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Content-Length': st.size,
+  res.writeHead(200, { ...SECURITY, ...(extname(file) === '.html' ? { 'Content-Security-Policy': PAGE_POLICY } : {}), 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Content-Length': st.size,
     'Cache-Control': file.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache' });
   if (req.method === 'HEAD') return res.end();
-  createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  // pipeline closes the file when the visitor leaves early
+  pipeline(createReadStream(file), res, () => {});
 }
+
+const failed = (res, e) => {
+  console.error(e);
+  if (res.headersSent) return res.destroy();
+  res.statusCode = 500;
+  res.end('Server error');
+};
 
 http.createServer(async (req, res) => {
   // A proxy adds the address it saw at the end of X-Forwarded-For; anything before that was written by the visitor.
@@ -53,19 +72,19 @@ http.createServer(async (req, res) => {
   // package share links: the one public route besides the app itself (see PACKAGES.md)
   if (/^\/p(\/|$)/.test(req.url)) {
     try { return await sendResponse(res, await handlePackagePublic(toRequest(req), process.env)); }
-    catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); return; }
+    catch (e) { return failed(res, e); }
   }
   const portal = req.url.startsWith('/api/portal'), sign = req.url.startsWith('/api/sign'), account = req.url.startsWith('/api/account'), mcp = /^\/api\/mcp(\/|\?|$)/.test(req.url);
   if (req.url.startsWith('/api/v1/')) {
     try { return await sendResponse(res, await handleApi(toRequest(req), process.env)); }
-    catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); return; }
+    catch (e) { return failed(res, e); }
   }
   if (!portal && !sign && !account && !mcp) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end(); }
     return serveStatic(req, res);
   }
   try { await sendResponse(res, await (mcp ? handleMcp : account ? handleAccount : portal ? handlePortal : handleSign)(toRequest(req), process.env)); }
-  catch (e) { res.statusCode = 500; res.end('Server error'); console.error(e); }
+  catch (e) { failed(res, e); }
 }).listen(port, '127.0.0.1', () => console.log(`Equity Ledger on http://127.0.0.1:${port}`));
 
 if (publicPortal) createPublicPortal({ root, env: process.env, origin: publicPortal.origin })
