@@ -1,7 +1,7 @@
 // @ts-check
 // Ids, dates, amounts and fixed choices are written by the app, never typed as text, so none of them holds the
 // characters web pages are made of. The save check and file imports use this; pages escape what they print as well.
-// Text people type (names, notes, labels) may hold anything and is not looked at.
+// Text people type (names, notes, labels, the value of a report filter) may hold anything and is not looked at.
 
 /** What does not belong in such a value. */
 const MARKUP = /[<>"'`]/;
@@ -15,7 +15,7 @@ const NUMBERS = `accelPct amount authorized before cap charterAuthorized cliff c
   daysLeft denominator discount doubleTriggerWindowMonths early every fmv issuePrice level liqPref majorInvestorMin
   maxPct maxShares minPct months numberedFrom numerator original par participating participationCap pct
   perHolderLimit preWindowMonths price pricePerShare pricePerUnit rate ratio seniority shares strike
-  units value volatility withheldShares years`;
+  units volatility withheldShares years`;
 const PLAIN = new Set(`${CHOICES} ${DAYS} ${NUMBERS}`.split(/\s+/));
 
 const isPlainField = (/** @type {string} */ name) => (

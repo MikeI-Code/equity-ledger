@@ -121,7 +121,7 @@ function exerciseStart(/** @type {Row} */ award, /** @type {Row} */ can) {
   return `<form class="stack" data-portal-form="exercise-quote" data-grant="${esc(award.id)}">
     <p class="muted">Exercise: read the terms, sign, and the company approves before anything is paid.</p>
     <div class="row"><label>Units (vested: up to ${num(can.units)})<input name="shares" type="number" min="1"
-    max="${max}" step="1" value="${esc(can.units) || can.earlyUnits}" required></label>${method}</div>${early}
+    max="${max}" step="1" value="${esc(can.units || can.earlyUnits)}" required></label>${method}</div>${early}
     <p class="error" role="alert"></p>
     <div class="row"><button class="btn primary">Review terms</button></div></form>`;
 }

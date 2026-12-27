@@ -216,6 +216,9 @@ const env = { DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), NODE_ENV: 't
   });
   same([checkSave(base, typed), checkNewCompany(typed)], [[], []], 'text people type may hold anything');
   same(markedFields(null, { ledger: [{ id: 'a' }] }), [], 'plain data has nothing marked');
+  const savedReport = { name: "O'Neil", filters: [{ field: 'holder', op: 'eq', value: "O'Neil <b>" }] };
+  same(markedFields(null, { stakeholders: [{ name: "O'Neil" }], customReports: [savedReport] }), [],
+    'names and the value of a report filter are typed text');
 }
 {
   const bad = '"><b>x</b>';

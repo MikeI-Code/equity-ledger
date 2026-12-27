@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { bootApp } from './testDom.js';
 import { richCompany } from './testFixture.js';
 import { appFeatures } from './features.js';
+import { markedFields } from './plainValues.js';
 
 const MARK = `"'><img src=x onerror=alert(1)>`;
 const RAW = '<img src=x';
@@ -71,6 +72,7 @@ company.fxRates[0].source += MARK;
 const featurePages = () => appFeatures(/** @type {any} */ ({ data: company }))
   .flatMap((feature) => Object.keys(feature.pages || {}));
 const registered = featurePages();
+assert.deepEqual(markedFields(null, company), [], 'the save check has no objection to anything people type');
 const app = await bootApp(company);
 /** The stand-in clock never runs a delayed timer, so waiting is done in turns. */
 const settle = async () => {
@@ -304,6 +306,9 @@ const holder = hostile({
   exercise: { payment: { instructions: 'Pay here' }, awards: { g: { units: 1, earlyUnits: 0 } } },
   requests: [{ ...request, status: 'awaiting_payment', paid: { paidOn: day } }],
 });
+const early = { awards: { g: { units: 0, earlyUnits: 40 } } };
+assert.match(awardRequestHtml({ ...holder, exercise: early }, { id: 'g' }, null) || '', /max="40" step="1" value="40"/,
+  'with nothing vested, the form starts from the units that can be exercised early');
 const quote = hostile({
   grantId: 'g', terms: { kind: 'exercise', company: 'Acme', holder: 'Holder', grantNumber: 'ES-1', units: 1 },
 });
