@@ -52,7 +52,9 @@ fi
 grep -q '^SIGNUP=' "$ENV" || echo 'SIGNUP=on' >> "$ENV"
 chmod 600 "$ENV"
 chown -R equity: "$APP"
-sudo -u equity env $(grep -v '^#' "$ENV" | xargs) node server/migrate.mjs
+# systemd reads the settings file, so that no secret is ever on a command line
+systemd-run --quiet --wait --collect --pipe -p User=equity -p WorkingDirectory="$APP/src/app" \
+  -p EnvironmentFile="$ENV" /usr/bin/node server/migrate.mjs
 
 cat > /etc/systemd/system/equity-ledger.service <<'EOS'
 [Unit]

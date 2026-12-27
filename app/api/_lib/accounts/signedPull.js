@@ -33,7 +33,11 @@ export function isPrivateAddress(host) {
   if (v === 6) {
     const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
     const mapped = hex ? [parseInt(hex[1], 16), parseInt(hex[2], 16)].flatMap((w) => [w >> 8, w & 255]).join('.') : /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a)?.[1];
-    return a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || /^ff/.test(a) || (mapped ? isPrivateAddress(mapped) : false);
+    if (mapped) return isPrivateAddress(mapped);
+    // only the public range (2000::/3), without the parts of it that wrap or stand in for another address: 6to4,
+    // Teredo and the ones kept for documentation
+    const [first, second] = a.split(':').map((w) => parseInt(w || '0', 16));
+    return first < 0x2000 || first > 0x3fff || first === 0x2002 || (first === 0x2001 && (second < 0x200 || second === 0xdb8));
   }
   return false;
 }

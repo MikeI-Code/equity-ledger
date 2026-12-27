@@ -58,8 +58,12 @@ async function holderRows(/** @type {RequestContext} */ ctx, /** @type {string} 
   const ids = [...sameHolder(ctx.data, holderId)];
   const found = await Promise.all(ids.map((id) => ctx.store.list('requests', { holderId: id })));
   return /** @type {Row[]} */ (found.flat()).map((r) => r.value)
-    .filter((r) => ['exercise', 'cashout'].includes(requestKind(r)));
+    .filter((r) => ['exercise', 'cashout'].includes(requestKind(r)) && theirs(ctx, r, holderId));
 }
+/** A merge is one company's word about its own records: a row of another company is never part of it. */
+const theirs = (/** @type {RequestContext} */ ctx, /** @type {Row} */ r, /** @type {string} */ holderId) => (
+  inScope(r, { companyId: ctx.companyId }) || (!r.companyId && r.holderId === holderId)
+);
 
 /** A notice about a request, to be written with the change it tells of. The data holds ids, dates and counts only. */
 const notice = (/** @type {RequestContext} */ ctx, /** @type {any} */ kind, /** @type {Row} */ row,

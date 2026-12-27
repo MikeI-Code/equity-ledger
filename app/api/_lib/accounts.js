@@ -18,6 +18,8 @@ import * as sso from './accounts/sso.js';
 import { accessRoute } from './accounts/accessRoutes.js';
 import { integrationRoute } from './accounts/integrationRoutes.js';
 import { limited } from './portal.js';
+import { cookieValue, trimSlashes } from './cookies.js';
+import { emailProof } from './accounts/emailProof.js';
 import { readCapped, readText } from './requestBody.js';
 import { handleNotices } from './notices/routes.js';
 import { createStore as createPortalStore } from './portal/store.js';
@@ -31,8 +33,7 @@ const err = (status, code, message, extra = {}) => json(status, { error: { code,
 const clientIp = (req) => (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'local';
 
 export function readCookie(req, name = COOKIE) {
-  for (const part of (req.headers.get('cookie') || '').split(';')) { const i = part.indexOf('='); if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim()); }
-  return null;
+  return cookieValue(req, name);
 }
 export function accountCookie(value, env, maxAgeSec) {
   const secure = env.ACCOUNT_DEV_COOKIES === '1' || env.PORTAL_DEV_COOKIES === '1' ? '' : '; Secure';
@@ -50,7 +51,7 @@ export function csrfOk(req, env) {
 }
 // The Origin half of csrfOk, for state-changing calls that are not JSON (the signing bridge's multipart upload).
 export function originCsrfOk(req, env) {
-  const o = (req.headers.get('origin') || '').replace(/\/+$/, '').toLowerCase();
+  const o = trimSlashes(req.headers.get('origin') || '').toLowerCase();
   let list = allowedOrigins(env);
   if (!list.length && !isProduction(env)) { const u = new URL(req.url); list = [((req.headers.get('x-forwarded-proto') || u.protocol.replace(':', '')) + '://' + (req.headers.get('host') || u.host)).toLowerCase()]; }
   if (!o || !list.includes(o)) return { ok: false, status: 403, code: 'forbidden_origin', message: 'This origin may not change account data.' };
@@ -72,7 +73,7 @@ const AUTH_PATHS = new Set(['/signup', '/login', '/login/verify', '/invites/insp
  */
 export async function handleAccount(req, env = process.env, { store: given, now = Date.now(), aiDeps = {}, notify = sharedNotifier(env), portalStore } = {}) {
   const url = new URL(req.url);
-  const path = url.pathname.replace(/^\/api\/account/, '').replace(/\/+$/, '') || '/';
+  const path = trimSlashes(url.pathname.replace(/^\/api\/account/, '')) || '/';
   const m = req.method;
   try {
     // an uploaded document's bytes are sent raw (application/octet-stream), so that one call is checked by Origin and type instead of JSON
@@ -100,8 +101,8 @@ export async function handleAccount(req, env = process.env, { store: given, now 
     if (AUTH_PATHS.has(path) && m === 'POST') {
       if (limited('acct-auth:' + ip, 30, 600000, now)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
       if (path === '/invites/inspect') return json(200, await svc.inspectInvite(store, body.token, now));
-      if (path === '/signup') { const r = await svc.signUp(store, env, body, now, meta); return json(200, { user: r.user }, setSession(r.session, env, now)); }
-      const r = path === '/login' ? await svc.login(store, body, now, meta) : await svc.verifySecondStep(store, body, now, meta);
+      if (path === '/signup') { const r = await svc.signUp(store, env, body, now, meta, emailProof({ keys, notify, body, now })); if (r.needsCode) return json(200, r); return json(200, { user: r.user }, setSession(r.session, env, now)); }
+      const r = path === '/login' ? await svc.login(store, body, now, meta) : await svc.verifySecondStep(store, keys, body, now, meta);
       if (r.needsCode) return json(200, { needsCode: true, ticket: r.ticket });
       // a single sign-on waiting for this account's password is connected to it now (sso.js)
       await sso.linkAfterPassword({ store, keys, now, userId: r.user.id, linkCookie: readCookie(req, sso.LINK_COOKIE) });
@@ -116,10 +117,10 @@ export async function handleAccount(req, env = process.env, { store: given, now 
 
     if (path === '/me' && m === 'GET') return json(200, svc.me(auth));
     if (path === '/password' && m === 'POST') return json(200, await svc.changePassword(store, auth, body, now));
-    if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, auth));
+    if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, keys, auth));
     if (path === '/2fa/enable' && m === 'POST') {
       if (limited('acct-2fa:' + auth.user.id, 10, 600000, now)) return err(429, 'rate_limited', 'Too many attempts.');
-      return json(200, await svc.enableTwoStep(store, auth, body.code, now));
+      return json(200, await svc.enableTwoStep(store, keys, auth, body.code, now));
     }
     if (path === '/2fa/disable' && m === 'POST') return json(200, await svc.disableTwoStep(store, auth, body.password, now));
     if (path === '/sessions' && m === 'GET') return json(200, { sessions: await svc.listSessions(store, auth, now) });
@@ -267,6 +268,7 @@ export async function handleAccount(req, env = process.env, { store: given, now 
   } catch (e) {
     if (e instanceof AccountError) return err(e.status, e.code, e.message, e.extra || {});
     if (e.status && e.code) return err(e.status, e.code, e.message);
+    if (e instanceof URIError) return err(400, 'invalid_request', 'That address is not written properly.');
     console.error('[account]', e);
     return err(500, 'internal_error', 'Something went wrong.');
   }

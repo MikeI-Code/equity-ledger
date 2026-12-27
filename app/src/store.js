@@ -317,11 +317,16 @@ async function hashPassword(password, saltHex) {
 
 const users = () => JSON.parse(localStorage.getItem(USERS) || '{}');
 
-/** @param {{ name: string, email: string, password: string, setupToken?: string }} account */
-export async function signUp({ name, email, password, setupToken }) {
+/**
+ * On a server that sends email the first call answers { needsCode, ticket }: the same call again, with the code from
+ * the email and that ticket, makes the account.
+ * @param {{ name: string, email: string, password: string, setupToken?: string, code?: string, codeTicket?: string }} account
+ */
+export async function signUp({ name, email, password, setupToken, code, codeTicket }) {
   if (serverMode()) {
     const inviteToken = sessionStorage.getItem('el_invite') || undefined;
-    const r = await api('POST', '/signup', { name, email, password, setupToken: setupToken || undefined, inviteToken });
+    const r = await api('POST', '/signup', { name, email, password, setupToken: setupToken || undefined, inviteToken, code, codeTicket });
+    if (r.needsCode) return r;
     await afterSignIn();
     return r.user.email;
   }

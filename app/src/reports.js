@@ -240,6 +240,9 @@ function offerRows(data, asOf) {
   }));
 }
 
+/** The kind of a payment row whose amount follows from the value per share. */
+export const CASH_OUT_PAID = 'Cash-out, paid by the company';
+
 const PAYMENT_COLUMNS = [
   ['date', 'Date'], ['kind', 'Kind'], ['holder', 'Holder'], ['grant', 'Award'], ['units', 'Units'],
   ['amount', 'Amount'], ['receivedOn', 'Received on'], ['paidOn', 'Paid on'], ['reference', 'Reference'],
@@ -254,7 +257,7 @@ function paymentRows(data, options) {
     .map((t) => {
       const g = grant(t.grantId);
       return {
-        date: t.date, kind: t.type === 'cash_out' ? 'Cash-out, paid by the company' : 'Exercise, paid to the company',
+        date: t.date, kind: t.type === 'cash_out' ? CASH_OUT_PAID : 'Exercise, paid to the company',
         holder: name(g?.holderId), grant: g?.label || '', units: t.shares ?? t.units,
         amount: t.type === 'cash_out' ? t.amount : t.payment.amount,
         receivedOn: t.payment?.receivedOn || '', paidOn: t.payment?.paidOn || '',

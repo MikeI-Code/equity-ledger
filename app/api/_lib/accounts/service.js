@@ -17,6 +17,7 @@ import { ConflictError } from './store.js';
 import { checkNewCompany } from '../../../src/ledgerCheck.js';
 import { refused, refusalDetail } from './ledgerWrites.js';
 import { withCompanyLock } from '../companyLock.js';
+import { openSecret, sealSecret, isSealed, accountOwner } from '../twoStepSecret.js';
 
 export class AccountError extends Error {
   constructor(status, code, message, extra) { super(message); this.status = status; this.code = code; if (extra) this.extra = extra; }
@@ -49,7 +50,9 @@ export async function signupStatus(store, env) {
   if (n === 0) return { open: true, firstUser: true, needsSetupToken: !!env.SETUP_TOKEN };
   return { open: String(env.SIGNUP || '').toLowerCase() !== 'off', firstUser: false, needsSetupToken: false };
 }
-export async function signUp(store, env, { name, email, password, setupToken, inviteToken }, now = Date.now(), meta = {}) {
+const IN_USE = () => new AccountError(409, 'email_in_use', 'An account with this email already exists. Sign in instead.');
+// prove: asks for a code sent to the address; answers null once it is right. None on a server without email.
+export async function signUp(store, env, { name, email, password, setupToken, inviteToken }, now = Date.now(), meta = {}, prove = null) {
   email = normEmail(email);
   if (!validEmail(email)) throw bad('Enter a valid email address.');
   checkPassword(password);
@@ -59,9 +62,16 @@ export async function signUp(store, env, { name, email, password, setupToken, in
     const inv = inviteToken ? await liveInvite(store, inviteToken, now).catch(() => null) : null;
     if (!inv || inv.email !== email) throw new AccountError(403, 'signup_closed', 'Sign-up is closed on this server. Ask an administrator for an invitation.');
   }
-  const user = { id: newId('u'), email, name: cleanName(name) || email, passwordHash: await hashPassword(password), totpSecret: null, pendingSecret: null, recovery: [], lastCode: null, failed: 0, lockedUntil: 0, createdAt: now, lastLogin: now };
-  try { await store.insertUser(user); }
-  catch (e) { if (e instanceof ConflictError) throw new AccountError(409, 'email_in_use', 'An account with this email already exists. Sign in instead.'); throw e; }
+  if (await store.getUserByEmail(email)) throw IN_USE();
+  // whoever sets up the server holds it already, and its email may not work yet
+  const waiting = prove && !st.firstUser ? await prove(email) : null;
+  if (waiting) return waiting;
+  const user = { id: newId('u'), email, name: cleanName(name) || email, passwordHash: await hashPassword(password), totpSecret: null, pendingSecret: null, recovery: [], lastCode: null, failed: 0, lockedUntil: 0, createdAt: now, lastLogin: now, ...(prove && !st.firstUser ? { emailProvenAt: now } : {}) };
+  try {
+    // two people setting up a new server at once: the second one is no longer the first
+    if (st.firstUser) await withCompanyLock(store, 'first-user', async () => { if (await store.countUsers()) throw new AccountError(409, 'try_again', 'Someone else just set up this server. Try again.'); await store.insertUser(user); });
+    else await store.insertUser(user);
+  } catch (e) { if (e instanceof ConflictError) throw IN_USE(); throw e; }
   await audit(store, { userId: user.id, action: 'account.signup' }, now);
   return { user: publicUser(user), session: await startSession(store, user, now, meta) };
 }
@@ -161,7 +171,7 @@ export async function login(store, { email, password }, now = Date.now(), meta =
   return done;
 }
 // Second step: an authenticator code (each works once) or a backup code (each works once).
-export async function verifySecondStep(store, { ticket, code }, now = Date.now(), meta = {}) {
+export async function verifySecondStep(store, keys, { ticket, code }, now = Date.now(), meta = {}) {
   const EXPIRED = () => new AccountError(401, 'ticket_expired', 'Start again from the sign-in page.');
   const key = sha256(String(ticket || ''));
   const t = typeof ticket === 'string' && ticket.length <= 200 ? await store.getTicket(key) : null;
@@ -177,7 +187,11 @@ export async function verifySecondStep(store, { ticket, code }, now = Date.now()
     if (i >= 0) u.recovery.splice(i, 1);
     return i >= 0;
   };
-  const done = (byApp ? await verifyTotp(user.totpSecret, plain, now) : !!c) && await succeed(store, user, now, meta, use);
+  const done = (byApp ? await verifyTotp(openSecret(keys, accountOwner(user), user.totpSecret), plain, now) : !!c) && await succeed(store, user, now, meta, (u) => {
+    if (!use(u)) return false;
+    if (!isSealed(u.totpSecret)) u.totpSecret = sealSecret(keys, accountOwner(u), u.totpSecret);
+    return true;
+  });
   if (!done) { await loginFailed(store, user.id, now); throw new AccountError(401, 'bad_code', 'That code is not right. Check your authenticator app and try again.'); }
   await store.deleteTicket(key);
   return done;
@@ -210,18 +224,19 @@ export async function changePassword(store, auth, { current, password }, now = D
   await audit(store, { userId: u.id, action: 'account.password_changed' }, now);
   return { ok: true };
 }
-export async function startTwoStep(store, auth) {
+export async function startTwoStep(store, keys, auth) {
+  const secret = newSecret();
   const u = await store.changeUser(auth.user.id, (x) => {
     if (x.totpSecret) throw new AccountError(409, 'already_enabled', 'Two-step sign-in is already on.');
-    x.pendingSecret = newSecret();
+    x.pendingSecret = sealSecret(keys, accountOwner(x), secret);
   });
   if (!u) throw CHANGED();
-  return { secret: u.pendingSecret, uri: otpauthUri(u.pendingSecret, u.email, 'Equity Ledger') };
+  return { secret, uri: otpauthUri(secret, u.email, 'Equity Ledger') };
 }
-export async function enableTwoStep(store, auth, code, now = Date.now()) {
+export async function enableTwoStep(store, keys, auth, code, now = Date.now()) {
   const u = await store.getUser(auth.user.id);
   if (!u?.pendingSecret) throw bad('Start two-step setup first.');
-  if (!(await verifyTotp(u.pendingSecret, code, now))) throw new AccountError(400, 'bad_code', 'That code does not match. Check the key and try the newest code.');
+  if (!(await verifyTotp(openSecret(keys, accountOwner(u), u.pendingSecret), code, now))) throw new AccountError(400, 'bad_code', 'That code does not match. Check the key and try the newest code.');
   const codes = Array.from({ length: 8 }, () => randomToken(8).replace(/[^A-Za-z0-9]/g, '').slice(0, 10).toUpperCase().padEnd(10, 'X'));
   const saved = await store.changeUser(u.id, (x) => {
     if (x.pendingSecret !== u.pendingSecret || x.totpSecret) return false;
@@ -335,6 +350,17 @@ const mayInvite = (actorRole, role) => role === 'custom' ? actorRole === 'owner'
 export async function dropInvitesOf(store, companyId, userId, role) {
   for (const i of await store.listInvites(companyId)) if (!i.usedAt && i.invitedBy === userId && !mayInvite(role, i.role)) await store.deleteInviteById(companyId, i.id);
 }
+/**
+ * Ends the keys a member could not make any more, now that their role is `role` (none: they left): API keys need an
+ * owner or admin, an assistant token any built-in role. They stay ended when the person gets the role back.
+ */
+export async function endKeysOf(store, companyId, userId, role, now) {
+  for (const t of await store.listMcpTokens(companyId)) {
+    if (t.userId !== userId || t.revokedAt || (t.kind === 'api' ? WRITE : ROLES).includes(role)) continue;
+    await store.putMcpToken({ ...t, revokedAt: now });
+    await audit(store, { companyId, userId, action: t.kind === 'api' ? 'api.key_revoked' : 'mcp.token_revoked', detail: { ...(t.kind === 'api' ? { keyId: t.id } : { tokenId: t.id }), why: 'member_changed' } }, now);
+  }
+}
 export async function createInvite(store, auth, companyId, { email, role }, now = Date.now()) {
   const m = await requireRole(store, auth.user.id, companyId, WRITE);
   email = normEmail(email); role = String(role || 'viewer');
@@ -405,6 +431,7 @@ async function setRole(store, auth, companyId, userId, role, now) {
   if (target.role === 'owner' && role !== 'owner' && (await owners(store, companyId)) <= 1) throw new AccountError(409, 'last_owner', 'A company needs at least one owner.');
   await store.putMembership({ ...target, role, roleId: undefined });
   await dropInvitesOf(store, companyId, target.userId, role);
+  await endKeysOf(store, companyId, target.userId, role, now);
   await audit(store, { companyId, userId: auth.user.id, action: 'member.role_changed', detail: { member: target.userId, role } }, now);
   return { ok: true };
 }
@@ -418,6 +445,7 @@ async function dropMember(store, auth, companyId, userId, now) {
   if (target.role === 'owner' && (await owners(store, companyId)) <= 1) throw new AccountError(409, 'last_owner', 'A company needs at least one owner. Delete the company or make someone else owner first.');
   await store.deleteMembership(userId, companyId);
   await dropInvitesOf(store, companyId, userId, null);
+  await endKeysOf(store, companyId, userId, null, now);
   await audit(store, { companyId, userId: auth.user.id, action: self ? 'member.left' : 'member.removed', detail: { member: userId } }, now);
   return { ok: true };
 }

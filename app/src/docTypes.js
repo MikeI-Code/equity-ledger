@@ -395,7 +395,7 @@ function extractConsent(t) {
       if (rs) c.add('plan_reserve', toNum(rs[1] || rs[2]), rs, 0.9);
     }
     // 409A valuation
-    const v = r.match(/(?:adopt|accept|approv|determin|rely)\w*[^.;]{0,120}?409A[^.;]{0,200}/i);
+    const v = r.match(/\b(?:adopt|accept|approv|determin|rely)\w{0,20}[^.;]{0,120}?409A[^.;]{0,200}/i);
     if (v) {
       c.add('valuation409a_adopted', true, v, 0.88);
       const fm = v[0].match(/(?:fair market value|value)[^$.;]{0,80}\$\s*([0-9]*\.?[0-9]+)\s+per share/i) || r.match(/\$\s*([0-9]*\.?[0-9]+)\s+per share/);
@@ -537,7 +537,7 @@ function extractSafe(t) {
     if (parseDate(m[3])) c.add('date', parseDate(m[3]), m, 0.95);
     c.add('company', m[4].trim(), m, 0.92); c.add('state', m[5].trim(), m, 0.9);
   } else {
-    const inv = t.match(/payment by\s+(.{2,80}?)\s+\(the [“"]Investor[”"]\)/i), am = t.match(/\$\s*([0-9][0-9,]*(?:\.\d+)?)\s+\(the [“"]Purchase Amount[”"]\)/i), dt = t.match(new RegExp(`on or about\\s+(${DATE_SRC})`, 'i'));
+    const inv = t.match(/payment by\s{1,20}(\S.{1,79}?)\s{1,20}\(the [“"]Investor[”"]\)/i), am = t.match(/\$\s*([0-9][0-9,]*(?:\.\d+)?)\s+\(the [“"]Purchase Amount[”"]\)/i), dt = t.match(new RegExp(`on or about\\s+(${DATE_SRC})`, 'i'));
     if (inv) c.add('investor', inv[1].trim(), inv, 0.7); if (am) c.add('amount', toNum(am[1]), am, 0.7); if (dt && parseDate(dt[1])) c.add('date', parseDate(dt[1]), dt, 0.7);
     c.warn('The opening sentence of the SAFE did not match the YC form exactly, so values were read individually with lower confidence.');
   }

@@ -5,6 +5,7 @@
 //  - The record (filename, type, uploader, sha256, extracted text, the applied fields and their source snippets) is a
 //    second ciphertext with AAD "...|doc:<id>:record". Filenames and text are as sensitive as the file.
 //  - Viewers may read; only owners and admins upload, update or delete.
+import { createHash } from 'node:crypto';
 import { newId } from '../portal/crypto.js';
 import { encryptBytes, decryptBytes } from './datakey.js';
 import { AccountError, requireRole, validId } from './service.js';
@@ -29,6 +30,11 @@ export function sniffType(bytes) {
 }
 const checkId = (id) => { if (!validId(id)) throw new AccountError(404, 'not_found', 'Document not found.'); return id; };
 
+const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
+/** The hash of the file a document has, or '' when it cannot be read any more. */
+function fileHash(keys, companyId, row) {
+  try { return sha256Of(decryptBytes(keys, companyId, row.file, fileScope(row.id))); } catch { return ''; }
+}
 // Stores (or replaces) the original file. Creates the row when it does not exist yet.
 export async function putDocumentFile(store, keys, auth, companyId, docId, bytes, now = Date.now()) {
   await requireRole(store, auth.user.id, companyId, WRITE);
@@ -41,6 +47,10 @@ export async function putDocumentFile(store, keys, auth, companyId, docId, bytes
   if (!cur && (await store.listDocuments(companyId)).length >= MAX_DOCUMENTS) throw bad(`A company can keep at most ${MAX_DOCUMENTS} uploaded documents.`);
   const enc = encryptBytes(keys, companyId, bytes, fileScope(docId));
   await store.putDocument({ ...(cur || { id: docId, companyId, createdAt: now, rec: null }), id: docId, companyId, file: enc, size: bytes.length, mime: type, updatedAt: now });
+  if (cur?.file) {
+    const was = fileHash(keys, companyId, cur), is = sha256Of(bytes);
+    if (was !== is) await audit(store, { companyId, userId: auth.user.id, action: 'document.file_replaced', detail: { documentId: docId, was, is, size: bytes.length } }, now);
+  }
   return { id: docId, size: bytes.length, mime: type };
 }
 

@@ -62,16 +62,18 @@ export async function createShare(store, keys, auth, companyId, input, now = Dat
   return { share: summary(row, now), token };
 }
 
+const CLOSED = () => new AccountError(409, 'share_closed', 'This link has been revoked or has expired.');
 // Step 2: store the zip (encrypted). The hash is computed here, not taken from the client.
 export async function putShareFile(store, keys, auth, companyId, shareId, bytes, now = Date.now()) {
   await requireRole(store, auth.user.id, companyId, MANAGE);
   const row = validShareId(shareId) ? await store.getShare(companyId, shareId) : null;
   if (!row) throw new AccountError(404, 'not_found', 'Share not found.');
-  if (row.revokedAt || row.expiresAt <= now) throw new AccountError(409, 'share_closed', 'This link has been revoked or has expired.');
+  if (row.revokedAt || row.expiresAt <= now) throw CLOSED();
   if (!bytes || !bytes.length) throw bad('The package is empty.');
   if (bytes.length > MAX_ZIP_BYTES) throw new AccountError(413, 'payload_too_large', 'A shared package may be at most 150 MB.');
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) throw bad('That is not a zip file.', 'unsupported_file');
-  await store.putShare({ ...row, size: bytes.length, zipSha256: createHash('sha256').update(bytes).digest('hex'), zip: encryptBytes(keys, companyId, bytes, zipScope(row.id)) });
+  const file = { size: bytes.length, zipSha256: createHash('sha256').update(bytes).digest('hex'), zip: encryptBytes(keys, companyId, bytes, zipScope(row.id)) };
+  if (!(await store.setShareFile(companyId, row.id, file))) throw CLOSED();
   return { id: row.id, size: bytes.length };
 }
 
@@ -79,8 +81,7 @@ export async function revokeShare(store, auth, companyId, shareId, now = Date.no
   await requireRole(store, auth.user.id, companyId, MANAGE);
   const row = validShareId(shareId) ? await store.getShare(companyId, shareId) : null;
   if (!row) throw new AccountError(404, 'not_found', 'Share not found.');
-  if (!row.revokedAt) {
-    await store.putShare({ ...row, revokedAt: now, revokedBy: auth.user.id, zip: null, size: null });
+  if (await store.revokeShare(companyId, row.id, { at: now, by: auth.user.id })) {
     await audit(store, { companyId, userId: auth.user.id, action: 'package.share_revoked', detail: { shareId: row.id, packageId: row.packageId } }, now);
   }
   return { ok: true, id: row.id };

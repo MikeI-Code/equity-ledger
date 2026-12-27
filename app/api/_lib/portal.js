@@ -21,6 +21,7 @@ import { createAccountStore } from './accounts/store.js';
 import { portalAdminFor } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
 import * as up from './portal/uploads.js';
+import { cookieValue, trimSlashes, attachment } from './cookies.js';
 import { readCapped, readText } from './requestBody.js';
 import * as tenders from './portal/tenders.js';
 import { actor } from './portal/requests.js';
@@ -59,8 +60,7 @@ const clientIp = (req) => (req.headers.get('x-forwarded-for') || '').split(',')[
 
 // ---- cookies and sessions ----
 export function readCookie(req, name = COOKIE) {
-  for (const part of (req.headers.get('cookie') || '').split(';')) { const i = part.indexOf('='); if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim()); }
-  return null;
+  return cookieValue(req, name);
 }
 export function sessionCookie(value, env, maxAgeSec) {
   const secure = env.PORTAL_DEV_COOKIES === '1' ? '' : '; Secure';
@@ -74,7 +74,7 @@ function originOk(req, env) {
   if (!o) return req.headers.get('sec-fetch-site') !== 'cross-site';
   const url = new URL(req.url);
   const self = (req.headers.get('x-forwarded-proto') || url.protocol.replace(':', '')) + '://' + (req.headers.get('host') || url.host);
-  return [self, ...origins(env)].some(a => a.toLowerCase() === o.replace(/\/+$/, '').toLowerCase());
+  return [self, ...origins(env)].some(a => a.toLowerCase() === trimSlashes(o).toLowerCase());
 }
 async function body(req) {
   if (req.method === 'GET') return {};
@@ -122,6 +122,10 @@ async function uploadContext(env, accountsGiven, session) {
     return company ? { accounts, keys: loadKeys(env), companyId: company.id, companyName: company.name } : null;
   } catch (e) { console.error('[portal] uploads unavailable:', e.message); return null; }
 }
+/** The data keys for a holder's two-step secret, or null on a portal that runs without any. */
+function secretKeys(env) {
+  try { return loadKeys(env); } catch (e) { if (e.code === 'not_configured' && !env.DATA_ENCRYPTION_KEY) return null; throw e; }
+}
 const headerText = (req, name) => { try { return decodeURIComponent(req.headers.get(name) || ''); } catch { throw new PortalError(400, 'invalid_request', `Bad ${name} header.`); } };
 
 // Queues an email about something that has already happened, so a problem here is only logged.
@@ -134,7 +138,7 @@ async function asPerson(env, company, session) {
   if (!company) return session;
   try {
     const { ids } = await holderIdentity(company.accounts, env, company.companyId, session.holderId);
-    return { ...session, holderIds: [...ids] };
+    return { ...session, holderIds: [...ids], personCompanyId: company.companyId };
   } catch (e) {
     console.error('[portal] merged records not read:', e.message);
     return session;
@@ -177,13 +181,13 @@ const exerciseEvent = (env, now, kind, companyId, request, holderId) => emitEven
 const mailer = (env) => { const cfg = emailConfig(env); return cfg && ((m) => sendEmail(cfg, m)); };
 
 // Always a download, never shown inside this site.
-const fileResponse = (f) => new Response(f.bytes, { status: 200, headers: { 'content-type': f.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.filename).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}` } });
+const fileResponse = (f) => new Response(f.bytes, { status: 200, headers: { 'content-type': f.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-disposition': attachment(f.filename) } });
 
 const AUTH_PATHS = new Set(['/login', '/invite/accept', '/invite/inspect', '/password/forgot', '/password/reset']);
 
 export async function handlePortal(req, env = process.env, { store: given, accounts, signing, now = Date.now(), notify = sharedNotifier(env), mail = mailer(env) } = {}) {
   const url = new URL(req.url);
-  const path = url.pathname.replace(/^\/api\/portal/, '').replace(/\/+$/, '') || '/';
+  const path = trimSlashes(url.pathname.replace(/^\/api\/portal/, '')) || '/';
   const m = req.method;
   try {
     if (m !== 'GET' && !originOk(req, env)) return err(403, 'forbidden_origin', 'This origin may not use the portal.');
@@ -311,7 +315,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
         return json(200, { ok: true });
       }
       if (path === '/password/reset') { const s = await codes.resetPassword(store, data, { mail }, now); return s.needsCode ? json(200, s) : json(200, { ok: true }, setSession(s, env)); }
-      const r = await svc.login(store, data, now, { mail, address: ip });
+      const r = await svc.login(store, data, now, { mail, address: ip, keys: secretKeys(env) });
       if (r.needsCode) return json(200, r);
       return json(200, { ok: true }, setSession(r.session, env));
     }
@@ -336,10 +340,10 @@ export async function handlePortal(req, env = process.env, { store: given, accou
       const who = await asPerson(env, ctx, session);
       return json(200, { ...view, ...asked, offers, ...(ctx ? { canUpload: true, companyName: ctx.companyName, uploads: await up.listMine(ctx.accounts, ctx.keys, ctx.companyId, session), rooms: await rooms.myRooms(ctx.accounts, ctx.keys, ctx.companyId, who), tenders: await tenders.holderTenders(ctx, store, session, now), ...await noticesForHolder(ctx, who) } : {}) });
     }
-    if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession()));
+    if (path === '/2fa/start' && m === 'POST') return json(200, await svc.startTwoStep(store, needSession(), secretKeys(env)));
     if (path === '/2fa/enable' && m === 'POST') {
       if (limited('2fa:' + needSession().holderId, 10, 600000)) return err(429, 'rate_limited', 'Too many attempts.');
-      return json(200, await svc.enableTwoStep(store, session, data.code, now));
+      return json(200, await svc.enableTwoStep(store, session, data.code, now, secretKeys(env)));
     }
     if ((path === '/2fa/email/start' || path === '/2fa/email/enable') && m === 'POST') {
       if (limited('2fa:' + needSession().holderId, 10, 600000)) return err(429, 'rate_limited', 'Too many attempts. Wait a few minutes.');
@@ -459,6 +463,7 @@ export async function handlePortal(req, env = process.env, { store: given, accou
     return err(404, 'not_found', 'No such route.');
   } catch (e) {
     if (e instanceof PortalError || e.status === 413) return err(e.status, e.code, e.message);
+    if (e instanceof URIError) return err(400, 'invalid_request', 'That address is not written properly.');
     console.error('[portal]', e);
     return err(e.status || 500, e.code || 'internal_error', e.status ? e.message : 'Something went wrong.');
   }

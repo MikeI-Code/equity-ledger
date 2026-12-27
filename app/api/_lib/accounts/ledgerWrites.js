@@ -107,7 +107,11 @@ export async function putCompanyData(store, keys, auth, companyId, change, now =
   const expected = expectedVersion(change.ifMatch);
   checkData(change.data);
   const target = { store, keys, auth, companyId, now };
-  return withCompanyLock(store, companyId, () => checkedPut(target, expected, change, portal));
+  return withCompanyLock(store, companyId, async () => {
+    // again, now that it is this save's turn: whoever is sending it may have been removed meanwhile
+    await requireRole(store, auth.user.id, companyId, WRITE);
+    return checkedPut(target, expected, change, portal);
+  });
 }
 
 /**
@@ -162,6 +166,7 @@ export async function restoreVersion(store, keys, auth, companyId, version, ifMa
   if (!old) throw new AccountError(404, 'not_found', 'That version is no longer kept.');
   const target = { store, keys, auth, companyId, now };
   return withCompanyLock(store, companyId, async () => {
+    await requireRole(store, auth.user.id, companyId, OWNER);
     const current = await store.getData(companyId);
     const expected = expectedVersion(ifMatch ?? current?.version);
     const data = decryptJson(keys, companyId, old);
@@ -186,7 +191,19 @@ export async function clearCompanyData(store, keys, auth, companyId, ifMatch, no
   await requireRole(store, auth.user.id, companyId, OWNER);
   const expected = expectedVersion(ifMatch);
   const target = { store, keys, auth, companyId, now };
-  return withCompanyLock(store, companyId, () => write(target, expected, null, 'data.cleared'));
+  return withCompanyLock(store, companyId, async () => {
+    await requireRole(store, auth.user.id, companyId, OWNER);
+    return write(target, expected, null, 'data.cleared');
+  });
+}
+
+/** The member's custom role, which must allow this change. */
+async function roleFor(/** @type {Store} */ store, /** @type {any} */ keys, /** @type {string} */ userId,
+  /** @type {string} */ companyId, /** @type {string} */ op) {
+  const access = await loadAccess(store, keys, userId, companyId);
+  if (access.role !== CUSTOM || !access.def || !Object.hasOwn(OPERATIONS, op)) throw noAccess();
+  if (!can(access, ...OPERATIONS[op])) throw noAccess();
+  return access;
 }
 
 /**
@@ -201,13 +218,14 @@ export async function clearCompanyData(store, keys, auth, companyId, ifMatch, no
  * @returns {Promise<{version: number, updatedAt: number, id: string}>}
  */
 export async function putRoleChange(store, keys, auth, companyId, change, now = Date.now(), portal = undefined) {
-  const access = await loadAccess(store, keys, auth.user.id, companyId);
   const op = String(change.op);
-  if (access.role !== CUSTOM || !access.def || !Object.hasOwn(OPERATIONS, op)) throw noAccess();
-  if (!can(access, ...OPERATIONS[op])) throw noAccess();
+  await roleFor(store, keys, auth.user.id, companyId, op);
   const expected = expectedVersion(change.ifMatch);
   const target = { store, keys, auth, companyId, now };
-  return withCompanyLock(store, companyId, () => checkedRoleChange(target, { access, op, expected }, change, portal));
+  return withCompanyLock(store, companyId, async () => {
+    const access = await roleFor(store, keys, auth.user.id, companyId, op);
+    return checkedRoleChange(target, { access, op, expected }, change, portal);
+  });
 }
 
 /** The check and the write of a role change, with the company locked. */

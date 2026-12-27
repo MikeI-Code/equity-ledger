@@ -41,7 +41,8 @@ static files (no API), it falls back to the old browser-only mode (localStorage)
 
 ## Endpoints (`/api/account`)
 
-No session: `GET /config`, `POST /signup`, `POST /login` (-> `{needsCode, ticket}` when two-step is on),
+No session: `GET /config`, `POST /signup` (-> `{needsCode, ticket}` on a server that sends email; send the same body again
+with `code` and `codeTicket`), `POST /login` (-> `{needsCode, ticket}` when two-step is on),
 `POST /login/verify {ticket, code}` (TOTP or backup code), `POST /invites/inspect {token}`, `POST /logout`.
 
 Signed in: `GET /me`, `POST /password {current, password}`, `POST /2fa/start|enable|disable`,
@@ -79,7 +80,13 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
   password, turning two-step off) are counted apart, 5 in 15 minutes, so someone guessing at the sign-in page cannot
   stop the signed-in owner from changing the password.
 - **Two-step**: TOTP, each code once; 8 hashed backup codes. After the password the server issues a 5-minute single-use
-  ticket instead of keeping the password around. Changing the password ends the ticket.
+  ticket instead of keeping the password around. Changing the password ends the ticket. The authenticator key is stored
+  encrypted with `DATA_ENCRYPTION_KEY`; see [Two-step keys](#two-step-keys).
+- **Sign-up** on a server that sends email asks for a 6-digit code sent to the address, typed into the same page within
+  15 minutes: 5 tries for each code, 5 emails an hour to one address. The first account needs none, and a server
+  without email asks for none.
+- **API keys and assistant tokens** belong to the membership they were made in. They end when the person leaves or gets a
+  role that could not make them, and stay ended if the person comes back.
 - **Invitations** are worth what their sender may still give: when a member leaves or gets a smaller role, the unused
   invitations they could no longer send are withdrawn.
 - **Sessions**: cookie `account_session`, `HttpOnly; Secure; SameSite=Lax; Path=/api`; only SHA-256 of the id is stored;
@@ -108,6 +115,22 @@ only that company's portal rows. `Authorization: Bearer PORTAL_ADMIN_TOKEN` stil
   server refuses a save that moves it.
 - **History and audit**: the last 20 versions are kept for restore. `audit_log` records who did what and when (sign-ins,
   data version numbers, member changes, and refused saves as rule codes only) and never contains company data.
+
+## Two-step keys
+
+Since 1.0.1 the authenticator keys of company accounts and holders are stored encrypted. One stored before that keeps
+working and is encrypted at the person's next sign-in. To encrypt all of them at once, after the upgrade has been
+checked, run in `app/` with the server's settings (`DATABASE_URL`, `DATA_ENCRYPTION_KEY`):
+
+```
+npm run two-step-secrets
+```
+
+Run it again after `DATA_ENCRYPTION_KEY` was changed: the older key can be dropped from `DATA_ENCRYPTION_KEYS_OLD` only
+once nothing is encrypted with it any more.
+
+**Going back to a version before 1.0.1**: it cannot read encrypted keys, so people with an authenticator app could not
+sign in. Stop the server, run `npm run two-step-secrets -- --plain` with 1.0.1, then start the older version.
 
 ## Custom roles
 

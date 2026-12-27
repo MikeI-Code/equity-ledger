@@ -62,14 +62,13 @@ async function overview(/** @type {Request} */ r) {
 }
 
 /** The email of a kind as it would read, with a made-up date. */
-async function preview(/** @type {Request} */ r, /** @type {string} */ kind) {
+async function preview(/** @type {Request} */ r, /** @type {string} */ kind, /** @type {string} */ companyName) {
   const mail = Object.keys(MAILS).find((key) => MAILS[key].kind === kind);
   // the two exercise emails that notify.js writes itself have no preview here
   if (!mail) throw bad('There is no preview for that email.');
-  const company = await r.accounts.getCompany(r.companyId);
   const links = r.notify?.links || { app: 'https://your-app', portal: 'https://your-app/portal.html' };
   return compose(mail, {
-    ...links, company: company.name, date: r.today, who: 'Ada Example', report: 'Ownership summary',
+    ...links, company: companyName, date: r.today, who: 'Ada Example', report: 'Ownership summary',
     link: `${links.app}/#/report-run`,
   });
 }
@@ -80,7 +79,7 @@ async function sendTest(r) {
   if (limited('notice-test:' + r.auth.user.id, 10, 600000, r.now)) {
     throw new AccountError(429, 'rate_limited', 'Too many test emails. Wait a few minutes.');
   }
-  const { subject, text } = await preview(r, String(r.body.kind));
+  const { subject, text } = await preview(r, String(r.body.kind), 'Your company');
   try {
     await r.notify.send(r.auth.user.email, `Test: ${subject}`, text);
   } catch (e) {
@@ -149,7 +148,7 @@ async function openRun(r, /** @type {string} */ id) {
 /** @type {[string, RegExp, string[], (r: Request, id: string) => Promise<unknown>][]} */
 const ROUTES = [
   ['GET', /^$/, WRITE, overview],
-  ['GET', /^\/preview$/, WRITE, (r) => preview(r, r.query.get('kind') || '')],
+  ['GET', /^\/preview$/, WRITE, async (r) => preview(r, r.query.get('kind') || '', (await r.accounts.getCompany(r.companyId)).name)],
   ['POST', /^\/test$/, WRITE, sendTest],
   ['PUT', /^\/settings$/, WRITE, saveSettings],
   ['POST', /^\/announcements$/, WRITE, async (r) => ({ id: (await saveDraft(r.where, r.body, r.now)).id })],

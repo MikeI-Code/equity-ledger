@@ -303,6 +303,8 @@ export async function sha256Hex(bytes) {
 export async function expandUpload(items, { maxFiles = MAX_FILES, maxTotal = MAX_TOTAL_BYTES, maxFile = MAX_FILE_BYTES } = {}) {
   const files = [], skipped = [], duplicates = [], jsons = [], byHash = new Map();
   let total = 0, count = 0;
+  // shared by every zip, those inside zips too: what they may unpack to, and how many files they may hold
+  let roomLeft = 2 * maxTotal, entriesLeft = 10 * maxFiles;
   const skip = (path, reason) => skipped.push({ path, reason });
   async function visit(path, bytes, source, depth) {
     path = cleanPath(path);
@@ -310,7 +312,8 @@ export async function expandUpload(items, { maxFiles = MAX_FILES, maxTotal = MAX
     if (!bytes || !bytes.length) { skip(path, 'empty file'); return; }
     if (isZipBytes(bytes)) {
       if (depth >= MAX_ZIP_DEPTH) { skip(path, `zips nested more than ${MAX_ZIP_DEPTH} levels deep are not opened`); return; }
-      let ents; try { ents = await readZipEntries(bytes, { maxEntryBytes: maxFile + 1 }); } catch (e) { skip(path, 'could not open the zip: ' + (e?.message || e)); return; }
+      let ents; try { ents = await readZipEntries(bytes, { maxEntryBytes: maxFile + 1, maxTotalBytes: roomLeft, maxEntries: entriesLeft }); } catch (e) { skip(path, 'could not open the zip: ' + (e?.message || e)); return; }
+      entriesLeft -= ents.length; roomLeft -= ents.reduce((sum, e) => sum + e.bytes.length, 0);
       for (const e of ents) await visit(e.name, e.bytes, source ? `${source} > ${baseName(path)}` : baseName(path), depth + 1);
       return;
     }

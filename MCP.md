@@ -151,7 +151,8 @@ the safest target, because you can review it and delete it. Equity Ledger is a t
   `2025-06-18` and `2025-03-26` (the `initialize` handshake; the server answers with the requested version when it
   supports it, otherwise the newest of those). Capabilities are `{tools: {}}`.
 - JSON-RPC batches are accepted only for `2025-03-26` (what a request with no version header is assumed to be), because
-  later revisions removed them.
+  later revisions removed them. One holds at most 20 messages, and each message counts towards the limit of 300 calls
+  a minute.
 - Errors: `-32700` parse error, `-32600` invalid request, `-32601` method not found, `-32602` invalid params (unknown
   tool, missing tool name), `-32603` internal error, `-32020` header mismatch and `-32022` unsupported version (stateless
   revision). Problems with a tool's arguments or its work are tool results with `isError: true`.

@@ -215,8 +215,8 @@ check(deriveState(data, '2026-11-10').grants[0].holderId === 'bo', 'the ledger r
 // a request made under the merged record is listed for the person, so they can cancel it too
 {
   const rows = new MemoryStore();
-  await rows.put('requests', 'xr1', { id: 'xr1', holderId: 'ada', status: 'pending', createdAt: 1 },
+  await rows.put('requests', 'xr1', { id: 'xr1', companyId: 'co1', holderId: 'ada', status: 'pending', createdAt: 1 },
     { holderId: 'ada' });
-  const person = { holderId: 'bo', holderIds: ['bo', 'ada'] };
+  const person = { holderId: 'bo', holderIds: ['bo', 'ada'], personCompanyId: 'co1' };
   check((await cancelExerciseRequest(rows, person, 'xr1')).status === 'cancelled', 'cancelled under either record');
 }

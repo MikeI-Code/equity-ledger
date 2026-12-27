@@ -168,6 +168,23 @@ function signupView() {
   </form>
   <p class="muted">Already have an account? <a href="#/login">Sign in</a></p>`);
 }
+// The code that shows the address is theirs. What they typed stays in this page until the account is made.
+function signupCodeView(email) {
+  return authFrame(`<h1>Check your email</h1><p class="muted">We sent a 6-digit code to ${esc(email)}. It expires in 15 minutes.</p>
+    <form id="signupcode" class="stack"><label>6-digit code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus></label>
+    <p class="error" id="err" role="alert"></p><button class="btn primary">Create account</button><button type="button" class="btn" data-back>Back</button></form>
+    <p class="muted">No email? Check your spam folder, or go back and try again.</p>`);
+}
+function bindSignupCode(account) {
+  const f = app.querySelector('form');
+  f.querySelector('[data-back]').addEventListener('click', () => render());
+  f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = f.querySelector('button'); btn.disabled = true;
+    try { await signUp({ ...account, code: String(new FormData(f).get('code')) }); go(nextAfterLogin || 'dashboard'); nextAfterLogin = null; render(); }
+    catch (e) { app.querySelector('#err').textContent = e.message; btn.disabled = false; }
+  });
+}
 function bindAuth() {
   const f = app.querySelector('form');
   f.addEventListener('submit', async (ev) => {
@@ -176,6 +193,7 @@ function bindAuth() {
     const btn = f.querySelector('button'); btn.disabled = true;
     try {
       const res = f.id === 'login' ? await signIn(fd) : await signUp(fd);
+      if (f.id === 'signup' && res?.needsCode) { app.innerHTML = signupCodeView(res.email); bindSignupCode({ ...fd, codeTicket: res.ticket }); return; }
       if (res && res.needsCode) { go('verify'); return; }
       go(nextAfterLogin || 'dashboard'); nextAfterLogin = null; render();
     }

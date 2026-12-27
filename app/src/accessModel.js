@@ -62,6 +62,13 @@ function units(/** @type {unknown} */ value) {
 }
 
 /**
+ * Whether a limit is one: a list of names, or nothing at all. Anything else is a mistake in whoever sent it, and
+ * reading it as "no limit" would open the whole company.
+ */
+const isLimit = (/** @type {unknown} */ value) => value === undefined || value === null || (Array.isArray(value)
+  && value.every((item) => typeof item === 'string' && !!item.trim()));
+
+/**
  * Whether a role is limited to some people.
  * @param {Pick<RoleDef, 'departments'|'costCenters'>} role
  * @returns {boolean}
@@ -93,6 +100,9 @@ export function parseRole(input) {
   const fail = (/** @type {string} */ problem) => ({ role: null, problem });
   const name = String(input?.name ?? '').trim().slice(0, MAX_NAME);
   if (!name) return fail('Give the role a name.');
+  if (!isLimit(input?.departments) || !isLimit(input?.costCenters)) {
+    return fail('Give the departments and cost centres as lists of names, or leave them out for the whole company.');
+  }
   const departments = units(input?.departments);
   const costCenters = units(input?.costCenters);
   const scoped = departments.length > 0 || costCenters.length > 0;

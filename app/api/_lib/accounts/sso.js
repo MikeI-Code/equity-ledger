@@ -3,9 +3,10 @@
 // It only signs in an account that already exists and already belongs to a company: it never creates a user, a
 // membership or an invitation. After the link the provider's own id (issuer and subject) is what counts. Lockout and
 // two-step sign-in apply as with a password.
-// Making the link: nothing shows that whoever made an account can read its address (sign-up asks for none, and an
-// invitation link is in the inviter's hands), so an address the provider has verified is not enough. The first time,
-// the person also signs in to the account with its password, in the same browser; that sign-in makes the link.
+// Making the link: nothing shows that whoever made an account can read its address (only a server that sends email asks
+// for proof at sign-up, accounts from before 1.0.1 gave none, and an invitation link is in the inviter's hands), so an
+// address the provider has verified is not enough. The first time, the person also signs in to the account with its
+// password, in the same browser; that sign-in makes the link.
 // The state, nonce and PKCE verifier live in an encrypted, short-lived cookie, which ties the answer to the browser
 // that asked.
 import { safeEqual } from '../portal/crypto.js';

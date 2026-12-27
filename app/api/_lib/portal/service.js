@@ -10,6 +10,7 @@
 //    one that was removed. What was checked before (a password, a code) is compared again there.
 import { sha256, randomToken, newId, hashPassword, verifyPassword, dummyVerify, useCode } from './crypto.js';
 import { sendCode, takeCode } from './emailCodes.js';
+import { openSecret, sealSecret, isSealed, holderOwner } from '../twoStepSecret.js';
 import { newSecret, otpauthUri, verifyTotp } from '../../../src/totp.js';
 import { multiplyMoney } from '../../../src/money.js';
 import { windowShut } from '../../../src/exerciseWindow.js';
@@ -228,7 +229,7 @@ const BAD_CODE = (message) => new PortalError(401, 'bad_code', message);
 // -> {session} | {needsCode:true, by:'app'|'email', sent?}. A correct password with two-step on needs `code` (an
 // authenticator code, a backup code, or the one just emailed); wrong codes count toward the same lockout.
 export const login = (store, body, now = Date.now(), o = {}) => withAccount(normEmail(body.email), () => signIn(store, body, now, o));
-async function signIn(store, { email, password, code }, now, { mail = null, address = '' } = {}) {
+async function signIn(store, { email, password, code }, now, { mail = null, address = '', keys = null } = {}) {
   email = normEmail(email);
   if (!(await store.get('accounts', email))) { await dummyVerify(String(password || '')); throw BAD_LOGIN(); }
   const checked = await countPassword(store, email, address, now);
@@ -253,7 +254,7 @@ async function signIn(store, { email, password, code }, now, { mail = null, addr
   if (checked.totpSecret) {
     await step((a) => { uncountPassword(a, address); countCode(a, now); });
     const c = String(code).trim(), plain = c.replace(/\s/g, ''), byApp = /^\d{6}$/.test(plain);
-    const right = !byApp || await verifyTotp(checked.totpSecret, plain, now);
+    const right = !byApp || await verifyTotp(openSecret(keys, holderOwner(checked), checked.totpSecret), plain, now);
     acct = right && await store.change('accounts', email, (a) => {
       if (!sameLogin(a, checked)) return false;
       if (byApp) { if (!useCode(a, plain)) return false; } else {
@@ -261,6 +262,7 @@ async function signIn(store, { email, password, code }, now, { mail = null, addr
         if (i < 0) return false;
         a.recovery.splice(i, 1);
       }
+      if (!isSealed(a.totpSecret)) a.totpSecret = sealSecret(keys, holderOwner(a), a.totpSecret);
       finish(a);
     });
     if (!acct) throw BAD_CODE('That code is not right. Check your authenticator app and try again.');
@@ -282,18 +284,19 @@ export async function twoStepStatus(store, session) {
   return { enabled: !!(a?.totpSecret || a?.emailCodes), by: a?.totpSecret ? 'app' : a?.emailCodes ? 'email' : null, backupLeft: (a?.recovery || []).length };
 }
 const CHANGED = () => new PortalError(409, 'account_changed', 'Your account changed in the meantime. Try again.');
-export async function startTwoStep(store, session) {
+export async function startTwoStep(store, session, keys = null) {
+  const secret = newSecret();
   const a = await store.change('accounts', session.email, (x) => {
     if (x.totpSecret) throw new PortalError(409, 'already_enabled', 'Two-step sign-in is already on.');
-    x.pendingSecret = newSecret();
+    x.pendingSecret = sealSecret(keys, holderOwner(x), secret);
   });
   if (!a) throw CHANGED();
-  return { secret: a.pendingSecret, uri: otpauthUri(a.pendingSecret, a.email, 'Equity Ledger') };
+  return { secret, uri: otpauthUri(secret, a.email, 'Equity Ledger') };
 }
-export async function enableTwoStep(store, session, code, now = Date.now()) {
+export async function enableTwoStep(store, session, code, now = Date.now(), keys = null) {
   const a = await store.get('accounts', session.email);
   if (!a?.pendingSecret) throw bad('Start two-step setup first.');
-  if (!(await verifyTotp(a.pendingSecret, code, now))) throw new PortalError(400, 'bad_code', 'That code does not match. Check the key and try the newest code.');
+  if (!(await verifyTotp(openSecret(keys, holderOwner(a), a.pendingSecret), code, now))) throw new PortalError(400, 'bad_code', 'That code does not match. Check the key and try the newest code.');
   const codes = Array.from({ length: 8 }, () => randomToken(6).replace(/[^A-Za-z0-9]/g, 'x').slice(0, 8).toUpperCase());
   const saved = await store.change('accounts', a.email, (x) => {
     if (x.pendingSecret !== a.pendingSecret || x.totpSecret) return false;
@@ -383,8 +386,10 @@ export async function createExerciseRequest(store, session, { grantId, shares, n
 export async function cancelExerciseRequest(store, session, id, now = Date.now()) {
   const r = await store.get('requests', String(id));
   // session.holderIds is every record that is this person: the list shows requests made under any of them
-  const own = session.holderIds || [session.holderId];
-  if (!r || !own.includes(r.holderId) || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
+  // and are this person's only in the company that says they are one
+  const own = r?.holderId === session.holderId
+    || (session.holderIds?.includes(r?.holderId) && !!r.companyId && r.companyId === session.personCompanyId);
+  if (!r || !own || requestKind(r) !== 'exercise') throw new PortalError(404, 'not_found', 'Request not found.');
   if (r.status !== 'pending' || !canMove(r.status, 'cancelled')) throw new PortalError(409, 'not_pending', 'Only a pending request can be cancelled.');
   const next = { ...r, status: 'cancelled', decidedAt: now };
   if (!(await store.replaceIf('requests', r.id, r, next, { holderId: r.holderId }))) throw new PortalError(409, 'not_pending', 'This request changed meanwhile.');

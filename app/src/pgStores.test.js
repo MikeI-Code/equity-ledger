@@ -7,6 +7,9 @@ import { randomBytes } from 'node:crypto';
 import { asserter } from './testCompany.js';
 import { MemoryStore, PgStore, TABLES } from '../api/_lib/portal/store.js';
 import { MemoryAccountStore, PgAccountStore } from '../api/_lib/accounts/store.js';
+import { loadKeys } from '../api/_lib/accounts/datakey.js';
+import { accountOwner, holderOwner, isSealed, openSecret } from '../api/_lib/twoStepSecret.js';
+import { convertSecrets } from '../server/two-step-secrets.mjs';
 import { noticeStore } from '../api/_lib/notices/store.js';
 
 const assert = asserter();
@@ -83,6 +86,15 @@ async function shareSuite(accounts, /** @type {string} */ on, /** @type {number}
     `${on}: a share link says whether it has its file, without reading it`);
   assert((await accounts.listShares('co1', 'p1')).every((/** @type {any} */ s) => !s.zip)
     && (await accounts.getShare('co1', 'shr1')).zip.tag === share.zip.tag, `${on}: only a download reads the file`);
+  const file = { size: 4, zipSha256: 'y', zip: box() };
+  assert(await accounts.setShareFile('co1', 'shr2', file) === true
+    && await accounts.setShareFile('co2', 'shr2', file) === false
+    && same((await accounts.getShare('co1', 'shr2')).zip, file.zip), `${on}: a link gets its file`);
+  const ended = await Promise.all([1, 2].map(() => accounts.revokeShare('co1', 'shr2', { at: at + 3, by: 'u1' })));
+  assert(ended.filter(Boolean).length === 1 && await accounts.setShareFile('co1', 'shr2', file) === false,
+    `${on}: revoked once, and no file after that`);
+  const gone = await accounts.getShare('co1', 'shr2');
+  assert(gone.revokedAt === at + 3 && gone.revokedBy === 'u1' && !gone.zip && !gone.size, `${on}: the file is deleted`);
 }
 
 /** @param {any} accounts an account store */
@@ -150,6 +162,30 @@ async function accountSuite(accounts, /** @type {string} */ on) {
     && await notices.get('co1', 'settings', 'company') === null, `${on}: deleting the company deletes its records`);
 }
 
+/** The command that encrypts older two-step secrets, and its way back. */
+async function secretSuite(/** @type {any} */ accounts, /** @type {any} */ portal) {
+  const keys = loadKeys({ DATA_ENCRYPTION_KEY: 'ab'.repeat(32) });
+  const user = { id: 'u9', email: 'cy@example.test', totpSecret: 'PLAINSECRETA', pendingSecret: null, name: 'Cy' };
+  await accounts.insertUser(user);
+  const holder = { email: 'cy@example.test', holderId: 'cy', totpSecret: null, pendingSecret: 'PLAINSECRETB' };
+  await portal.put('accounts', holder.email, holder);
+  const client = await accounts.pool.connect();
+  const stored = async () => [await accounts.getUser('u9'), await portal.get('accounts', holder.email)];
+  try {
+    const n = await convertSecrets(client, keys);
+    const [a, b] = await stored();
+    assert(n.app_users === 1 && n.portal_accounts === 1 && isSealed(a.totpSecret) && isSealed(b.pendingSecret)
+      && a.name === 'Cy' && a.pendingSecret === null, 'postgres: older two-step secrets are encrypted');
+    assert(openSecret(keys, accountOwner(a), a.totpSecret) === 'PLAINSECRETA'
+      && openSecret(keys, holderOwner(b), b.pendingSecret) === 'PLAINSECRETB', 'postgres: and can be read');
+    await convertSecrets(client, keys);
+    await convertSecrets(client, keys, { plain: true });
+    assert(same(await stored(), [user, holder]), 'postgres: --plain puts them back as they were');
+  } finally {
+    client.release();
+  }
+}
+
 await portalSuite(new MemoryStore(), 'memory');
 await accountSuite(new MemoryAccountStore(), 'memory');
 
@@ -166,6 +202,7 @@ if (url) {
   }
   await portalSuite(portal, 'postgres');
   await accountSuite(accounts, 'postgres');
+  await secretSuite(accounts, portal);
   await accounts.pool.end();
   await portal.pool.end();
 } else console.log('--- postgres not run (set PG_TEST_DB)');

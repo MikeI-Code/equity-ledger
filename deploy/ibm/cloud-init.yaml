@@ -22,7 +22,7 @@ runcmd:
   - curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
   - apt-get install -y nodejs
   # Firewall: deny all inbound except over Tailscale. The temporary bootstrap SSH
-  # rule is removed again by deploy/ibm/lockdown.sh once Tailscale is up.
+  # rule is removed again by running deploy/ibm/lockdown.sh once Tailscale is up.
   - ufw default deny incoming
   - ufw default allow outgoing
   - ufw allow in on tailscale0

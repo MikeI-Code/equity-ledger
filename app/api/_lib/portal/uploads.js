@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { newId } from './crypto.js';
 import { PortalError } from './service.js';
+import { withCompanyLock } from '../companyLock.js';
 import { encryptBytes, decryptBytes } from '../accounts/datakey.js';
 import { sniffType, MAX_DOCUMENTS } from '../accounts/documents.js';
 
@@ -17,7 +18,7 @@ const NOT_FOUND = () => new PortalError(404, 'not_found', 'Upload not found.');
 const scope = (id, part) => `upload:${id}:${part}`;
 const seal = (keys, companyId, id, rec) => encryptBytes(keys, companyId, Buffer.from(JSON.stringify(rec), 'utf8'), scope(id, 'record'));
 const open = (keys, row) => JSON.parse(decryptBytes(keys, row.companyId, row.rec, scope(row.id, 'record')).toString('utf8'));
-const text = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').trim().slice(0, n);
+const text = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').trim().slice(0, n).toWellFormed();
 
 // A name that is safe to show and to save: no folders, no control or direction-changing characters, and an ending
 // that matches what the file really is.
@@ -41,11 +42,14 @@ export async function createUpload(accounts, keys, companyId, session, { bytes, 
   if (bytes.length > MAX_UPLOAD_BYTES) throw new PortalError(413, 'payload_too_large', 'Files may be at most 20 MB.');
   const mime = sniffType(bytes);
   if (!mime) throw new PortalError(400, 'unsupported_file', 'Only PDF, PNG and JPEG files can be uploaded. Save a Word document as a PDF first.');
-  await checkRoom(accounts, companyId, session, bytes.length);
   const id = newId('upl');
   const rec = { filename: cleanFilename(filename, mime), note: text(note, 500), by: text(session.name || session.email, 200), email: session.email, guest: !!session.guest, sha256: createHash('sha256').update(bytes).digest('hex'), decisionNote: '' };
   const row = { id, companyId, personId: session.holderId, status: 'pending', size: bytes.length, mime, createdAt: now, decidedAt: null, file: encryptBytes(keys, companyId, bytes, scope(id, 'file')), rec: seal(keys, companyId, id, rec) };
-  await accounts.insertUpload(row);
+  // files sent at the same moment are taken one by one, so that each sees the ones before it
+  await withCompanyLock(accounts, companyId, async () => {
+    await checkRoom(accounts, companyId, session, bytes.length);
+    await accounts.insertUpload(row);
+  });
   await accounts.addAudit({ companyId, userId: null, action: 'portal.upload_received', detail: { uploadId: id, personId: session.holderId, size: row.size }, at: now });
   return mine(row, rec);
 }

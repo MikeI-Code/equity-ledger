@@ -37,7 +37,8 @@ All answers are JSON. Errors are `{ "error": { "code", "message" } }`.
 
 Fair market values also need the Valuation permission. Without it the 409A value history report is refused and not
 listed, the exercise report comes without its value and spread columns, and net exercise entries in `/transactions`
-come without the value they were done at. The number of shares withheld is still shown.
+come without the value they were done at. What a cash-out paid, and its price per unit, are left out too. The number of
+shares withheld is still shown.
 
 A key limited to departments gets only its own people, and totals over those people only.
 

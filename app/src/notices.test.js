@@ -108,7 +108,12 @@ async function world(accounts, tag) {
   };
   for (const who of ['owner', 'admin', 'viewer', 'stranger']) {
     const email = `${who}-${tag}@example.test`;
-    const r = await call(who, 'POST', '/signup', { name: who, email, password: 'a long password' });
+    const account = { name: who, email, password: 'a long password' };
+    let r = await call(who, 'POST', '/signup', account);
+    if (r.out.needsCode) { // this server sends email, so everyone after the first shows the address is theirs
+      const code = /\b\d{6}\b/.exec(take()[0].text)?.[0];
+      r = await call(who, 'POST', '/signup', { ...account, code, codeTicket: r.out.ticket });
+    }
     assert(r.status === 200, `${tag}: ${who} signs up`);
     users[who] = { id: r.out.user.id, email };
   }

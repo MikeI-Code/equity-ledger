@@ -14,10 +14,25 @@ const DIGIT_LIKE = '[0-9OolI]';
 const hasRealDigit = (s) => /[0-9]/.test(s);
 const fixDigits = (s) => s.replace(/[Oo]/g, '0').replace(/[lI]/g, '1');
 
+/** More text than any document the readers know. What comes after it is not read. */
+const MAX_TEXT = 1_500_000;
+
+/**
+ * Text no pattern can get stuck on. Very long runs of blanks, digits or unbroken letters are in no document people
+ * sign, and the time some patterns take grows with the square of such a run, so they are cut short here, once, for
+ * every reader.
+ */
+function calmText(input) {
+  return String(input ?? '').slice(0, MAX_TEXT)
+    .replace(/\s{60,}/g, (run) => (run.includes('\n') ? '\n\n' : ' '))
+    .replace(/[0-9,.]{100,}/g, (run) => run.slice(0, 100))
+    .replace(/\S{2000,}/g, (run) => run.slice(0, 2000));
+}
+
 // Cleans OCR output so parseCharter can read it. Conservative: it only touches digit groups, line
 // breaks, hyphenation and spacing, and leaves clean text unchanged.
 export function normalizeOcrText(input) {
-  let t = String(input ?? '');
+  let t = calmText(input);
   t = t.replace(/\r\n?/g, '\n').replace(/\f/g, '\n').replace(/­/g, '').replace(/[  -​ ]/g, ' ');
   // Runs of spaces go first, and the patterns below take at most one: two open-ended runs side by side would take
   // time that grows with the square of the text.

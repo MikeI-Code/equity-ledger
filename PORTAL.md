@@ -405,7 +405,8 @@ pending, approved, completed.
   everyone. Guesses are counted before they are checked, and stored in the database, so this works across instances. A per-address limiter (30 attempts per 10 minutes) is in memory only, so treat it as a
   speed bump; the account lockout is the real control.
 - **Two-step.** Each person chooses an authenticator app (recommended) or codes by email.
-  - App: TOTP (RFC 6238, the same `totp.js` as the admin app), each code usable once, 8 hashed backup codes.
+  - App: TOTP (RFC 6238, the same `totp.js` as the admin app), each code usable once, 8 hashed backup codes. The key is
+    stored encrypted (ACCOUNTS.md, "Two-step keys").
   - Email: 6 random digits, stored only as a salted hash, usable once for 10 minutes, sent only after the right password.
     It protects as well as the person's mailbox does.
   - App users are never offered an emailed code instead. Someone on emailed codes can move to the app, not back.

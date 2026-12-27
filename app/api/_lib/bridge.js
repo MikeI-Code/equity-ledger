@@ -10,6 +10,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { verifyWebhook, seenBefore, forgetSeen, noteWebhook, lastWebhookSeen } from './webhook.js';
 import { originCsrfOk, readCookie } from './accounts.js';
+import { trimSlashes } from './cookies.js';
 import { createAccountStore } from './accounts/store.js';
 import { getAuth, validId, ROLES } from './accounts/service.js';
 import { loadKeys } from './accounts/datakey.js';
@@ -34,7 +35,7 @@ const publicBase = (env) => String(env.SIGNUDOC_PUBLIC_URL || env.SIGNUDOC_URL |
 function originOk(req, env) {
   const allowed = origins(env);
   const o = req.headers.get('origin');
-  if (o) return allowed.length ? allowed.includes(o.replace(/\/+$/, '')) : true;
+  if (o) return allowed.length ? allowed.includes(trimSlashes(o)) : true;
   return req.headers.get('sec-fetch-site') !== 'cross-site';
 }
 
@@ -228,7 +229,7 @@ async function webhook(req, env, getContext, now) {
 
 export async function handleSign(req, env = process.env, opts = {}) {
   const url = new URL(req.url);
-  const path = url.pathname.replace(/^\/api\/sign/, '').replace(/\/+$/, '') || '/';
+  const path = trimSlashes(url.pathname.replace(/^\/api\/sign/, '')) || '/';
   const m = req.method;
   const now = opts.now ?? Date.now();
   const server = signingServerMode(env, !!(opts.accounts || opts.signing));
@@ -352,6 +353,7 @@ export async function handleSign(req, env = process.env, opts = {}) {
     return err(404, 'not_found', 'No such route.');
   } catch (e) {
     if (e instanceof HttpError) return err(e.status, e.code, e.message);
+    if (e instanceof URIError) return err(400, 'invalid_request', 'That address is not written properly.');
     return err(e.status || 500, e.status === 413 ? 'payload_too_large' : (e.code || 'internal_error'), e.message || 'Error');
   }
 }

@@ -62,7 +62,8 @@ async function inflateRaw(bytes, limit, name) {
 }
 
 // Reads the entries of a ZIP (stored or deflate). Returns [{ name, bytes }] for every file entry, skipping folders.
-export async function readZipEntries(input, { maxEntryBytes = 64 * 1048576, maxEntries = Infinity, maxTotalBytes = Infinity } = {}) {
+export const ZIP_LIMITS = { maxEntryBytes: 64 * 1048576, maxEntries: 5000, maxTotalBytes: 512 * 1048576 };
+export async function readZipEntries(input, { maxEntryBytes = ZIP_LIMITS.maxEntryBytes, maxEntries = ZIP_LIMITS.maxEntries, maxTotalBytes = ZIP_LIMITS.maxTotalBytes } = {}) {
   const buf = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (buf.length < 22) throw new OCFImportError('This is not a valid ZIP file (it is too small).');
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -74,6 +75,7 @@ export async function readZipEntries(input, { maxEntryBytes = 64 * 1048576, maxE
   if (cdOff + cdSize > buf.length) throw new OCFImportError('This ZIP file is damaged (its directory points past the end of the file).');
   if (count > maxEntries) throw new OCFImportError(`The ZIP holds ${count} files; at most ${maxEntries} are accepted.`);
   const dec = new TextDecoder('utf-8'); const out = [];
+  const parts = []; // where each file's data is, all known before anything is unpacked
   let p = cdOff, unpacked = 0;
   for (let i = 0; i < count; i++) {
     if (p + 46 > buf.length || dv.getUint32(p, true) !== 0x02014b50) throw new OCFImportError('This ZIP file is damaged (bad directory entry).');
@@ -90,7 +92,13 @@ export async function readZipEntries(input, { maxEntryBytes = 64 * 1048576, maxE
     if (lho + 30 > buf.length || dv.getUint32(lho, true) !== 0x04034b50) throw new OCFImportError(`${name} in the ZIP is damaged (bad local header).`, name);
     const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
     if (start + csize > buf.length) throw new OCFImportError(`${name} in the ZIP is truncated.`, name);
-    const raw = buf.subarray(start, start + csize);
+    parts.push({ name, method, crc, usize, from: lho, start, end: start + csize });
+  }
+  // every file has data of its own: one piece of data named by many files would be unpacked again for each
+  const inOrder = [...parts].sort((a, b) => a.from - b.from);
+  if (inOrder.some((x, i) => i && x.from < inOrder[i - 1].end)) throw new OCFImportError('This ZIP file is damaged (two of its files share the same data).');
+  for (const { name, method, crc, usize, start, end } of parts) {
+    const raw = buf.subarray(start, end);
     let bytes;
     if (method === 0) bytes = raw;
     else if (method === 8) bytes = await inflateRaw(raw, maxEntryBytes, name);

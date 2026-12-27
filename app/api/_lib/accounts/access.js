@@ -3,7 +3,7 @@
 // company here. No HTTP: accessRoutes.js serves these. The narrow saves are in ledgerWrites.js (putRoleChange).
 import { sha256, randomToken, newId } from '../portal/crypto.js';
 import { encryptBytes, decryptJson } from './datakey.js';
-import { AccountError, requireRole, normEmail, audit, INVITE_TTL_MS, dropInvitesOf } from './service.js';
+import { AccountError, requireRole, normEmail, audit, INVITE_TTL_MS, dropInvitesOf, endKeysOf } from './service.js';
 import { withCompanyLock } from '../companyLock.js';
 import { CUSTOM, roleScope, openRole, loadAccess, noAccess, can } from './accessCheck.js';
 import { buildAccessView, viewCsv } from './accessView.js';
@@ -118,6 +118,7 @@ async function setCustomRole(/** @type {Target} */ t, /** @type {string} */ user
   }
   await t.store.putMembership({ ...target, role: CUSTOM, roleId });
   await dropInvitesOf(t.store, t.companyId, userId, CUSTOM);
+  await endKeysOf(t.store, t.companyId, userId, CUSTOM, t.now);
   await log(t, 'member.role_changed', { member: userId, role: CUSTOM, roleId });
   return { ok: true };
 }

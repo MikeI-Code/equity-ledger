@@ -134,7 +134,9 @@ export async function authenticateKey(store, bearer, now) {
   if (statusOf(key, now) !== 'active') return { ok: false, key, reason: statusOf(key, now) };
   const user = await store.getUser(key.userId);
   const member = user && await store.getMembership(key.userId, key.companyId);
-  if (!member || !MANAGE.includes(member.role) || !(await store.getCompany(key.companyId))) {
+  // someone who was removed and invited again makes new keys: those of the earlier membership stay ended
+  if (!member || !MANAGE.includes(member.role) || member.createdAt > key.createdAt
+    || !(await store.getCompany(key.companyId))) {
     return { ok: false, key, reason: 'creator_lost_access' };
   }
   if (!key.lastUsedAt || now - key.lastUsedAt > 60000) {

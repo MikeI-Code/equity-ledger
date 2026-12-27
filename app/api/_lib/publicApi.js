@@ -11,9 +11,10 @@ import { AccountError } from './accounts/service.js';
 import { buildAccessView, companyCopy } from './accounts/accessView.js';
 import { TOOLS, ToolError, validateArgs } from './mcp/tools.js';
 import { limited } from './portal.js';
+import { trimSlashes } from './cookies.js';
 import { grants, isScoped } from '../../src/accessModel.js';
 import { effectiveLedger } from '../../src/corrections.js';
-import { REPORTS, runReport } from '../../src/reports.js';
+import { CASH_OUT_PAID, EVENT, REPORTS, runReport } from '../../src/reports.js';
 import { isDay } from '../../src/ledgerRules.js';
 
 /** @typedef {Record<string, any>} Row */
@@ -68,10 +69,15 @@ const need = (/** @type {Call} */ c, /** @type {string} */ area) => {
   if (!grants(c.key.access, area, 'view')) throw denied();
 };
 const seesValues = (/** @type {Call} */ c) => grants(c.key.access, 'valuation', 'view');
-/** A copy without any fair market value: a net exercise entry carries the one it was done at. */
-const withoutValues = (/** @type {unknown} */ record) => (
-  JSON.parse(JSON.stringify(record, (key, value) => (key === 'fmv' ? undefined : value)))
-);
+/**
+ * Entries without any fair market value: a net exercise carries the one it was done at, and what a cash-out paid
+ * follows from one.
+ */
+const withoutValues = (/** @type {Row[]} */ entries) => entries.map((entry) => {
+  const paid = entry.type === 'cash_out' ? ['pricePerUnit', 'amount'] : [];
+  return JSON.parse(JSON.stringify(entry, (key, value) => (
+    key === 'fmv' || paid.includes(key) ? undefined : value)));
+});
 const needWholeRecord = (/** @type {Call} */ c) => {
   if (isScoped(c.key.access)) throw denied();
   for (const area of WHOLE_RECORD) need(c, area);
@@ -125,8 +131,10 @@ async function report(/** @type {Call} */ c, /** @type {string} */ id) {
   const options = { asOf: day(c, 'asOf', today(c)), from: day(c, 'from'), to: day(c, 'to') };
   const out = runReport(await companyData(c), found, options);
   const columns = out.columns.filter((/** @type {string[]} */ [key]) => !values.includes(key));
+  const isPayout = (/** @type {Row} */ row) => row.kind === CASH_OUT_PAID || row.event === EVENT.cash_out;
   const rows = out.rows.map((/** @type {Row} */ row) => (
-    Object.fromEntries(Object.entries(row).filter(([key]) => !values.includes(key)))
+    Object.fromEntries(Object.entries(row).filter(([key]) => !values.includes(key)
+      && !(key === 'amount' && !seesValues(c) && isPayout(row))))
   ));
   return { id, name: found.name, asOf: options.asOf, columns, rows };
 }
@@ -203,7 +211,7 @@ async function answer(/** @type {Call} */ c, /** @type {string} */ path) {
 export async function handleApi(req, env = process.env, { store: given, now = Date.now() } = {}) {
   try {
     const url = new URL(req.url);
-    const path = url.pathname.replace(/^\/api\/v1/, '').replace(/\/+$/, '') || '/';
+    const path = trimSlashes(url.pathname.replace(/^\/api\/v1/, '')) || '/';
     const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'local';
     const keys = loadKeys(env);
     const store = /** @type {any} */ (given || await createAccountStore(env));

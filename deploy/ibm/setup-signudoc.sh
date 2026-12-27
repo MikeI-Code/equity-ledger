@@ -27,7 +27,9 @@ git -C "$DIR/app" fetch -q origin && git -C "$DIR/app" checkout -q "$SIGNUDOC_RE
 if [ ! -f "$ENV" ]; then
   umask 077
   DBPW=$(openssl rand -hex 24)
-  sudo -u postgres psql -qc "create role signudoc login password '$DBPW'" 2>/dev/null || sudo -u postgres psql -qc "alter role signudoc password '$DBPW'"
+  sudo -u postgres psql -tc "select 1 from pg_roles where rolname='signudoc'" | grep -q 1 || sudo -u postgres createuser signudoc
+  # through standard input: a command line can be read by every user of the server
+  printf "alter role signudoc login password '%s';\n" "$DBPW" | sudo -u postgres psql -q -v ON_ERROR_STOP=1
   sudo -u postgres psql -tc "select 1 from pg_database where datname='signudoc'" | grep -q 1 || sudo -u postgres createdb -O signudoc signudoc
   cat > "$ENV" <<EOV
 NODE_ENV=production

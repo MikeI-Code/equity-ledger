@@ -42,7 +42,7 @@ async function expandFiles(list) {
   for (const f of list) {
     const bytes = new Uint8Array(await f.arrayBuffer());
     const isZip = (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) || /\.zip$/i.test(f.name);
-    const parts = isZip ? await readZipEntries(bytes, { maxEntryBytes: MAX_FILE_BYTES + 1 }) : [{ name: f.name, bytes }];
+    const parts = isZip ? await readZipEntries(bytes, { maxEntryBytes: MAX_FILE_BYTES + 1, maxTotalBytes: MAX_ZIP_TOTAL }) : [{ name: f.name, bytes }];
     for (const p of parts) { total += p.bytes.length; if (total > MAX_ZIP_TOTAL) throw new Error('These files add up to more than 400 MB. Import them in smaller groups.'); out.push(p); }
     if (out.length > MAX_ENTRIES) throw new Error(`That is more than ${MAX_ENTRIES} files. Import them in smaller groups.`);
   }

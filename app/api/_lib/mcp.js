@@ -17,6 +17,7 @@ import { authenticateToken } from './accounts/mcp.js';
 import { AccountError } from './accounts/service.js';
 import { allowedOrigins } from './accounts.js';
 import { limited } from './portal.js';
+import { trimSlashes } from './cookies.js';
 import { TOOLS, ToolError, toolDefs, validateArgs } from './mcp/tools.js';
 
 export const MODERN_VERSIONS = ['2026-07-28'];
@@ -24,6 +25,8 @@ export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 export const SUPPORTED_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
 export const SERVER_INFO = { name: 'equity-ledger', title: 'Equity Ledger', version: '0.1.0' };
 export const INSTRUCTIONS = 'Equity Ledger holds one company\'s cap table. The read tools return its ownership, securities, ledger and an Open Cap Table Format export. The draft tools (only offered to read-and-draft tokens) never change the cap table: they save a pending import that a person must review and accept in the Equity Ledger app. To move data in from another system, read it there, run preview_import_ocf (or build records for stage_entries), tell the user what was skipped or does not reconcile, then stage it and ask them to accept it in the app.';
+/** The most messages one request may carry. Each counts towards the limit on calls. */
+export const MAX_BATCH = 20;
 const META = 'io.modelcontextprotocol/protocolVersion';
 const E = { PARSE: -32700, INVALID: -32600, NOT_FOUND: -32601, PARAMS: -32602, INTERNAL: -32603, HEADER: -32020, VERSION: -32022 };
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -35,7 +38,7 @@ const send = (status, body, headers = {}) => new Response(body === undefined ? n
 function originOk(req, env) {
   const o = req.headers.get('origin');
   if (o === null) return true;
-  const norm = o.replace(/\/+$/, '').toLowerCase();
+  const norm = trimSlashes(o).toLowerCase();
   let list = allowedOrigins(env);
   if (!list.length && !isProduction(env)) { const u = new URL(req.url); list = [((req.headers.get('x-forwarded-proto') || u.protocol.replace(':', '')) + '://' + (req.headers.get('host') || u.host)).toLowerCase()]; }
   return list.includes(norm);
@@ -57,22 +60,28 @@ export async function handleMcp(req, env = process.env, { store: given, now = Da
     const store = given || await createAccountStore(env);
     const m = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') || '');
     const authn = await authenticateToken(store, m ? m[1] : '', now);
+    const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim();
     if (!authn.ok) {
+      if (limited('mcp-fail:' + (ip || 'local'), 20, 600000, now)) return send(429, rpcErr(null, E.INVALID, 'Too many attempts.'), { 'retry-after': '600' });
       if (authn.token) await store.addAudit({ companyId: authn.token.companyId, userId: authn.token.userId, action: 'mcp.auth_failed', detail: { reason: authn.reason, tokenId: authn.token.id, tokenName: authn.token.name }, at: now });
       return send(401, rpcErr(null, E.INVALID, 'A valid access token is required. Send Authorization: Bearer <token>.'), { 'www-authenticate': 'Bearer realm="equity-ledger"' });
     }
     const who = authn;
-    if (limited('mcp:' + who.token.id, 300, 60000, now)) return send(429, rpcErr(null, E.INTERNAL, 'Too many requests. Slow down.'), { 'retry-after': '30' });
+    const tooMany = () => limited('mcp:' + who.token.id, 300, 60000, now);
+    const slowDown = () => send(429, rpcErr(null, E.INTERNAL, 'Too many requests. Slow down.'), { 'retry-after': '30' });
+    if (tooMany()) return slowDown();
 
     let text; try { text = await readText(req); } catch (e) { if (e.status !== 413) throw e; return send(413, rpcErr(null, E.INVALID, 'Request too large.')); }
     let body; try { body = JSON.parse(text); } catch { return send(400, rpcErr(null, E.PARSE, 'Parse error: the body is not valid JSON.')); }
 
     const hv = req.headers.get('mcp-protocol-version');
-    const env2 = { store, keys, who, now, hv, headers: req.headers, ip: (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() };
+    const env2 = { store, keys, who, now, hv, headers: req.headers, ip };
 
     if (Array.isArray(body)) {
       if (hv && hv !== '2025-03-26') return send(400, rpcErr(null, E.INVALID, `JSON-RPC batches are not supported by protocol version ${hv}. Send one message per request.`));
       if (!body.length) return send(400, rpcErr(null, E.INVALID, 'Empty batch.'));
+      if (body.length > MAX_BATCH) return send(400, rpcErr(null, E.INVALID, `A batch may hold at most ${MAX_BATCH} messages.`));
+      for (let i = 1; i < body.length; i++) if (tooMany()) return slowDown(); // the first is counted already
       const out = [];
       for (const msg of body) {
         if (isObj(msg) && msg.method === 'initialize') { out.push(rpcErr(msg.id, E.INVALID, 'initialize must not be part of a batch.')); continue; }

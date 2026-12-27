@@ -165,6 +165,9 @@ export class MemoryAccountStore {
   async listUploads(companyId, { personId } = {}) { return Object.values(this.d.uploads || {}).filter(u => u.companyId === companyId && (personId == null || u.personId === personId)).map(u => clone({ ...u, file: null })); }
   async settleUpload(u) { const cur = (this.d.uploads || {})[u.id]; if (!cur || cur.companyId !== u.companyId || cur.status !== 'pending') return false; this.d.uploads[u.id] = clone({ ...u, file: null }); this._changed(); return true; }
   async putShare(s) { (this.d.packageShares || (this.d.packageShares = {}))[s.id] = clone(s); this._changed(); }
+  // both are one step on the row as it is: a link that was revoked never gets a file again. -> whether it was done
+  async setShareFile(companyId, id, { size, zipSha256, zip }) { const s = (this.d.packageShares || {})[id]; if (!s || s.companyId !== companyId || s.revokedAt) return false; Object.assign(s, { size, zipSha256, zip: clone(zip) }); this._changed(); return true; }
+  async revokeShare(companyId, id, { at, by }) { const s = (this.d.packageShares || {})[id]; if (!s || s.companyId !== companyId || s.revokedAt) return false; Object.assign(s, { revokedAt: at, revokedBy: by, zip: null, size: null }); this._changed(); return true; }
   async getShare(companyId, id) { const s = (this.d.packageShares || {})[id]; return s && s.companyId === companyId ? clone(s) : null; }
   // `hasZip` instead of the zip itself, as in every list: only a download reads the file
   async getShareByTokenHash(hash) { const s = Object.values(this.d.packageShares || {}).find(x => x.tokenHash === hash); return s ? clone({ ...s, zip: null, hasZip: !!s.zip }) : null; }
@@ -460,6 +463,16 @@ export class PgAccountStore {
       WHERE package_shares.company_id = EXCLUDED.company_id`,
       [s.id, s.companyId, s.packageId, s.tokenHash, s.recipientName || '', s.recipientEmail || '', s.createdBy || null, ts(s.createdAt), ts(s.expiresAt), ts(s.revokedAt), s.revokedBy || null, s.size ?? null, s.zipSha256 ?? null,
         buf(z.ciphertext), buf(z.iv), buf(z.tag), z.keyId ?? null, buf(m.ciphertext), buf(m.iv), buf(m.tag), m.keyId ?? null]);
+  }
+  async setShareFile(companyId, id, { size, zipSha256, zip }) {
+    const r = await this.q(`UPDATE package_shares SET size=$3, zip_sha256=$4, zip_ciphertext=$5, zip_iv=$6, zip_tag=$7, zip_key_id=$8
+      WHERE company_id=$1 AND id=$2 AND revoked_at IS NULL`, [companyId, id, size, zipSha256, buf(zip.ciphertext), buf(zip.iv), buf(zip.tag), zip.keyId]);
+    return r.rowCount === 1;
+  }
+  async revokeShare(companyId, id, { at, by }) {
+    const r = await this.q(`UPDATE package_shares SET revoked_at=$3, revoked_by=$4, size=NULL, zip_ciphertext=NULL, zip_iv=NULL, zip_tag=NULL, zip_key_id=NULL
+      WHERE company_id=$1 AND id=$2 AND revoked_at IS NULL`, [companyId, id, ts(at), by]);
+    return r.rowCount === 1;
   }
   async getShare(companyId, id) { const r = await this.q('SELECT * FROM package_shares WHERE company_id=$1 AND id=$2', [companyId, id]); return this._share(r.rows[0]); }
   async getShareByTokenHash(hash) { const r = await this.q(`SELECT ${SHARE_LIST} FROM package_shares WHERE token_hash=$1`, [hash]); return this._share(r.rows[0]); }

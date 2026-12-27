@@ -72,7 +72,8 @@ export async function authenticateToken(store, bearer, now = Date.now()) {
   if (t.expiresAt && t.expiresAt <= now) return { ok: false, reason: 'expired', token: t };
   const user = await store.getUser(t.userId);
   const m = user && await store.getMembership(t.userId, t.companyId);
-  if (!m || !(await store.getCompany(t.companyId))) return { ok: false, reason: 'no_longer_member', token: t };
+  // a token belongs to the membership it was made in: being invited again does not bring it back
+  if (!m || m.createdAt > t.createdAt || !(await store.getCompany(t.companyId))) return { ok: false, reason: 'no_longer_member', token: t };
   // the tools read the whole company, so a token made before the move to a custom role stops working
   if (!ROLES.includes(m.role)) return { ok: false, reason: 'role_has_no_assistant_access', token: t };
   // the one field only: writing the whole record back would undo a revocation made since it was read
