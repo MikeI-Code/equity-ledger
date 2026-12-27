@@ -123,7 +123,7 @@ function offersCard(/** @type {PageContext} */ ctx, /** @type {Row[]} */ offers)
       aria-label="Select ${ctx.esc(o.label)}">` : '';
     return `<tr><td>${pick}</td><td>${ctx.holderName(o.holderId)}</td>
       <td><a href="#/grant/${ctx.esc(o.id)}">${ctx.esc(o.label)}</a></td><td class="r">${ctx.num(o.units)}</td>
-      <td><span class="tag ${tag}">${words}</span>${answered}</td><td>${ctx.esc(o.expiresOn || '—')}</td>
+      <td><span class="tag ${tag}">${ctx.esc(words)}</span>${answered}</td><td>${ctx.esc(o.expiresOn || '—')}</td>
       <td>${rowButtons(ctx, o)}</td></tr>`;
   }).join('');
   const bulk = offers.some(isWaiting) ? `<div class="row">

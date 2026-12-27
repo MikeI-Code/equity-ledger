@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { bootApp } from './testDom.js';
 import { richCompany } from './testFixture.js';
+import { deriveState } from './model.js';
 import { appFeatures } from './features.js';
 
 // what is printed does not depend on the time zone, so once is enough
@@ -142,7 +143,6 @@ base.ledger.push({
   recorded: at,
 });
 Object.assign(firstGrant, { tags: ['Tagged'], note: 'A note' });
-
 /** Documents made from a record, by the kind of button that opens them. */
 const documentsOf = (/** @type {any} */ data) => [
   ...data.ledger.flatMap((/** @type {any} */ e) => ['cert', 'grant', 'safe']
@@ -225,6 +225,56 @@ for (const chosen of [[], ...rounds(fieldsOf(base))]) {
   }
 }
 process.off('unhandledRejection', cannot);
+
+// ---------- what the sample company has none of ----------
+// one entry of every other kind, so that each has its line in the ledger
+const issued = base.ledger.find((/** @type {any} */ e) => e.type === 'issue');
+const safe = base.ledger.find((/** @type {any} */ e) => e.type === 'safe');
+const onGrant = { grantId: firstGrant.id };
+const onCert = { certId: issued.id };
+const more = Object.entries({
+  split: { numerator: 2, denominator: 1, classId: 'all' },
+  transfer: { ...onCert, toHolderId: bo.id, shares: 1 },
+  cancel_cert: onCert,
+  repurchase: { ...onCert, shares: 1, price: 1 },
+  reprice: { ...onGrant, strike: 1, priorStrike: 2 },
+  convert_class: { ...onCert, toClassId: common, shares: 1 },
+  anti_dilution: { classId: common, priceBefore: 2, priceAfter: 1 },
+  cash_out: { ...onGrant, units: 1, amount: 1, pricePerUnit: 1 },
+  performance: { ...onGrant, pct: 50 },
+  offer: { ...onGrant, status: 'offered' },
+  approval: { ...onGrant, ref: 'Minute 4', approvedOn: day },
+  settle: { ...onGrant, shares: 1 },
+  forfeit: { ...onGrant, shares: 1, reason: 'Declined' },
+  change_of_control: { note: 'Sold', acquirerAssumes: false },
+  safe_convert: { safeId: safe.id, shares: 1 },
+  safe_amend: { safeId: safe.id, cap: 1000, discount: 0.1, fromSafeId: safe.id },
+  vesting_amend: { ...onCert, restricted: { vestStart: day, months: 12, cliffMonths: 3, every: 1 } },
+}).map(([type, fields], i) => ({ id: `tx_more${i}`, type, date: day, ...fields }));
+for (const field of [{ name: '' }, ...fieldsOf({ ledger: more })]) {
+  const { data } = poison({ ...base, ledger: [...base.ledger, ...more] }, [field.name]);
+  app.load(data);
+  draw('ledger');
+  data.ledger.slice(base.ledger.length).forEach((/** @type {any} */ e) => draw(`ledger?sel=${e.id}`));
+}
+const valuation = await import(new URL('./valuation.js', import.meta.url).href);
+const state = deriveState(base);
+const inputs = valuation.defaultInputs(base, state, day);
+const run = valuation.makeRun(inputs, valuation.runValuation(base, state, inputs),
+  { id: 'run_1', createdAt: at, by: 'ada@example.test', label: 'First' });
+for (const field of [{ name: '' }, ...fieldsOf({ valuationRuns: [run] })]) {
+  const { data } = poison({ ...base, valuationRuns: [run] }, [field.name]);
+  app.load(data);
+  draw('valuation');
+  try {
+    // the saved run opened on screen, then its report
+    await app.click({ act: 'val-open', id: data.valuationRuns[0].id });
+    check('opened valuation', app.app.innerHTML);
+    app.record.blobs.length = 0;
+    await app.click({ act: 'doc', kind: 'val', id: data.valuationRuns[0].id });
+    for (const blob of app.record.blobs) check('valuation report', await blob.text());
+  } catch { /* a report that cannot be made shows nothing */ }
+}
 
 // ---------- the address ----------
 app.load(base);

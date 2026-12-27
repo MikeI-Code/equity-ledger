@@ -139,7 +139,7 @@ function requestRow(/** @type {PageContext} */ ctx, /** @type {Row} */ r) {
   const [tag, words] = STATUS[r.status] || ['', r.status];
   return `<tr><td>${ctx.esc(r.holderName)}<div class="muted">${ctx.esc(r.grantLabel)}</div></td>
     <td>${asked(ctx, r)}<div class="muted">${details(ctx, r)}</div>${signedExerciseHtml(r.signed)}</td>
-    <td><span class="tag ${tag}">${words}</span></td><td>${actions(ctx, r)}</td></tr>`;
+    <td><span class="tag ${tag}">${ctx.esc(words)}</span></td><td>${actions(ctx, r)}</td></tr>`;
 }
 
 function requestsCard(/** @type {PageContext} */ ctx, /** @type {string} */ title, /** @type {Row[]} */ rows,
