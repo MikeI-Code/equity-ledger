@@ -82,7 +82,7 @@ export function onFormChange(ctx, form) {
   compute(ctx);
 }
 const field = (label, input, help = '') => `<label>${label}${help ? ` <span class="muted">${help}</span>` : ''}${input}</label>`;
-const numIn = (name, value, o = '') => `<input name="${name}" type="number" step="any" value="${value == null || Number.isNaN(value) ? '' : value}" ${o}>`;
+const numIn = (name, value, o = '') => `<input name="${name}" type="number" step="any" value="${value == null || Number.isNaN(value) ? '' : esc(value)}" ${o}>`;
 
 function methodCards(ctx) {
   const st = deriveState(ctx.data, vs.inputs.asOf);
@@ -95,14 +95,14 @@ function methodCards(ctx) {
     'asset-approach': 'For companies with no revenue yet: total assets less total liabilities is the equity value, which is then split across the securities (or divided by the fully diluted common shares if there is only common stock).',
     'early-stage': 'For companies with only common stock and no priced round. Shows a cost or asset indication and what is needed to do more.',
   };
-  return `<div class="val-methods" role="radiogroup" aria-label="Method">${av.map(m => `<label class="val-method${vs.inputs.method === m.id ? ' on' : ''}${m.ok ? '' : ' off'}"><input type="radio" name="method" value="${m.id}" ${vs.inputs.method === m.id ? 'checked' : ''} ${m.ok ? '' : 'disabled'}><b>${esc(m.name)}</b><span>${esc(m.ok ? blurb[m.id] : m.why)}</span></label>`).join('')}</div>`;
+  return `<div class="val-methods" role="radiogroup" aria-label="Method">${av.map(m => `<label class="val-method${vs.inputs.method === m.id ? ' on' : ''}${m.ok ? '' : ' off'}"><input type="radio" name="method" value="${esc(m.id)}" ${vs.inputs.method === m.id ? 'checked' : ''} ${m.ok ? '' : 'disabled'}><b>${esc(m.name)}</b><span>${esc(m.ok ? blurb[m.id] : m.why)}</span></label>`).join('')}</div>`;
 }
 function scenarioRows(inp) {
   const rows = inp.pwerm.scenarios;
   const total = rows.reduce((a, s) => a + (Number.isFinite(s.probability) ? s.probability : 0), 0);
   return `<div class="scroll"><table class="val-scn"><thead><tr><th>Scenario</th><th>Type</th><th class="r">Probability %</th><th class="r">Years away</th><th class="r">Exit value ($)</th><th></th></tr></thead><tbody>
   ${rows.map((s, i) => `<tr><td><input name="s${i}_name" value="${esc(s.name)}" aria-label="Scenario ${i + 1} name"></td><td><select name="s${i}_type" aria-label="Scenario ${i + 1} type">${Object.entries(V.SCENARIO_TYPES).map(([k, l]) => `<option value="${k}" ${s.type === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
-  <td class="r"><input name="s${i}_prob" type="number" step="any" value="${V.roundTo(s.probability * 100, 4)}" aria-label="Scenario ${i + 1} probability"></td><td class="r"><input name="s${i}_years" type="number" step="any" value="${s.years}" aria-label="Scenario ${i + 1} years"></td><td class="r"><input name="s${i}_exit" type="number" step="any" value="${s.exitValue}" aria-label="Scenario ${i + 1} exit value"></td>
+  <td class="r"><input name="s${i}_prob" type="number" step="any" value="${V.roundTo(s.probability * 100, 4)}" aria-label="Scenario ${i + 1} probability"></td><td class="r"><input name="s${i}_years" type="number" step="any" value="${s.years}" aria-label="Scenario ${i + 1} years"></td><td class="r"><input name="s${i}_exit" type="number" step="any" value="${esc(s.exitValue)}" aria-label="Scenario ${i + 1} exit value"></td>
   <td><button type="button" class="btn ghost small" data-act="val-scn-del" data-i="${i}" ${rows.length < 2 ? 'disabled' : ''}>Remove</button></td></tr>`).join('')}
   </tbody><tfoot><tr><td colspan="2"><button type="button" class="btn small" data-act="val-scn-add">Add a scenario</button></td><td class="r ${Math.abs(total - 1) > 1e-6 ? 'neg' : ''}">${V.roundTo(total * 100, 4)}% ${Math.abs(total - 1) > 1e-6 ? '(must be 100%)' : ''}</td><td colspan="3"></td></tr></tfoot></table></div>`;
 }
@@ -116,7 +116,7 @@ function assetInputsHtml(ctx, inp) {
     const def = r ? (r.defaultIncluded ? 'included' : 'excluded') : (t.include ? 'included' : 'excluded');
     return `<tr><td><select name="a${i}_type" aria-label="Line ${i + 1} type">${typeOpts(l.type)}</select></td>
     <td><input name="a${i}_desc" value="${esc(l.description || '')}" aria-label="Line ${i + 1} description">${l.type === 'provisional-patent' ? `<br><small class="muted">Filed</small> <input name="a${i}_filed" type="date" value="${esc(l.filedDate || '')}" aria-label="Line ${i + 1} filing date"> <label class="check"><input type="checkbox" name="a${i}_np" ${l.nonprovisionalFiled ? 'checked' : ''}> nonprovisional filed</label>` : ''}<br><small class="muted">${esc(r ? r.note : t.note)}</small></td>
-    <td class="r"><input name="a${i}_amt" type="number" step="any" min="0" value="${l.amount == null || Number.isNaN(l.amount) ? '' : l.amount}" aria-label="Line ${i + 1} amount" title="${esc(t.amountHelp)}"></td>
+    <td class="r"><input name="a${i}_amt" type="number" step="any" min="0" value="${l.amount == null || Number.isNaN(l.amount) ? '' : esc(l.amount)}" aria-label="Line ${i + 1} amount" title="${esc(t.amountHelp)}"></td>
     <td><select name="a${i}_inc" aria-label="Line ${i + 1} treatment"><option value="default" ${inc === 'default' ? 'selected' : ''}>Default (${def})</option><option value="include" ${inc === 'include' ? 'selected' : ''}>Include</option><option value="exclude" ${inc === 'exclude' ? 'selected' : ''}>Exclude</option></select></td>
     <td><button type="button" class="btn ghost small" data-act="val-asset-del" data-i="${i}">Remove</button></td></tr>`;
   }).join('');
@@ -132,7 +132,7 @@ function inputsHtml(ctx) {
   const prefs = ctx.data.classes.filter(c => c.kind === 'preferred');
   const opmish = m === 'opm-backsolve' || m === 'opm-forward' || m === 'hybrid';
   const parts = [];
-  parts.push(`<div class="grid-form">${field('Valuation date', `<input name="asOf" type="date" value="${inp.asOf}" required>`, 'the cap table is read as of this day')}</div>`);
+  parts.push(`<div class="grid-form">${field('Valuation date', `<input name="asOf" type="date" value="${esc(inp.asOf)}" required>`, 'the cap table is read as of this day')}</div>`);
   if (m !== 'early-stage') parts.push(`<h3>Market assumptions</h3><div class="grid-form">
     ${field('Years to exit (term)', numIn('term', inp.term, 'min="0.25" max="30"'), 'typically 2 to 5')}
     ${field('Volatility % a year', numIn('volatility', V.roundTo(inp.volatility * 100, 4), 'min="1"'), 'of the equity, from public companies in the same line of business; early-stage ones often run 50 to 90')}
@@ -142,7 +142,7 @@ function inputsHtml(ctx) {
   if (m === 'opm-backsolve' || m === 'hybrid') {
     const r = V.latestPricedRound(ctx.data, inp.asOf);
     parts.push(`<h3>Round to back-solve from</h3><div class="grid-form">
-    ${field('Preferred class', `<select name="bsClass">${prefs.map(c => `<option value="${c.id}" ${inp.backsolve.classId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`, r ? `latest round: ${esc(r.className)}, ${r.date}` : '')}
+    ${field('Preferred class', `<select name="bsClass">${prefs.map(c => `<option value="${esc(c.id)}" ${inp.backsolve.classId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`, r ? `latest round: ${esc(r.className)}, ${esc(r.date)}` : '')}
     ${field('Price per share ($)', numIn('bsPrice', inp.backsolve.price, 'min="0"'), 'what investors paid; the model finds the equity value at which this class is worth exactly this')}
     </div>`);
   }
@@ -216,14 +216,14 @@ function pwermBars(p) {
 }
 function heat(s) {
   const all = s.values.flat().filter(x => x != null), lo = Math.min(...all), hi = Math.max(...all);
-  return `<div class="scroll"><table class="val-heat"><caption class="muted">Value per common share after the discount. Volatility down, years to exit across.</caption><thead><tr><th>Volatility \\ Years</th>${s.terms.map(t => `<th class="r">${t}</th>`).join('')}</tr></thead><tbody>${s.vols.map((v, i) => `<tr><th>${pc(v, 0)}</th>${s.values[i].map((x, j) => `<td class="r${v === s.base.volatility && s.terms[j] === s.base.term ? ' base' : ''}" style="--h:${hi > lo && x != null ? ((x - lo) / (hi - lo) * 38 + 4).toFixed(0) : 0}%">${x == null ? '—' : ps(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  return `<div class="scroll"><table class="val-heat"><caption class="muted">Value per common share after the discount. Volatility down, years to exit across.</caption><thead><tr><th>Volatility \\ Years</th>${s.terms.map(t => `<th class="r">${esc(t)}</th>`).join('')}</tr></thead><tbody>${s.vols.map((v, i) => `<tr><th>${pc(v, 0)}</th>${s.values[i].map((x, j) => `<td class="r${v === s.base.volatility && s.terms[j] === s.base.term ? ' base' : ''}" style="--h:${hi > lo && x != null ? ((x - lo) / (hi - lo) * 38 + 4).toFixed(0) : 0}%">${x == null ? '—' : ps(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function resultsHtml(ctx) {
   if (vs.error) return `<div class="notice" role="alert"><b>This estimate can't be worked out yet.</b> ${esc(vs.error)}</div>`;
   const r = vs.result; if (!r) return '';
   const out = [];
-  out.push(`<div class="kpis">${kpi('Draft estimate per common share', ps(r.finalPerShare), 'not a 409A valuation')}${kpi('Before marketability discount', ps(r.marketablePerShare))}${kpi('Marketability discount', pc(r.dlom.selected, 1), esc(V.DLOM_METHODS[r.dlom.method]))}${r.equityValue != null ? kpi(r.method === 'early-stage' ? 'Equity value (indication)' : 'Total equity value', money(r.equityValue), r.opm?.backsolve ? `backsolved in ${r.opm.backsolve.iterations} steps` : '') : ''}</div>`);
+  out.push(`<div class="kpis">${kpi('Draft estimate per common share', ps(r.finalPerShare), 'not a 409A valuation')}${kpi('Before marketability discount', ps(r.marketablePerShare))}${kpi('Marketability discount', pc(r.dlom.selected, 1), esc(V.DLOM_METHODS[r.dlom.method]))}${r.equityValue != null ? kpi(r.method === 'early-stage' ? 'Equity value (indication)' : 'Total equity value', money(r.equityValue), r.opm?.backsolve ? `backsolved in ${esc(r.opm.backsolve.iterations)} steps` : '') : ''}</div>`);
   if (r.warnings.length) out.push(`<ul class="issues">${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>`);
   if (r.opm) {
     out.push(allocationBar(r));
@@ -232,16 +232,16 @@ function resultsHtml(ctx) {
     ${r.opm.allocation.classes.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${c.shares ? num(c.shares) : '—'}</td><td class="r">${money(c.value)}</td><td class="r">${c.perShare == null ? '—' : ps(c.perShare)}</td><td class="r">${pc(c.pct)}</td></tr>`).join('')}
     ${r.opm.allocation.tranches.map(t => `<tr><td>Options and warrants at ${ps(t.strike)}</td><td class="r">${num(t.n)}</td><td class="r">${money(t.value)}</td><td class="r">${ps(t.perOption)} per option</td><td class="r">${pc(t.value / r.opm.allocation.equityValue)}</td></tr>`).join('')}</tbody></table></div>`);
     out.push(payoffChart(r));
-    out.push(`<h3>Breakpoints</h3><div class="scroll"><table><thead><tr><th>#</th><th class="r">From</th><th class="r">To</th><th>Starts when</th><th>Who shares the next dollar</th></tr></thead><tbody>${r.opm.breakpoints.map(b => `<tr><td>${b.n}</td><td class="r">${money(b.from)}</td><td class="r">${b.to == null ? 'and above' : money(b.to)}</td><td>${esc(b.trigger)}</td><td>${b.shares.map(s => `${esc(s.name)} ${pc(s.pct, 1)}`).join(' · ')}</td></tr>`).join('')}</tbody></table></div>`);
+    out.push(`<h3>Breakpoints</h3><div class="scroll"><table><thead><tr><th>#</th><th class="r">From</th><th class="r">To</th><th>Starts when</th><th>Who shares the next dollar</th></tr></thead><tbody>${r.opm.breakpoints.map(b => `<tr><td>${esc(b.n)}</td><td class="r">${money(b.from)}</td><td class="r">${b.to == null ? 'and above' : money(b.to)}</td><td>${esc(b.trigger)}</td><td>${b.shares.map(s => `${esc(s.name)} ${pc(s.pct, 1)}`).join(' · ')}</td></tr>`).join('')}</tbody></table></div>`);
   }
   if (r.pwerm) {
-    out.push(`<h3>PWERM</h3>${pwermBars(r.pwerm)}<div class="scroll"><table><thead><tr><th>Scenario</th><th class="r">Probability</th><th class="r">Years</th><th class="r">Exit value</th><th class="r">Common / share at exit</th><th class="r">Present value</th><th class="r">Weighted</th></tr></thead><tbody>${r.pwerm.rows.map(x => `<tr><td>${esc(x.name)}</td><td class="r">${pc(x.probability, 1)}</td><td class="r">${x.years}</td><td class="r">${money(x.exitValue)}</td><td class="r">${ps(x.commonPer)}</td><td class="r">${ps(x.pv)}</td><td class="r">${ps(x.weighted)}</td></tr>`).join('')}<tr><th colspan="6">Probability-weighted value per common share</th><td class="r"><b>${ps(r.pwerm.marketable)}</b></td></tr></tbody></table></div>`);
+    out.push(`<h3>PWERM</h3>${pwermBars(r.pwerm)}<div class="scroll"><table><thead><tr><th>Scenario</th><th class="r">Probability</th><th class="r">Years</th><th class="r">Exit value</th><th class="r">Common / share at exit</th><th class="r">Present value</th><th class="r">Weighted</th></tr></thead><tbody>${r.pwerm.rows.map(x => `<tr><td>${esc(x.name)}</td><td class="r">${pc(x.probability, 1)}</td><td class="r">${esc(x.years)}</td><td class="r">${money(x.exitValue)}</td><td class="r">${ps(x.commonPer)}</td><td class="r">${ps(x.pv)}</td><td class="r">${ps(x.weighted)}</td></tr>`).join('')}<tr><th colspan="6">Probability-weighted value per common share</th><td class="r"><b>${ps(r.pwerm.marketable)}</b></td></tr></tbody></table></div>`);
     if (r.hybrid) out.push(`<p>Hybrid: ${pc(r.hybrid.weightPwerm, 0)} × ${ps(r.hybrid.pwermValue)} (PWERM) + ${pc(r.hybrid.weightOpm, 0)} × ${ps(r.hybrid.opmValue)} (OPM) = <b>${ps(r.hybrid.marketable)}</b> before the discount.</p>`);
   }
   if (r.assetApproach) { const n = r.assetApproach; out.push(`<h3>Asset approach: net asset value</h3><div class="scroll"><table><tbody><tr><td>Total assets${n.schedule ? ' (included lines)' : ''}</td><td class="r">${money(n.totalAssets)}</td></tr><tr><td>Total liabilities${n.schedule ? ' (included lines)' : ''}</td><td class="r">${money(n.totalLiabilities)}</td></tr><tr><th>Equity value (net asset value)</th><td class="r"><b>${money(n.equityValue)}</b></td></tr>${n.allocation === 'common-only' ? `<tr><td>Common shares fully diluted</td><td class="r">${num(n.fullyDilutedCommon)}</td></tr><tr><th>Value per common share before discount</th><td class="r"><b>${ps(n.commonPerShare)}</b></td></tr>` : ''}</tbody></table></div>${n.schedule ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Description</th><th class="r">Amount</th><th>Treatment</th><th>Note</th></tr></thead><tbody>${n.schedule.map(l => `<tr><td>${esc(l.typeLabel)}</td><td>${esc(l.description)}</td><td class="r">${money(l.amount)}</td><td>${l.included ? 'Included' : 'Excluded'}${l.overridden ? ' (changed from the default)' : ''}</td><td>${esc(l.note)}</td></tr>`).join('')}</tbody></table></div><p class="muted">${esc(V.ASSET_SCHEDULE_NOTE)}</p>` : ''}`); }
   if (r.earlyStage) out.push(`<h3>Early-stage indications</h3><div class="scroll"><table><thead><tr><th>Approach</th><th class="r">Equity value</th><th class="r">Per share</th><th>Note</th></tr></thead><tbody>${r.earlyStage.approaches.map(a => `<tr><td>${esc(a.name)}${a.id === r.earlyStage.approach ? ' <span class="tag issued">used</span>' : ''}</td><td class="r">${a.equityValue == null ? '—' : money(a.equityValue)}</td><td class="r">${a.perShare == null ? '—' : ps(a.perShare)}</td><td>${esc(a.note)}</td></tr>`).join('')}</tbody></table></div>`);
   out.push(`<h3>Marketability discount</h3>${dlomBars(r.dlom)}`);
-  if (r.crossChecks) out.push(`<h3>Cross-checks</h3><div class="scroll"><table><thead><tr><th>Check</th><th class="r">Enterprise value</th><th class="r">Equity value</th><th class="r">vs. this run</th></tr></thead><tbody>${r.crossChecks.multiple ? `<tr><td>${r.crossChecks.multiple.metric === 'ebitda' ? 'EBITDA' : 'Revenue'} multiple: ${money(r.crossChecks.multiple.metricValue)} × ${r.crossChecks.multiple.multiple}</td><td class="r">${money(r.crossChecks.multiple.enterpriseValue)}</td><td class="r">${money(r.crossChecks.multiple.equityValue)}</td><td class="r">${r.crossChecks.multiple.vsModel == null ? '—' : r.crossChecks.multiple.vsModel + '×'}</td></tr>` : ''}${r.crossChecks.dcf ? `<tr><td>Discounted cash flow, ${r.crossChecks.dcf.years} years (${pc(r.crossChecks.dcf.terminalShare, 0)} of its value is terminal)</td><td class="r">${money(r.crossChecks.dcf.enterpriseValue)}</td><td class="r">${money(r.crossChecks.dcf.equityValue)}</td><td class="r">${r.crossChecks.dcf.vsModel == null ? '—' : r.crossChecks.dcf.vsModel + '×'}</td></tr>` : ''}</tbody></table></div>`);
+  if (r.crossChecks) out.push(`<h3>Cross-checks</h3><div class="scroll"><table><thead><tr><th>Check</th><th class="r">Enterprise value</th><th class="r">Equity value</th><th class="r">vs. this run</th></tr></thead><tbody>${r.crossChecks.multiple ? `<tr><td>${r.crossChecks.multiple.metric === 'ebitda' ? 'EBITDA' : 'Revenue'} multiple: ${money(r.crossChecks.multiple.metricValue)} × ${esc(r.crossChecks.multiple.multiple)}</td><td class="r">${money(r.crossChecks.multiple.enterpriseValue)}</td><td class="r">${money(r.crossChecks.multiple.equityValue)}</td><td class="r">${r.crossChecks.multiple.vsModel == null ? '—' : esc(r.crossChecks.multiple.vsModel) + '×'}</td></tr>` : ''}${r.crossChecks.dcf ? `<tr><td>Discounted cash flow, ${esc(r.crossChecks.dcf.years)} years (${pc(r.crossChecks.dcf.terminalShare, 0)} of its value is terminal)</td><td class="r">${money(r.crossChecks.dcf.enterpriseValue)}</td><td class="r">${money(r.crossChecks.dcf.equityValue)}</td><td class="r">${r.crossChecks.dcf.vsModel == null ? '—' : esc(r.crossChecks.dcf.vsModel) + '×'}</td></tr>` : ''}</tbody></table></div>`);
   if (r.sensitivity) out.push(`<h3>Sensitivity: volatility × years to exit</h3>${heat(r.sensitivity)}`);
   return out.join('');
 }
@@ -252,13 +252,13 @@ function runsHtml(ctx) {
   return `<div class="scroll"><table><thead><tr><th>Saved</th><th>Name</th><th>Method</th><th>As of</th><th class="r">Estimate per share</th><th>Status</th><th></th></tr></thead><tbody>${runs.map(r => {
     const f = r.fmvId && (ctx.data.fmvs || []).find(x => x.id === r.fmvId);
     return `<tr><td>${esc((r.createdAt || '').slice(0, 10))}<br><small class="muted">${esc(r.by)}</small></td><td>${esc(r.label || '—')}</td><td>${esc(V.METHODS[r.method] || r.method)}</td><td>${esc(r.asOf)}</td><td class="r">${ps(r.results.finalPerShare)}</td><td>${f ? `<span class="tag issued">Recorded as: ${esc(V.fmvTypeLabel(f))}</span>` : '<span class="muted">Draft only</span>'}</td>
-    <td><button class="btn small" data-act="val-open" data-id="${r.id}">Open</button> <button class="btn small" data-act="val-run-report" data-id="${r.id}">Report</button> <button class="btn small" data-act="val-run-package" data-id="${r.id}">Package</button> ${f ? '' : `<button class="btn small" data-act="val-record" data-id="${r.id}">Record as FMV…</button>`} <button class="btn ghost small" data-act="val-del" data-id="${r.id}">Delete</button></td></tr>`; }).join('')}</tbody></table></div>`;
+    <td><button class="btn small" data-act="val-open" data-id="${esc(r.id)}">Open</button> <button class="btn small" data-act="val-run-report" data-id="${esc(r.id)}">Report</button> <button class="btn small" data-act="val-run-package" data-id="${esc(r.id)}">Package</button> ${f ? '' : `<button class="btn small" data-act="val-record" data-id="${esc(r.id)}">Record as FMV…</button>`} <button class="btn ghost small" data-act="val-del" data-id="${esc(r.id)}">Delete</button></td></tr>`; }).join('')}</tbody></table></div>`;
 }
 export function fmvTable(data, asOf, { removable = true, holderless = true } = {}) {
   const hist = [...(data.fmvs || [])].sort((a, b) => b.date.localeCompare(a.date));
   if (!hist.length) return '<p class="muted">No values are recorded yet.</p>';
   const cur = fmvAt(data, asOf);
-  return `<div class="scroll"><table><thead><tr><th>Valuation date</th><th class="r">Value per common share</th><th>What it is</th><th>Detail</th><th>Current until</th>${removable ? '<th></th>' : ''}</tr></thead><tbody>${hist.map(f => `<tr><td>${esc(f.date)}${cur && cur.id === f.id && cur.valid ? ' <span class="tag issued">in effect</span>' : ''}</td><td class="r">${ps(f.value)}</td><td>${f.type === 'independent' ? '<span class="tag issued">409A independent appraisal</span>' : esc(V.fmvTypeLabel(f))}</td><td>${esc(V.fmvDetail(f, data).replace(/; current for \d+ months?, until .*/, '') || '')}${f.source && !f.type ? esc(f.source) : ''}${f.note ? `<br><small class="muted">${esc(f.note)}</small>` : ''}</td><td>${esc(fmvExpiry(f, data))}</td>${removable ? `<td><button class="btn ghost small" data-act="fmv-del" data-id="${f.id}">Remove</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  return `<div class="scroll"><table><thead><tr><th>Valuation date</th><th class="r">Value per common share</th><th>What it is</th><th>Detail</th><th>Current until</th>${removable ? '<th></th>' : ''}</tr></thead><tbody>${hist.map(f => `<tr><td>${esc(f.date)}${cur && cur.id === f.id && cur.valid ? ' <span class="tag issued">in effect</span>' : ''}</td><td class="r">${ps(f.value)}</td><td>${f.type === 'independent' ? '<span class="tag issued">409A independent appraisal</span>' : esc(V.fmvTypeLabel(f))}</td><td>${esc(V.fmvDetail(f, data).replace(/; current for \d+ months?, until .*/, '') || '')}${f.source && !f.type ? esc(f.source) : ''}${f.note ? `<br><small class="muted">${esc(f.note)}</small>` : ''}</td><td>${esc(fmvExpiry(f, data))}</td>${removable ? `<td><button class="btn ghost small" data-act="fmv-del" data-id="${esc(f.id)}">Remove</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
 }
 
 const GUIDANCE = [
@@ -275,13 +275,13 @@ function ipoCard(ctx) {
   return `<section class="card"><h2>Approaching an IPO or sale</h2><p class="muted">If you are approaching an IPO or sale, values should be refreshed more often. Board and internal values then stop being current after the interval you choose. An independent appraisal stays current for 12 months, but the alerts recommend a refresh at the shorter interval.</p>
   <form class="grid-form" data-form="val-ipo"><label class="check"><input type="checkbox" name="approaching" ${on ? 'checked' : ''}> The company is approaching an IPO or sale</label>
   <label>Refresh a value every <select name="months">${V.REFRESH_INTERVALS.map(n => `<option value="${n}" ${(s.refreshMonths || 12) === n ? 'selected' : ''}>${n === 12 ? '12 months (default)' : n + ' month' + (n === 1 ? '' : 's')}</option>`).join('')}</select></label><button class="btn">Save</button></form>
-  ${on ? `<p>Currently refreshing every <b>${mo} month${mo === 1 ? '' : 's'}</b>.</p>` : ''}</section>`;
+  ${on ? `<p>Currently refreshing every <b>${esc(mo)} month${mo === 1 ? '' : 's'}</b>.</p>` : ''}</section>`;
 }
 function eventsCard(ctx) {
   const ev = [...(ctx.data.valuationEvents || [])].sort((a, b) => b.date.localeCompare(a.date));
   return `<section class="card"><h2>Events that can make a value out of date</h2><p class="muted">A priced round, a large SAFE or a big revenue change are picked up automatically. Record other events here. One dated after the value in effect raises an alert.</p>
   <form class="grid-form" data-form="val-event"><label>Event<select name="type">${Object.entries(V.EVENT_TYPES).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label><label>Date<input name="date" type="date" value="${ctx.today()}" required></label><label>Short note<input name="note" required placeholder="What happened"></label><button class="btn">Record event</button></form>
-  ${ev.length ? `<ul class="issues">${ev.map(e => `<li>${esc(e.date)} · ${esc(V.eventLabel(e))}: ${esc(e.note)} <button class="btn ghost small" data-act="val-event-del" data-id="${e.id}">Remove</button></li>`).join('')}</ul>` : ''}</section>`;
+  ${ev.length ? `<ul class="issues">${ev.map(e => `<li>${esc(e.date)} · ${esc(V.eventLabel(e))}: ${esc(e.note)} <button class="btn ghost small" data-act="val-event-del" data-id="${esc(e.id)}">Remove</button></li>`).join('')}</ul>` : ''}</section>`;
 }
 function packageCard(ctx) {
   const k = ctx.data.valuationSettings?.package || {}, ans = typeof k.forecastConfirmed === 'boolean' ? (k.forecastConfirmed ? 'yes' : 'no') : '';
@@ -290,7 +290,7 @@ function packageCard(ctx) {
   <form class="stack" data-form="val-package-info"><fieldset class="val-types"><legend>${esc(V.FORECAST_STATEMENT)}</legend>
   <label class="check"><input type="radio" name="forecast" value="yes" ${ans === 'yes' ? 'checked' : ''}> Yes</label><label class="check"><input type="radio" name="forecast" value="no" ${ans === 'no' ? 'checked' : ''}> No</label></fieldset>
   ${ans === 'no' ? `<p class="notice" role="alert"><b>Warning.</b> ${esc(V.FORECAST_WARNING)}</p>` : ''}
-  <label>Options expected to be granted in the next 12 months <span class="muted">(number, optional)</span><input name="options12" type="number" min="0" step="1" value="${k.optionsNext12Months ?? ''}"></label>
+  <label>Options expected to be granted in the next 12 months <span class="muted">(number, optional)</span><input name="options12" type="number" min="0" step="1" value="${esc(k.optionsNext12Months ?? '')}"></label>
   <label>Comparable public companies <span class="muted">(names or tickers, separated by commas or new lines; ${esc(V.COMPARABLES_NOTE)})</span><textarea name="comparables" rows="2">${esc(V.splitList(k.comparables).join(', '))}</textarea></label>
   <label>Expected timing of a sale or IPO <span class="muted">(optional, for example "2028 to 2029")</span><input name="timing" value="${esc(k.saleOrIpoTiming || '')}"></label>
   <label>Significant events since the last valuation <span class="muted">(filled in from the events above; edit if needed)</span><textarea name="events" rows="3">${esc(events)}</textarea></label>
@@ -349,7 +349,7 @@ function recordDialog(ctx, run) {
   ctx.openModal({ title: 'Record as a fair market value', html: `<form class="stack" data-form="val-record" data-run="${esc(run.id)}">
     <p class="muted">A run is a draft until you choose what kind of value it becomes. This choice is required and is saved with the record. Only an independent appraisal is called a 409A.</p>
     <fieldset class="val-types"><legend>What kind of value is this?</legend>${Object.entries(V.FMV_TYPES).map(([k, l]) => `<label class="check"><input type="radio" name="type" value="${k}"> ${esc(l)}</label>`).join('')}</fieldset>
-    <label>Value per common share ($) <span class="muted">(the draft estimate is ${ps(r.finalPerShare)}; change it if the appraiser or board concluded a different value)</span><input name="value" type="number" step="0.0001" min="0" value="${r.finalPerShare}" required></label>
+    <label>Value per common share ($) <span class="muted">(the draft estimate is ${ps(r.finalPerShare)}; change it if the appraiser or board concluded a different value)</span><input name="value" type="number" step="0.0001" min="0" value="${esc(r.finalPerShare)}" required></label>
     <label>Valuation date<input name="date" type="date" value="${esc(run.asOf)}" required></label>
     <label>Appraiser <span class="muted">(independent appraisal only)</span><input name="appraiser" placeholder="Name of the appraisal firm"></label>
     <label>Report date <span class="muted">(independent appraisal only; the 12-month expiry counts from here)</span><input name="reportDate" type="date"></label>

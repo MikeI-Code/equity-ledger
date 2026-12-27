@@ -75,7 +75,7 @@ function templateRows(/** @type {PageContext} */ ctx) {
     const use = t.retired ? '<span class="tag">Retired</span>'
       : `<a class="btn small primary" href="#/word-template/${ctx.esc(t.id)}">Use</a>`;
     return `<tr><td>${ctx.esc(t.name)}</td><td>${ctx.esc(PURPOSES[t.purpose]?.label || t.purpose)}</td>`
-      + `<td>${version.number}</td><td>${version.at.slice(0, 10)} ${ctx.esc(version.by || '')}</td>`
+      + `<td>${ctx.esc(version.number)}</td><td>${ctx.esc(version.at.slice(0, 10))} ${ctx.esc(version.by || '')}</td>`
       + `<td>${use} <button type="button" class="btn small" data-act="word-original" data-id="${ctx.esc(t.id)}">`
       + `Download</button> ${retire}</td></tr>`;
   }).join('');
@@ -85,7 +85,7 @@ function sentRows(/** @type {PageContext} */ ctx) {
   return (ctx.data.wordDocuments || []).map((d) => {
     const key = `word-${d.purpose}`;
     const menu = ctx.sigMenu('template', d.id, key);
-    return `<tr><td>${ctx.esc(d.title)}</td><td>${d.created.slice(0, 10)}</td>`
+    return `<tr><td>${ctx.esc(d.title)}</td><td>${ctx.esc(d.created.slice(0, 10))}</td>`
       + `<td>${ctx.sigCell('template', d.id, key)}</td><td>`
       + `<button type="button" class="btn small" data-act="word-again" data-id="${ctx.esc(d.id)}">Word copy</button> `
       + `${menu ? ctx.rowMenu(d.title, menu) : ''}</td></tr>`;
@@ -158,7 +158,7 @@ function useView(/** @type {PageContext} */ ctx, /** @type {string} */ id) {
   const all = results.filter((r) => r.made.docx).length > 1
     ? '<p><button type="button" class="btn" data-act="word-zip">Download all as ZIP</button></p>' : '';
   return `<div class="head"><h1>${ctx.esc(t.name)}</h1><span class="tag">${ctx.esc(PURPOSES[t.purpose].label)}</span>
-  </div><p class="muted"><a href="#/word-templates">‹ Word templates</a> · version ${latest(t).number}</p>
+  </div><p class="muted"><a href="#/word-templates">‹ Word templates</a> · version ${ctx.esc(latest(t).number)}</p>
   <section class="card"><form class="grid-form" data-form="word-make" data-id="${ctx.esc(t.id)}">
   <fieldset><legend>Make it for</legend>${boxes || '<p class="muted">Nothing on record to fill it for yet.</p>'}
   </fieldset>${exercise}<button class="btn primary">Make documents</button></form>

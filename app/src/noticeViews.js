@@ -31,7 +31,7 @@ function emailsView(ctx, overview, preview) {
     `<h3>${title}</h3>` + kinds.filter((/** @type {Row} */ k) => k.to === to).map((/** @type {Row} */ k) => (
       `<div class="row">${check(ctx, { name: 'on', value: k.id, label: k.label, on: settings.on[k.id] })}` +
       (k.id.startsWith('exercise_') ? '' : (
-        `<button type="button" class="btn ghost small" data-act="notice-preview" data-kind="${k.id}">` +
+        `<button type="button" class="btn ghost small" data-act="notice-preview" data-kind="${ctx.esc(k.id)}">` +
         'Preview</button>')) + '</div>')).join(''));
   const shown = preview ? (
     `<section class="card"><h2>Preview</h2><p><b>${ctx.esc(preview.subject)}</b></p>` +
@@ -54,7 +54,8 @@ function emailsView(ctx, overview, preview) {
     `<input name="windowDays" value="${ctx.esc(settings.windowDays.join(', '))}"></label>` +
     `<label>Statements<select name="frequency">${optionList(ctx, frequencies, statement.frequency)}</select></label>` +
     '<label>Statement day of the month<input name="monthday" type="number" min="1" max="28" ' +
-    `value="${statement.monthday}"></label></div>${PROBLEM}<button class="btn primary">Save email settings</button>` +
+    `value="${ctx.esc(statement.monthday)}"></label></div>` +
+    `${PROBLEM}<button class="btn primary">Save email settings</button>` +
     `</form>${shown}`);
 }
 
@@ -103,7 +104,7 @@ function announcementCard(ctx, overview, a, who) {
       (a.status === 'published' ? button('notice-withdraw', 'Withdraw') : '');
   const count = a.status === 'draft' ? '' : ` · ${a.count} ${a.count === 1 ? 'person' : 'people'}`;
   return (
-    `<section class="card"><h2>${ctx.esc(a.title)} <span class="tag">${a.status}</span></h2>` +
+    `<section class="card"><h2>${ctx.esc(a.title)} <span class="tag">${ctx.esc(a.status)}</span></h2>` +
     `<p style="white-space:pre-wrap">${ctx.esc(a.body)}</p><p class="muted">${count.replace(' · ', '')}</p>` +
     `<div class="row">${actions}</div>${a.status === 'draft' ? publishForm : ''}${rows}</section>`);
 }

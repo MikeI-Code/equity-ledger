@@ -8,7 +8,7 @@ import { companyDocumentsHtml } from './portalDocuments.js';
 const esc = (/** @type {unknown} */ s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
   /** @type {Record<string, string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
 ));
-const num = (/** @type {number} */ n) => n.toLocaleString('en-US');
+const num = (/** @type {number} */ n) => Number(n).toLocaleString('en-US');
 
 const STATE = /** @type {Record<string, string>} */ ({
   upcoming: 'Not open yet', open: 'Open', closed: 'Closed', settled: 'Settled', cancelled: 'Cancelled',
@@ -18,12 +18,12 @@ function answerForm(/** @type {Row} */ t) {
   if (t.state !== 'open') return '';
   return `<form class="row" data-portal-form="tender" data-offer="${esc(t.id)}">
     <label>Shares you would sell (0 withdraws)<input name="shares" inputmode="numeric" required
-      pattern="[0-9]+" value="${t.elected || ''}"></label>
+      pattern="[0-9]+" value="${esc(t.elected || '')}"></label>
     <button class="btn primary" type="submit">Send</button><p class="error" role="alert"></p></form>`;
 }
 
 function card(/** @type {Row} */ t) {
-  const price = prefixOf(t.currency) + t.price.toLocaleString('en-US', { minimumFractionDigits: 2,
+  const price = prefixOf(t.currency) + Number(t.price).toLocaleString('en-US', { minimumFractionDigits: 2,
     maximumFractionDigits: 6 });
   return `<section class="card"><h2>${esc(t.name)}</h2><p><span class="tag">${STATE[t.state]}</span></p>
     <p>${esc(t.buyer)} offers to buy up to ${num(t.maxShares)} ${esc(t.className)} shares at ${esc(price)} each,

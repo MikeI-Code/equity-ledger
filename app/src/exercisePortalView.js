@@ -121,7 +121,7 @@ function exerciseStart(/** @type {Row} */ award, /** @type {Row} */ can) {
   return `<form class="stack" data-portal-form="exercise-quote" data-grant="${esc(award.id)}">
     <p class="muted">Exercise: read the terms, sign, and the company approves before anything is paid.</p>
     <div class="row"><label>Units (vested: up to ${num(can.units)})<input name="shares" type="number" min="1"
-    max="${max}" step="1" value="${can.units || can.earlyUnits}" required></label>${method}</div>${early}
+    max="${max}" step="1" value="${esc(can.units) || can.earlyUnits}" required></label>${method}</div>${early}
     <p class="error" role="alert"></p>
     <div class="row"><button class="btn primary">Review terms</button></div></form>`;
 }
@@ -182,7 +182,7 @@ function requestHtml(/** @type {Row} */ view, /** @type {Row} */ r) {
   const open = r.kind === 'cashout' ? r.status === 'pending' : CANCELLABLE.includes(r.status);
   const cancel = open && (r.tracked ? !r.confirmed : r.status === 'pending')
     ? `<button class="btn small" data-portal-act="cancel" data-id="${esc(r.id)}">Cancel request</button>` : '';
-  return `<div class="request"><p><b>${what}: ${esc(r.grantLabel)}</b> <span class="tag ${tag}">${words}</span></p>
+  return `<div class="request"><p><b>${what}: ${esc(r.grantLabel)}</b> <span class="tag ${tag}">${esc(words)}</span></p>
     <p class="muted">${facts}</p>${r.status === 'awaiting_payment' ? paymentHtml(view, r) : ''}${
     signedExerciseHtml(r.signed)}${cancel}</div>`;
 }

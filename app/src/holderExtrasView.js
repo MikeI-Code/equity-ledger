@@ -87,8 +87,9 @@ function valueHtml(view, picked) {
     any share can be sold at these prices. Figures are before tax; ask your accountant what you would owe. Shares are
     counted as common shares.</p>
     <div class="row"><label>Price per common share
-      <input type="range" min="${view.min}" max="${view.max}" step="any" value="${price}" data-value-price></label>
-    <label>Or type a price<input type="number" min="${view.min}" max="${view.max}" step="any" value="${price}"
+      <input type="range" min="${esc(view.min)}" max="${esc(view.max)}" step="any" value="${price}"
+        data-value-price></label>
+    <label>Or type a price<input type="number" min="${esc(view.min)}" max="${esc(view.max)}" step="any" value="${price}"
       data-value-price></label></div>
     <p class="muted">The company set the range: ${money(view.min)} to ${money(view.max)}.</p>
     <div data-value-results>${valueResultsHtml(view, price)}</div></section>`;

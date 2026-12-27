@@ -187,7 +187,7 @@ export function indexCsv(items) {
 }
 export function indexHtml(meta, items, excluded = []) {
   const rec = meta.recipient || {};
-  const sz = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' bytes';
+  const sz = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : Number(b) + ' bytes';
   return page(`${meta.packageName} - Index`, `<h1>${esc(meta.packageName)}</h1><p class="sub">${esc(meta.company.name)} · Document package · prepared ${esc(meta.preparedAt.slice(0, 10))}</p>
   <table>
   ${rec.name || rec.email ? `<tr><th>Prepared for</th><td>${esc(rec.name)}${rec.email ? ` &lt;${esc(rec.email)}&gt;` : ''}</td></tr>` : ''}

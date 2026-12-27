@@ -5,6 +5,7 @@
 import { consentTally, deriveState, uid, votingPower } from './model.js';
 import { consentEffective, docRef, forDocRef } from './signhelp.js';
 import { writtenConsentDoc } from './docs.js';
+import { escapeHtml } from './formKit.js';
 
 /**
  * @typedef {import('./pageContext.js').PageContext} PageContext
@@ -93,9 +94,10 @@ const CONSENT_STATUS = {
   withdrawn: 'Withdrawn',
 };
 /** @type {(rule: string) => string} */
-const ruleLabel = (r) => (r === 'unanimous' ? 'Unanimous' : r === 'majority' ? 'Majority' : `At least ${r}%`);
+const ruleLabel = (r) =>
+  (r === 'unanimous' ? 'Unanimous' : r === 'majority' ? 'Majority' : `At least ${escapeHtml(r)}%`);
 /** @type {(tally: Tally) => string} */
-const statusTag = (t) => `<span class="tag ${t.status}">${CONSENT_STATUS[t.status]}</span>`;
+const statusTag = (t) => `<span class="tag ${escapeHtml(t.status)}">${CONSENT_STATUS[t.status]}</span>`;
 
 const INTRO = {
   board:
@@ -146,7 +148,8 @@ function manageCard(ctx, body, setup) {
   const items = setup.templates.map(
     (t) =>
       `<li><b>${esc(t.title)}</b> <span class="muted">${esc(t.text)}</span> ` +
-      `<button class="btn ghost small" data-act="cs-tpldel" data-body="${body}" data-id="${t.id}">Remove</button></li>`,
+      `<button class="btn ghost small" data-act="cs-tpldel" data-body="${body}" ` +
+      `data-id="${esc(t.id)}">Remove</button></li>`,
   );
   return (
     `<details class="card" ${board && !directors ? 'open' : ''}>` +
@@ -171,7 +174,7 @@ function directorsForm(ctx, chosen) {
   const { data, esc } = ctx;
   const boxes = data.stakeholders.map(
     (s) =>
-      `<label class="check"><input type="checkbox" name="ids" value="${s.id}" ` +
+      `<label class="check"><input type="checkbox" name="ids" value="${esc(s.id)}" ` +
       `${chosen.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`,
   );
   return (
@@ -191,7 +194,7 @@ function newConsentCard(ctx, body, setup) {
   const board = body === 'board';
   const sets = drafts().filter((s) => s.status !== 'draft');
   const option = (/** @type {{ id: string }} */ item, /** @type {string} */ label) =>
-    `<option value="${item.id}">${esc(label)}</option>`;
+    `<option value="${esc(item.id)}">${esc(label)}</option>`;
   const fromSet =
     sets.length && board
       ? '<label>Or from an equity draft set<select data-cs-set><option value="">Choose…</option>' +
@@ -225,11 +228,11 @@ function listCard(ctx, body, rows) {
   const { emptyState, esc, pct, sigCell } = ctx;
   const board = body === 'board';
   const line = (/** @type {{ c: Consent, t: Tally }} */ { c, t }) =>
-    `<tr><td><a href="#/consent/${c.id}">${esc(c.title)}</a></td><td>${(c.created || '').slice(0, 10)}</td>` +
+    `<tr><td><a href="#/consent/${esc(c.id)}">${esc(c.title)}</a></td><td>${esc((c.created || '').slice(0, 10))}</td>` +
     `<td>${ruleLabel(t.rule)}</td><td>${statusTag(t)}</td>` +
     `${board ? `<td>${sigCell('consent', c.id, 'consent')}</td>` : ''}` +
-    `<td class="r">${board ? `${t.yes} of ${t.total}` : pct(t.total ? t.yes / t.total : 0)}</td>` +
-    `<td><a href="#/consent/${c.id}">Open</a></td></tr>`;
+    `<td class="r">${board ? `${t.yes} of ${esc(t.total)}` : pct(t.total ? t.yes / t.total : 0)}</td>` +
+    `<td><a href="#/consent/${esc(c.id)}">Open</a></td></tr>`;
   const table = () =>
     '<table><thead><tr><th>Title</th><th>Created</th><th>Rule</th><th>Status</th>' +
     `${board ? '<th>Signature</th>' : ''}<th class="r">Approved</th><th></th></tr></thead>` +
@@ -322,7 +325,7 @@ function consentView(ctx, id) {
  */
 function consentButtons(c, t) {
   const button = (/** @type {string} */ kind, /** @type {string} */ act, /** @type {string} */ label) =>
-    `<button class="btn${kind}" data-act="${act}" data-id="${c.id}">${label}</button>`;
+    `<button class="btn${kind}" data-act="${act}" data-id="${escapeHtml(c.id)}">${label}</button>`;
   const open = c.circulated && !c.withdrawn;
   return [
     !c.circulated && !c.withdrawn ? button(' primary', 'cs-circ', 'Send for approval') : '',
@@ -351,7 +354,7 @@ function votersCard(ctx, c, t) {
           : '<span class="muted">Waiting</span>';
     const form = c.circulated && !c.withdrawn ? responseForm(ctx, c, v.holderId) : '';
     return (
-      `<tr><td>${holderName(v.holderId)}</td>${votes}<td>${answer}</td><td>${r.date || ''}</td>` +
+      `<tr><td>${holderName(v.holderId)}</td>${votes}<td>${answer}</td><td>${ctx.esc(r.date) || ''}</td>` +
       `<td>${form}</td></tr>`
     );
   };
@@ -372,8 +375,8 @@ function responseForm(ctx, c, holderId) {
   const answer = (/** @type {string} */ kind, /** @type {string} */ value, /** @type {string} */ label) =>
     `<button class="btn${kind} small" name="answer" value="${value}">${label}</button>`;
   return (
-    `<form class="row" data-form="cs-resp" data-id="${c.id}" data-holder="${holderId}">` +
-    `<input name="date" type="date" value="${r.date || ctx.today()}" aria-label="Response date">` +
+    `<form class="row" data-form="cs-resp" data-id="${ctx.esc(c.id)}" data-holder="${ctx.esc(holderId)}">` +
+    `<input name="date" type="date" value="${ctx.esc(r.date) || ctx.today()}" aria-label="Response date">` +
     `${answer('', 'approve', 'Approve')}${answer('', 'reject', 'Reject')}` +
     `${r.answer ? answer(' ghost', '', 'Clear') : ''}</form>`
   );

@@ -18,7 +18,7 @@ import { analyzeEnvelope, groupFiles, buildRecord, reconcileOne, summarize, sour
 import { newImportId } from './signedStore.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const day = (iso) => (iso ? String(iso).slice(0, 10) : '');
+const day = (iso) => (iso ? esc(String(iso).slice(0, 10)) : '');
 const when = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? '' : new Date(t).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }); };
 const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 const host = (origin) => String(origin || '').replace(/^https?:\/\//, '');
@@ -364,7 +364,7 @@ export function signedImportsSection(ctx, list, error = '') {
   const body = error ? `<p class="error" role="alert">${esc(error)}</p>`
     : list === null ? '<p class="muted">Loading…</p>'
     : !list.length ? '<p class="muted">Nothing imported yet. Choose Import signed envelopes to bring in a completed envelope, with its certificate, from another SignuDoc instance.</p>'
-    : `<table><thead><tr><th>Document</th><th>Source</th><th>Verification</th><th>Completed</th><th>Imported</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map((s) => `<tr class="${s.verification.status === VERIFY.hash_mismatch ? 'mismatch' : ''}"><td><b>${esc(s.title)}</b><div class="muted">${s.signerCount} signer${s.signerCount === 1 ? '' : 's'}${s.status === 'pending' ? ' · <span class="tag pending">waiting for review</span>' : ''}</div></td><td>${esc(s.sourceOrigin ? host(s.sourceOrigin) : 'uploaded files')}</td><td>${verifyTag(s.verification)}</td><td>${esc(day(s.completedAt))}</td><td>${esc(day(s.importedAt))}<span class="muted"> by ${esc(s.importedBy)}</span></td>
+    : `<table><thead><tr><th>Document</th><th>Source</th><th>Verification</th><th>Completed</th><th>Imported</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map((s) => `<tr class="${s.verification.status === VERIFY.hash_mismatch ? 'mismatch' : ''}"><td><b>${esc(s.title)}</b><div class="muted">${esc(s.signerCount)} signer${s.signerCount === 1 ? '' : 's'}${s.status === 'pending' ? ' · <span class="tag pending">waiting for review</span>' : ''}</div></td><td>${esc(s.sourceOrigin ? host(s.sourceOrigin) : 'uploaded files')}</td><td>${verifyTag(s.verification)}</td><td>${esc(day(s.completedAt))}</td><td>${esc(day(s.importedAt))}<span class="muted"> by ${esc(s.importedBy)}</span></td>
       <td class="r"><button class="btn small" data-sgi-act="open" data-id="${esc(s.id)}">Details</button> ${s.status === 'filed' ? `<button class="btn small ghost" data-sgi-act="download" data-id="${esc(s.id)}">Signed PDF</button>${s.hasCertificate ? ` <button class="btn small ghost" data-sgi-act="certificate" data-id="${esc(s.id)}">Certificate</button>` : ''}` : ''}</td></tr>`).join('')}</tbody></table>`;
   return `<section class="card scroll"><div class="row between"><h2>Signed documents imported from other SignuDoc instances</h2>${ctx.canWrite ? '<button class="btn small primary" data-sgi-act="import">Import signed envelopes</button>' : ''}</div>
     <p class="muted">The signed PDF and certificate are kept exactly as received, encrypted, with where they came from and whether they verified. They are offered in Packages.</p>${body}</section>`;

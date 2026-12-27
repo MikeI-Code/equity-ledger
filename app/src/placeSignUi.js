@@ -39,9 +39,9 @@ export async function openPlaceSign({ doc, bytes, people = [], send }) {
   const $ = (q) => body.querySelector(q), page = $('[data-ps-page]');
   const color = (ref) => COLORS[Math.max(0, S.signers.findIndex(s => s.ref === ref)) % COLORS.length];
   const nameOf = (s) => s.name.trim() || `Signer ${S.signers.indexOf(s) + 1}`;
-  const paintWho = () => { $('[data-ps-who]').innerHTML = S.signers.map(s => `<option value="${s.ref}"${s.ref === S.who ? ' selected' : ''}>${esc(nameOf(s))}</option>`).join(''); };
+  const paintWho = () => { $('[data-ps-who]').innerHTML = S.signers.map(s => `<option value="${esc(s.ref)}"${s.ref === S.who ? ' selected' : ''}>${esc(nameOf(s))}</option>`).join(''); };
   const paintSigners = () => {
-    $('[data-ps-signers]').innerHTML = S.signers.map((s, i) => `<fieldset class="ps-signer" style="border-left-color:${color(s.ref)}"><legend class="sr">Signer ${i + 1}</legend><label>Name<input data-ps-in="name" data-ref="${s.ref}" list="ps-people" autocomplete="off" value="${esc(s.name)}"></label><label>Email<input data-ps-in="email" data-ref="${s.ref}" type="email" autocomplete="off" value="${esc(s.email)}"></label>${S.signers.length > 1 ? `<button type="button" class="btn small ghost" data-ps="remove" data-ref="${s.ref}">Remove</button>` : ''}</fieldset>`).join('');
+    $('[data-ps-signers]').innerHTML = S.signers.map((s, i) => `<fieldset class="ps-signer" style="border-left-color:${color(s.ref)}"><legend class="sr">Signer ${i + 1}</legend><label>Name<input data-ps-in="name" data-ref="${esc(s.ref)}" list="ps-people" autocomplete="off" value="${esc(s.name)}"></label><label>Email<input data-ps-in="email" data-ref="${esc(s.ref)}" type="email" autocomplete="off" value="${esc(s.email)}"></label>${S.signers.length > 1 ? `<button type="button" class="btn small ghost" data-ps="remove" data-ref="${esc(s.ref)}">Remove</button>` : ''}</fieldset>`).join('');
     paintWho();
   };
   const paintBoxes = (focus = -1) => {

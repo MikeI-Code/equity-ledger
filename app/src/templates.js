@@ -72,7 +72,7 @@ export const TEMPLATES = [
     blurb: 'A lender or partner gets the right to buy shares at a fixed price before a date.',
     fields: [{ name: 'party', label: 'Holder', type: 'party' }, { name: 'shares', label: 'Shares', type: 'number', value: 50000 }, { name: 'cls', label: 'Class', type: 'class' }, { name: 'price', label: 'Exercise price per share', type: 'number', value: 1 }, { name: 'years', label: 'Years until it expires', type: 'number', value: 10 }, { name: 'date', label: 'Issue date', type: 'date' }],
     render: ({ co, v, party, cls }) => `<h1>Warrant to Purchase Stock</h1><p class="sub">${esc(co.name)} · issued to ${esc(party)} on ${esc(v.date)}</p>
-    <h2>1. Right to buy</h2><p>The holder may buy up to ${n(v.shares)} shares of ${esc(cls)} at ${usd(v.price)} per share, in whole or in part, at any time until ${v.years} years after the issue date.</p>
+    <h2>1. Right to buy</h2><p>The holder may buy up to ${n(v.shares)} shares of ${esc(cls)} at ${usd(v.price)} per share, in whole or in part, at any time until ${esc(v.years)} years after the issue date.</p>
     <h2>2. How to exercise</h2><p>The holder gives written notice and pays the exercise price, or elects a net exercise in which shares worth the exercise price are withheld.</p>
     <h2>3. Adjustments</h2><p>The number of shares and the price adjust proportionally for stock splits, dividends paid in stock and similar changes. In a merger or sale, the warrant is exercised, assumed or ends as the board decides with notice to the holder.</p>
     <h2>4. Securities law</h2><p>The warrant and shares are not registered and may be transferred only with an exemption.</p>${sig(esc(co.name), esc(party))}`,

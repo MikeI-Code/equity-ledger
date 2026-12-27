@@ -69,7 +69,7 @@ function fairValueCard(ctx) {
   const status = !cur
     ? '<span class="tag warn">No 409A on record</span>'
     : cur.valid
-      ? `<span class="tag issued">Current until ${cur.expires}</span>`
+      ? `<span class="tag issued">Current until ${ctx.esc(cur.expires)}</span>`
       : `<span class="tag bad">${expiry()}</span>`;
   const kpis =
     kpi('Current value per common share', cur ? price(cur.value) : '—') +
@@ -123,11 +123,11 @@ function historyRow(ctx, f) {
   const stale = f.staleGrants ? ` <span class="tag warn">${f.staleGrants} while out of date</span>` : '';
   const grants = f.grants ? `${f.grants} (${num(f.grantShares)} options)${below}${stale}` : '—';
   return (
-    `<tr><td>${f.date}${f.current ? ' <span class="tag issued">current</span>' : ''}</td>${cell(price(f.value))}` +
+    `<tr><td>${esc(f.date)}${f.current ? ' <span class="tag issued">current</span>' : ''}</td>${cell(price(f.value))}` +
     `${cell(change)}${cell(f.prefPrice ? price(f.prefPrice) : '—')}${cell(f.ratio == null ? '—' : pct(f.ratio, 1))}` +
-    `<td>${kind}${f.type ? '' : note()}</td><td>${f.until}` +
-    `${f.endedBy ? ` <small class="muted">(${f.endedBy})</small>` : ''}</td>${cell(grants)}` +
-    `<td><button class="btn ghost small" data-act="fmv-del" data-id="${f.id}">Remove</button></td></tr>`
+    `<td>${kind}${f.type ? '' : note()}</td><td>${esc(f.until)}` +
+    `${f.endedBy ? ` <small class="muted">(${esc(f.endedBy)})</small>` : ''}</td>${cell(grants)}` +
+    `<td><button class="btn ghost small" data-act="fmv-del" data-id="${esc(f.id)}">Remove</button></td></tr>`
   );
 }
 
@@ -154,7 +154,7 @@ function history(ctx) {
 function expenseCard(ctx, st) {
   const { data, esc, holderName, money, price } = ctx;
   const sbc = sbcExpense(data, st, { volatility: comp.volatility / 100, riskFree: comp.riskFree / 100 });
-  const years = sbc.byYear.map((r) => `<tr><td>${r.year}</td>${cell(money(r.amount, 0))}</tr>`);
+  const years = sbc.byYear.map((r) => `<tr><td>${esc(r.year)}</td>${cell(money(r.amount, 0))}</tr>`);
   const noPrice = ' <span class="muted">· no 409A, used exercise price</span>';
   const why = {
     no_value: ['Missing value', ' <span class="tag bad">no 409A value at grant: left out of the total</span>'],
@@ -179,8 +179,8 @@ function expenseCard(ctx, st) {
   return (
     '<section class="card"><h2>Stock-based compensation expense</h2>\n    <form class="grid-form" ' +
     'data-form="comp-input"><label>Expected volatility %<input name="volatility" type="number" min="1" ' +
-    `max="200" value="${comp.volatility}"></label><label>Risk-free rate %<input name="riskFree" type="number" ` +
-    `min="0" max="20" step="0.1" value="${comp.riskFree}"></label></form>\n    <p class="muted">Each grant is ` +
+    `max="200" value="${esc(comp.volatility)}"></label><label>Risk-free rate %<input name="riskFree" type="number" ` +
+    `min="0" max="20" step="0.1" value="${esc(comp.riskFree)}"></label></form>\n    <p class="muted">Each grant is ` +
     'valued at grant with Black-Scholes (stock price = 409A value at grant, expected term = (vesting years + ' +
     '10) / 2), then expensed evenly over its vesting months. Expense stops at termination and unvested expense ' +
     `is reversed. An estimate: confirm with your accountant.</p>\n    ${warning}` +
@@ -218,20 +218,20 @@ function form3921Card(ctx) {
   const { data, esc, holderName, num, price } = ctx;
   const rows = form3921(data, comp.year).map(
     (r) =>
-      `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.grantDate}</td>` +
-      `<td>${r.exerciseDate}</td>${cell(price(r.exercisePrice))}` +
+      `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${esc(r.grantDate)}</td>` +
+      `<td>${esc(r.exerciseDate)}</td>${cell(price(r.exercisePrice))}` +
       `${cell((r.fmvOnExercise == null ? 'Missing' : price(r.fmvOnExercise))
         + (r.fmvNote ? `<div class="muted">${esc(r.fmvNote)}</div>` : ''))}${cell(num(r.shares))}</tr>`,
   );
   return (
     '<section class="card scroll"><h2>Form 3921 data</h2>\n    <form class="row" data-form="comp-input">' +
     '<label class="asof">Tax year <input name="year" type="number" min="2000" max="2100" ' +
-    `value="${comp.year}"></label></form>\n    <p class="muted">One record per ISO exercise in the year, with ` +
+    `value="${esc(comp.year)}"></label></form>\n    <p class="muted">One record per ISO exercise in the year, with ` +
     'what the form asks for. Employees must receive theirs by January 31.</p>\n    <table><thead><tr>' +
     '<th>Employee</th><th>Grant</th><th>Grant date</th><th>Exercise date</th><th class="r">Exercise price</th>' +
     `<th class="r">${rows.length && form3921(data, comp.year).some((r) => r.fmvNote) ? 'Value used' : '409A value'} `
     + 'on exercise</th><th class="r">Shares</th></tr></thead>' +
-    `<tbody>${rows.join('') || emptyRow(7, `No ISO exercises in ${comp.year}.`)}</tbody></table>` +
+    `<tbody>${rows.join('') || emptyRow(7, `No ISO exercises in ${esc(comp.year)}.`)}</tbody></table>` +
     `${form3921Gaps(ctx)}</section>`
   );
 }
@@ -255,14 +255,14 @@ function qsbsCard(ctx, st) {
   const { data, esc, holderName, money, pct } = ctx;
   const rows = qsbsStatus(data, st, { grossAssets: comp.grossAssets, cCorp: comp.cCorp }).map(
     (r) =>
-      `<tr><td>${esc(r.label)}</td><td>${holderName(r.holderId)}</td><td>${r.date}</td>` +
+      `<tr><td>${esc(r.label)}</td><td>${holderName(r.holderId)}</td><td>${esc(r.date)}</td>` +
       `${cell(r.years.toFixed(1))}${cell(r.companyOk ? pct(r.pctExcluded, 0) : 'Not eligible')}` +
       `<td>${r.fullDate}</td>${cell(money(r.cap, 0))}</tr>`,
   );
   return (
     '<section class="card scroll"><h2>QSBS tax break (estimate)</h2>\n    <form class="grid-form" ' +
     'data-form="comp-input"><label>Company gross assets when shares were issued<input name="grossAssets" ' +
-    `type="number" min="0" value="${comp.grossAssets}"></label><label class="check"><input type="checkbox" ` +
+    `type="number" min="0" value="${esc(comp.grossAssets)}"></label><label class="check"><input type="checkbox" ` +
     `name="cCorp" ${comp.cCorp ? 'checked' : ''}> Company is a US C corporation</label></form>\n    ` +
     '<p class="muted">Shares bought directly from the company can exclude gains from tax after a holding ' +
     'period: for shares issued after July 4, 2025, 50% after 3 years, 75% after 4 and 100% after 5 (up to $15M ' +
@@ -283,7 +283,7 @@ function limitCards(ctx, st) {
   return (
     '<section class="card"><h2>Company figures for the checks below</h2><form class="grid-form" ' +
     'data-form="comp-input"><label>Total gross assets (latest balance sheet)<input name="totalAssets" ' +
-    `type="number" min="0" value="${comp.totalAssets}"></label></form></section>\n    ` +
+    `type="number" min="0" value="${ctx.esc(comp.totalAssets)}"></label></form></section>\n    ` +
     `${rule701Card(ctx, st)}\n    ${franchiseCard(ctx, st)}`
   );
 }
@@ -386,9 +386,9 @@ function deadlinesView(ctx) {
     kpi('Next 12 months', ahead.length);
   const rows = list.map(
     (d) =>
-      `<tr class=""><td>${d.date}${d.overdue ? ' <span class="tag overdue">Overdue</span>' : ''}</td>` +
-      `<td>${DEADLINE_KINDS[d.kind] || d.kind}</td><td><b>${esc(d.title)}</b><br>` +
-      `<span class="muted">${esc(d.detail)}</span></td><td><a href="#/${d.link}">Open</a></td></tr>`,
+      `<tr class=""><td>${esc(d.date)}${d.overdue ? ' <span class="tag overdue">Overdue</span>' : ''}</td>` +
+      `<td>${DEADLINE_KINDS[d.kind] || esc(d.kind)}</td><td><b>${esc(d.title)}</b><br>` +
+      `<span class="muted">${esc(d.detail)}</span></td><td><a href="#/${esc(d.link)}">Open</a></td></tr>`,
   );
   const mine = [...(data.tasks || [])].sort((a, b) => a.date.localeCompare(b.date));
   return (
@@ -410,9 +410,9 @@ function reminders(ctx, mine) {
   const { esc } = ctx;
   const items = mine.map(
     (t) =>
-      `<li>${t.date} · ${t.done ? `<s>${esc(t.title)}</s>` : esc(t.title)} <button class="btn small" ` +
-      `data-act="task-done" data-id="${t.id}">${t.done ? 'Reopen' : 'Done'}</button> ` +
-      `<button class="btn ghost small" data-act="task-del" data-id="${t.id}">Remove</button></li>`,
+      `<li>${esc(t.date)} · ${t.done ? `<s>${esc(t.title)}</s>` : esc(t.title)} <button class="btn small" ` +
+      `data-act="task-done" data-id="${esc(t.id)}">${t.done ? 'Reopen' : 'Done'}</button> ` +
+      `<button class="btn ghost small" data-act="task-del" data-id="${esc(t.id)}">Remove</button></li>`,
   );
   return (
     '<section class="card"><h2>Your reminders</h2><form class="grid-form" data-form="task-add"><label>What' +

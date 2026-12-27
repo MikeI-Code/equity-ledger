@@ -85,13 +85,13 @@ function savedTable(ctx, list, compared) {
   };
   const summary = (/** @type {Scenario} */ s) =>
     s.type === 'round'
-      ? `${money(Number(s.investment))} at ${money(Number(s.preMoney))} pre-money, ${s.poolPct || 0}% pool`
+      ? `${money(Number(s.investment))} at ${money(Number(s.preMoney))} pre-money, ${esc(s.poolPct || 0)}% pool`
       : sale(s);
   const line = (/** @type {Scenario} */ s) =>
-    `<tr><td><input type="checkbox" name="ids" value="${s.id}" aria-label="Compare ${esc(s.name)}" ` +
-    `${compared.includes(s) ? 'checked' : ''}></td><td><a href="#/scenario/${s.id}">${esc(s.name)}</a></td>` +
-    `<td>${KIND_NAME[s.type]}</td><td>${summary(s)}</td><td>${s.date}</td><td>` +
-    `<button type="button" class="btn ghost small" data-act="scn-del" data-id="${s.id}">Delete</button></td></tr>`;
+    `<tr><td><input type="checkbox" name="ids" value="${esc(s.id)}" aria-label="Compare ${esc(s.name)}" ` +
+    `${compared.includes(s) ? 'checked' : ''}></td><td><a href="#/scenario/${esc(s.id)}">${esc(s.name)}</a></td>` +
+    `<td>${KIND_NAME[s.type]}</td><td>${summary(s)}</td><td>${esc(s.date)}</td><td>` +
+    `<button type="button" class="btn ghost small" data-act="scn-del" data-id="${esc(s.id)}">Delete</button></td></tr>`;
   return (
     '<form data-form="scn-compare"><table><thead><tr><th></th><th>Name</th><th>Type</th><th>Assumptions</th>' +
     `<th>Date</th><th></th></tr></thead><tbody>${list.map(line).join('')}</tbody></table>` +
@@ -161,17 +161,19 @@ function scenarioFields(ctx, type, fields, form) {
 function editForm(ctx, s) {
   const fields =
     s.type === 'round'
-      ? `<label>New investment<input name="investment" type="number" min="1" value="${s.investment}"></label>` +
-        `<label>Pre-money valuation<input name="preMoney" type="number" min="1" value="${s.preMoney}"></label>` +
+      ? `<label>New investment<input name="investment" type="number" min="1" ` +
+        `value="${ctx.esc(s.investment)}"></label>` +
+        `<label>Pre-money valuation<input name="preMoney" type="number" min="1" ` +
+        `value="${ctx.esc(s.preMoney)}"></label>` +
         '<label>Pool after round %<input name="poolPct" type="number" min="0" max="50" step="0.1" ' +
-        `value="${s.poolPct || 0}"></label><label class="check"><input type="checkbox" name="includeSafes" ` +
+        `value="${ctx.esc(s.poolPct) || 0}"></label><label class="check"><input type="checkbox" name="includeSafes" ` +
         `${s.includeSafes !== false ? 'checked' : ''}> Convert SAFEs and notes</label>` +
-        `<label>Closing date<input name="date" type="date" value="${s.date}"></label>`
-      : `<label>Exit value<input name="exitValue" type="number" min="0" value="${s.exitValue}"></label>` +
-        `<label>Debt repaid first<input name="debt" type="number" min="0" value="${s.debt || 0}"></label>` +
-        `<label>Projected exit date<input name="date" type="date" value="${s.date}"></label>`;
+        `<label>Closing date<input name="date" type="date" value="${ctx.esc(s.date)}"></label>`
+      : `<label>Exit value<input name="exitValue" type="number" min="0" value="${ctx.esc(s.exitValue)}"></label>` +
+        `<label>Debt repaid first<input name="debt" type="number" min="0" value="${ctx.esc(s.debt) || 0}"></label>` +
+        `<label>Projected exit date<input name="date" type="date" value="${ctx.esc(s.date)}"></label>`;
   return (
-    `<section class="card"><form class="grid-form" data-form="scn-edit" data-id="${s.id}">` +
+    `<section class="card"><form class="grid-form" data-form="scn-edit" data-id="${ctx.esc(s.id)}">` +
     `<label>Name<input name="name" value="${ctx.esc(s.name)}"></label>${fields}</form></section>`
   );
 }
@@ -188,7 +190,7 @@ function scenarioView(ctx, id) {
   const head =
     `<div class="head"><h1>${esc(s.name)}</h1><span class="tag">${KIND_NAME[s.type]}</span></div>` +
     '<p class="muted"><a href="#/scenarios">‹ All scenarios</a> · worked out from records dated up to ' +
-    `${r.date}</p>`;
+    `${esc(r.date)}</p>`;
   return head + editForm(ctx, s) + (r.type === 'round' ? roundResult(ctx, r) : saleResult(ctx, r));
 }
 
@@ -276,10 +278,10 @@ function roundForm(ctx) {
     `<label class="check"><input name="${name}" type="checkbox" ${on ? 'checked' : ''}> ${label}</label>`;
   return [
     '<section class="card"><form class="grid-form" data-form="roundinput">',
-    `<label>Pre-money valuation<input name="preMoney" type="number" value="${f.preMoney}"></label>`,
-    `<label>New investment<input name="investment" type="number" value="${f.investment}"></label>`,
+    `<label>Pre-money valuation<input name="preMoney" type="number" value="${esc(f.preMoney)}"></label>`,
+    `<label>New investment<input name="investment" type="number" value="${esc(f.investment)}"></label>`,
     '<label>Unallocated pool after round %<input name="targetPoolPct" type="number" step="0.1" ' +
-      `value="${f.targetPoolPct}"></label>`,
+      `value="${esc(f.targetPoolPct)}"></label>`,
     check('includeSafes', f.includeSafes, 'Convert outstanding SAFEs'),
     check('proRataTake', f.proRataTake, 'Pro-rata holders take their full allocation'),
     ...(ctx.data.classes.some((c) => c.antiDilution && c.antiDilution !== 'none')

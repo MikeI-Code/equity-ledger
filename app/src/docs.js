@@ -60,11 +60,11 @@ export function grantNoticeDoc(data, grant, schedule, poolName) {
   <tr><th>Total exercise price</th><td>${usd(grant.shares * grant.strike)}</td></tr>
   <tr><th>Type of option</th><td>${grant.optionType === 'NSO' ? 'Non-qualified stock option' : 'Incentive stock option'}</td></tr>
   <tr><th>Expiration date</th><td>${esc(addYears(grant.date, 10))}</td></tr>
-  <tr><th>Vesting</th><td>${grant.months} months${grant.cliffMonths ? `, with ${grant.cliffMonths}-month cliff` : ''}, vesting every ${grant.every || 1} month${(grant.every || 1) === 1 ? '' : 's'} thereafter, subject to continued service.</td></tr>
+  <tr><th>Vesting</th><td>${esc(grant.months)} months${grant.cliffMonths ? `, with ${esc(grant.cliffMonths)}-month cliff` : ''}, vesting every ${esc(grant.every || 1)} month${(grant.every || 1) === 1 ? '' : 's'} thereafter, subject to continued service.</td></tr>
   </table>
   <h2>Vesting schedule</h2>
   <table><thead><tr><th>Date</th><th class="r">Shares vesting</th><th class="r">Cumulative</th></tr></thead><tbody>
-  ${schedule.map(r => `<tr><td>${r.date}</td><td class="r">${n(r.shares)}</td><td class="r">${n(r.cumulative)}</td></tr>`).join('')}</tbody></table>
+  ${schedule.map(r => `<tr><td>${esc(r.date)}</td><td class="r">${n(r.shares)}</td><td class="r">${n(r.cumulative)}</td></tr>`).join('')}</tbody></table>
   <p>By signing below, the optionholder and the company agree that this option is granted under and governed by the terms of the plan and the stock option agreement.</p>
   <div class="sig"><div>For ${esc(co.name)}: ${signers(data, 'grants', ['Authorized officer'])[0]}</div><div>Optionholder</div></div>`);
 }
@@ -177,7 +177,7 @@ export function dataRoomDoc(data, room, sections) {
 // the response recorded in the app, and the tally against the rule that applies.
 export function writtenConsentDoc(data, c, tally, nameOf) {
   const co = data.company; const board = c.body === 'board';
-  const rule = tally.rule === 'unanimous' ? 'unanimous approval' : tally.rule === 'majority' ? 'approval by a majority of votes outstanding' : `approval by at least ${tally.rule}% of votes outstanding`;
+  const rule = tally.rule === 'unanimous' ? 'unanimous approval' : tally.rule === 'majority' ? 'approval by a majority of votes outstanding' : `approval by at least ${esc(tally.rule)}% of votes outstanding`;
   const n = (x) => Math.round(x).toLocaleString('en-US');
   return page(c.title, `<h1>Action by Written Consent of the ${board ? 'Board of Directors' : 'Stockholders'}</h1><p class="sub">${esc(co.name)} · ${esc(c.title)}</p>
   <p>The undersigned, being ${board ? 'directors' : 'holders of outstanding voting stock'} of ${esc(co.name)}, a ${esc(co.state || '')} corporation, consent to the following actions without a meeting, which require ${rule}:</p>
@@ -185,7 +185,7 @@ export function writtenConsentDoc(data, c, tally, nameOf) {
   <p>This consent may be signed in counterparts and delivered electronically. It takes effect when the required approvals have been received.</p>
   <h2>${board ? 'Directors' : 'Stockholders'}</h2><table><tr><th>Name</th>${board ? '' : '<th>Votes</th>'}<th>Response</th><th>Date</th><th>Signature</th></tr>
   ${tally.voters.map(v => { const r = (c.responses || {})[v.holderId] || {}; return `<tr><td>${esc(nameOf(v.holderId))}</td>${board ? '' : `<td>${n(v.weight)}</td>`}<td>${r.answer === 'approve' ? 'Approves' : r.answer === 'reject' ? 'Does not approve' : ''}</td><td>${esc(r.date || '')}</td><td style="min-width:160px;border-bottom:1px solid #999"></td></tr>`; }).join('')}</table>
-  <p class="note">Tally: ${n(tally.yes)} for, ${n(tally.no)} against, ${n(tally.out)} not yet responded, of ${n(tally.total)} ${board ? 'directors' : 'votes'}. Status: ${tally.status}.</p>`);
+  <p class="note">Tally: ${n(tally.yes)} for, ${n(tally.no)} against, ${n(tally.out)} not yet responded, of ${n(tally.total)} ${board ? 'directors' : 'votes'}. Status: ${esc(tally.status)}.</p>`);
 }
 
 // Equity statement: one page per person, generated from equityStatement().

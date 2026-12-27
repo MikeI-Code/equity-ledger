@@ -126,7 +126,7 @@ function ask({ title, text, confirmLabel = 'Confirm', cancelLabel = 'Cancel', da
     layer.className = 'overlay modal-layer confirm-layer';
     layer.innerHTML = `<form class="modal confirm${danger ? ' danger' : ''}" role="alertdialog" aria-modal="true" aria-labelledby="ask-t" aria-describedby="ask-d" tabindex="-1" novalidate>
       <div class="confirm-body"><h2 id="ask-t">${esc(title)}</h2>${text ? `<p id="ask-d">${esc(text)}</p>` : '<span id="ask-d"></span>'}
-      ${field ? `<label>${esc(field.label || '')}<input name="v" type="${field.type || 'text'}" ${field.autocomplete ? `autocomplete="${field.autocomplete}"` : 'autocomplete="off"'} ${field.placeholder ? `placeholder="${esc(field.placeholder)}"` : ''} value="${esc(field.value || '')}"></label><p class="error" role="alert"></p>` : ''}</div>
+      ${field ? `<label>${esc(field.label || '')}<input name="v" type="${esc(field.type) || 'text'}" ${field.autocomplete ? `autocomplete="${field.autocomplete}"` : 'autocomplete="off"'} ${field.placeholder ? `placeholder="${esc(field.placeholder)}"` : ''} value="${esc(field.value || '')}"></label><p class="error" role="alert"></p>` : ''}</div>
       <div class="overlay-foot"><button type="button" class="btn" data-no>${esc(cancelLabel)}</button><button type="submit" class="btn ${danger ? 'danger solid' : 'primary'}">${esc(confirmLabel)}</button></div></form>`;
     let done = false;
     const finish = (v) => { if (done) return; done = true; resolve(v); };

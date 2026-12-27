@@ -34,7 +34,7 @@ export function companiesPage() {
   const user = ctx.user(); const list = store.companies(); const cur = store.currentCompany();
   ensureLoaded(cur);
   const local = store.localDataFor(user.email);
-  const msg = ui.msg ? `<p class="notice" role="status">${esc(ui.msg)}${ui.link ? `<br><input class="copy" readonly value="${esc(ui.link)}" onclick="this.select()">` : ''}</p>` : '';
+  const msg = ui.msg ? `<p class="notice" role="status">${esc(ui.msg)}${ui.link ? `<br><input class="copy" readonly value="${esc(ui.link)}" data-select>` : ''}</p>` : '';
   const manage = manages(cur);
   const owner = cur?.role === 'owner';
   const m = ui.members;
@@ -57,7 +57,7 @@ export function companiesPage() {
       ${m.invites.length ? `<h3>Open invitations</h3><table><tbody>${m.invites.map(i => `<tr><td>${esc(i.email)}</td><td>${esc(ROLE_LABEL[i.role])}</td><td class="muted">expires ${esc(when(i.expiresAt))}</td><td><button class="btn small ghost" data-co-act="revoke-invite" data-id="${esc(i.id)}">Cancel</button></td></tr>`).join('')}</tbody></table>` : ''}`}
     ${manage ? `<form class="row" data-co-form="invite"><label class="asof">Invite by email <input name="email" type="email" required></label><label class="asof">Role <select name="role">${['viewer', 'admin', ...(owner ? ['owner'] : [])].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></label><button class="btn primary">Create invitation link</button></form>
       <p class="muted">You get a one-time link valid for 7 days. Send it to the person; they sign in (or create an account) with that email to join. Viewers can read everything but change nothing.</p>` : ''}
-    ${manage && ui.versions?.length ? `<details><summary>Earlier versions (last ${ui.versions.length})</summary><table><tbody>${ui.versions.map((v, n) => `<tr><td>Version ${v.version}</td><td>${esc(when(v.updatedAt))}</td><td>${esc((m?.members || []).find(x => x.userId === v.updatedBy)?.email || '')}</td><td>${n === 0 ? '<span class="muted">current</span>' : !owner ? '' : `<button class="btn small" data-co-act="restore" data-v="${v.version}">Restore</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    ${manage && ui.versions?.length ? `<details><summary>Earlier versions (last ${ui.versions.length})</summary><table><tbody>${ui.versions.map((v, n) => `<tr><td>Version ${esc(v.version)}</td><td>${esc(when(v.updatedAt))}</td><td>${esc((m?.members || []).find(x => x.userId === v.updatedBy)?.email || '')}</td><td>${n === 0 ? '<span class="muted">current</span>' : !owner ? '' : `<button class="btn small" data-co-act="restore" data-v="${esc(v.version)}">Restore</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}
     ${owner ? `<p><button class="btn danger" data-co-act="delete">Delete this company</button> <span class="muted">Removes its data, versions, members and invitations for everyone.</span></p>` : ''}
   </section>` : ''}${rolesSection(() => { ui.loadedFor = null; })}${pendingImportsHtml(cur)}`;
 }
@@ -94,8 +94,8 @@ function assistantAccessHtml() {
   return `<section class="card" id="assistant-access"><h2>AI assistant access</h2>
     <p class="muted">Lets an AI assistant on your own computer read <b>${esc(cur.name)}</b> and stage imports for you to approve here. Each token is for this company only, never gives more access than you have, and can be revoked at any time. Setup steps are in MCP.md.</p>
     ${nt ? `<div class="notice" role="status"><b>Copy your token now. It is shown once and cannot be recovered.</b>
-      <input class="copy" readonly value="${esc(nt.token)}" onclick="this.select()" aria-label="New token">
-      <p class="muted">Server address (send the token as <code>Authorization: Bearer &lt;token&gt;</code>; MCP.md has the steps for common clients):</p><input class="copy" readonly value="${esc(url)}" onclick="this.select()" aria-label="Server address">
+      <input class="copy" readonly value="${esc(nt.token)}" data-select aria-label="New token">
+      <p class="muted">Server address (send the token as <code>Authorization: Bearer &lt;token&gt;</code>; MCP.md has the steps for common clients):</p><input class="copy" readonly value="${esc(url)}" data-select aria-label="Server address">
       <button class="btn small" data-co-act="token-done">I have copied it</button></div>` : ''}
     <form class="row" data-co-form="mcp-token"><label class="asof">Name <input name="name" required maxlength="80" placeholder="Laptop, work computer"></label>
       <label class="asof">Access <select name="scope"><option value="read">Read only</option>${draftOk ? '<option value="draft">Read and stage drafts</option>' : ''}</select></label>
@@ -232,6 +232,7 @@ export function installCompanyHandlers(app, c) {
     else if (k === 'password') store.changePassword(d.current, d.password).then(() => { ui.sessions = null; f.reset(); toast('Password changed. Other devices were signed out.'); rerender(); }).catch(e => alert(e.message));
   });
   app.addEventListener('click', (ev) => {
+    if (ev.target.matches?.('[data-select]')) { ev.target.select(); return; } // a click picks up the whole value
     const b = ev.target.closest('[data-co-act]'); if (!b) return;
     ev.preventDefault();
     const act = b.dataset.coAct; const cur = store.currentCompany(); const user = ctx.user();

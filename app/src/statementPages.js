@@ -29,8 +29,9 @@ function slipsView(ctx) {
   const { asOfBar, data, esc, kpi, money, num, query, ui } = ctx;
   const st = deriveState(data, ui.asOf);
   const people = slipPeople(ctx, st);
+  const asked = query().get('holder');
   const id =
-    query().get('holder')
+    people.find((s) => s.id === asked)?.id
       || people.find((s) => [...st.grants, ...st.phantoms].some((g) => g.holderId === s.id))?.id || people[0]?.id;
   const nameOf = (/** @type {string} */ holderId) => data.stakeholders.find((s) => s.id === holderId)?.name || '';
   const es = id ? equityStatement(data, st, id, { exitValues: slipUi.exits }) : null;
@@ -43,7 +44,7 @@ function slipsView(ctx) {
     people.length
       ? `<section class="card"><div class="grid-form"><label>Person<select ` +
         `data-slip-holder>${people
-          .map((s) => `<option ` + `value="${s.id}" ${s.id === id ? 'selected' : ''}>${esc(s.name)}</option>`)
+          .map((s) => `<option ` + `value="${esc(s.id)}" ${s.id === id ? 'selected' : ''}>${esc(s.name)}</option>`)
           .join('')}</select></label></div>
     <form class="grid-form" data-form="slip-exits">${slipUi.exits
       .map(
@@ -52,7 +53,7 @@ function slipsView(ctx) {
           `price ${i + 1}<input name="e${i}" type="number" min="0" step="1000000" value="${v}"></label>`,
       )
       .join('')}</form>
-    <div class="row"><button class="btn primary" data-act="slip-open" data-id="${id}">Open statement</button>` +
+    <div class="row"><button class="btn primary" data-act="slip-open" data-id="${esc(id)}">Open statement</button>` +
         `<button class="btn" data-act="slip-all">Open statements for the team ` +
         `(${people.filter(isTeam).length})</button></div></section>
   ${

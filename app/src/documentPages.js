@@ -23,7 +23,7 @@ import { comp } from './compliancePages.js';
  * @param {string} [label]
  */
 const openButton = (ctx, kind, id, label = 'Open') =>
-  `<button class="btn small" data-act="doc" data-kind="${kind}" data-id="${id}">${label}</button>`;
+  `<button class="btn small" data-act="doc" data-kind="${kind}" data-id="${ctx.esc(id)}">${label}</button>`;
 
 /**
  * The buttons that send a record for signature, with the menu of what can be done with its latest envelope.
@@ -82,7 +82,7 @@ function companyRecords(ctx) {
     `counterparties often ask for this.</span><span>${openButton(ctx, 'incumbency', '')}</span></li>\n    ` +
     '<li><b>Annual stockholder meeting minutes</b><span class="muted">Pre-filled with the year\'s equity activity ' +
     'for ratification.</span><form class="row" data-form="doc-minutes"><label class="asof">Year <input ' +
-    `name="year" type="number" min="2000" max="2100" value="${docState.minutesYear}"></label>` +
+    `name="year" type="number" min="2000" max="2100" value="${ctx.esc(docState.minutesYear)}"></label>` +
     '<button class="btn small">Open</button></form></li>\n    <li><b>Spreadsheets</b><span class="muted">' +
     'Ownership table, stakeholder list and the full transaction ledger.</span><span class="row">' +
     `${csv('csv', 'Ownership')}${csv('sh-csv', 'Stakeholders')}${csv('ledger-csv', 'Ledger')}` +
@@ -100,7 +100,7 @@ function certificates(ctx, st) {
   const rows = st.certs.map(
     (c) =>
       `<tr><td>${esc(c.label)}</td><td>${holderName(c.holderId)}</td><td>${clsName(c.classId)}</td>` +
-      `<td class="r">${num(c.shares)}</td><td>${c.date}</td>` +
+      `<td class="r">${num(c.shares)}</td><td>${esc(c.date)}</td>` +
       `<td>${openButton(ctx, 'cert', c.id, 'Print certificate')}</td></tr>`,
   );
   const heads = '<th>Certificate</th><th>Holder</th><th>Class</th><th class="r">Shares</th><th>Issued</th><th></th>';
@@ -116,7 +116,7 @@ function grantNotices(ctx, st) {
   const rows = st.grants.map(
     (g) =>
       `<tr><td>${esc(g.label)}</td><td>${holderName(g.holderId)}</td><td>${esc(g.optionType)}</td>` +
-      `<td class="r">${num(g.shares)}</td><td>${g.date}</td>` +
+      `<td class="r">${num(g.shares)}</td><td>${esc(g.date)}</td>` +
       `<td>${openButton(ctx, 'grant', g.id, 'Grant notice')}</td></tr>`,
   );
   const heads = '<th>Grant</th><th>Holder</th><th>Type</th><th class="r">Options</th><th>Granted</th><th></th>';
@@ -133,7 +133,8 @@ function safeList(ctx, st) {
     const items = signSendBtn('safe', s.id, s.id, true);
     return (
       `<tr><td>${esc(s.label)}</td><td>${holderName(s.holderId)}</td><td class="r">${money(s.amount)}</td>` +
-      `<td>${s.status}</td><td>${sigCell('safe', s.id)}</td><td>${openButton(ctx, 'safe', s.id, 'Terms summary')} ` +
+      `<td>${esc(s.status)}</td><td>${sigCell('safe', s.id)}</td>` +
+      `<td>${openButton(ctx, 'safe', s.id, 'Terms summary')} ` +
       `${signSendBtn('safe', s.id, s.id)} ${rowMenu(s.label, withSignature(ctx, [items, 'safe', s.id]))}</td></tr>`
     );
   });
@@ -148,7 +149,7 @@ function boardConsents(ctx) {
   const { DRAFT_STATUS, drafts, esc } = ctx;
   const rows = drafts().map(
     (s) =>
-      `<tr><td><a href="#/draft/${s.id}">${esc(s.name)}</a></td><td><span class="tag ${s.status}">` +
+      `<tr><td><a href="#/draft/${esc(s.id)}">${esc(s.name)}</a></td><td><span class="tag ${esc(s.status)}">` +
       `${DRAFT_STATUS[s.status]}</span></td><td class="r">${s.rows.length}</td>` +
       `<td>${s.rows.length ? openButton(ctx, 'consent', s.id, 'Board consent') : ''}</td></tr>`,
   );
@@ -165,7 +166,7 @@ function statements3921(ctx) {
   const records = form3921(data, comp.year);
   const rows = records.map(
     (r, i) =>
-      `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${r.exerciseDate}</td>` +
+      `<tr><td>${holderName(r.holderId)}</td><td>${esc(r.grantLabel)}</td><td>${esc(r.exerciseDate)}</td>` +
       `<td class="r">${num(r.shares)}</td><td>${openButton(ctx, '3921', i, 'Employee statement')}</td></tr>`,
   );
   const all = records.length
@@ -176,7 +177,7 @@ function statements3921(ctx) {
   return card(
     'Form 3921 statements',
     '\n    <form class="row" data-form="comp-input"><label class="asof">Tax year <input name="year" type="number" ' +
-      `min="2000" max="2100" value="${comp.year}"></label>${all}</form>\n    ` +
+      `min="2000" max="2100" value="${esc(comp.year)}"></label>${all}</form>\n    ` +
       listOrNote(heads, rows, muted(`No ISO exercises in ${comp.year}.`)),
   );
 }
@@ -192,13 +193,13 @@ function agreements(ctx) {
     const items = signSendBtn('template', d.templateId, d.id, true);
     const menu =
       `${withSignature(ctx, [items, 'template', d.id, d.templateId])}<a class="menu-item" role="menuitem" ` +
-      `href="#/template/${d.templateId}?doc=${d.id}">Edit terms</a><div class="menu-sep"></div>` +
-      `<button type="button" class="menu-item danger" role="menuitem" data-act="doc-del" data-id="${d.id}">` +
+      `href="#/template/${esc(d.templateId)}?doc=${esc(d.id)}">Edit terms</a><div class="menu-sep"></div>` +
+      `<button type="button" class="menu-item danger" role="menuitem" data-act="doc-del" data-id="${esc(d.id)}">` +
       'Delete</button>';
     return (
       `<tr${selAttrs(d.id)}><td>${esc(d.title)}</td>` +
       `<td>${esc(TEMPLATES.find((t) => t.id === d.templateId)?.name || '')}</td>` +
-      `<td>${(d.created || '').slice(0, 10)}</td><td>${sigCell('template', d.id, d.templateId)}</td>` +
+      `<td>${ctx.esc((d.created || '').slice(0, 10))}</td><td>${sigCell('template', d.id, d.templateId)}</td>` +
       `<td>${openButton(ctx, 'saved', d.id)} ${signSendBtn('template', d.templateId, d.id)} ` +
       `${rowMenu(d.title, menu)}</td></tr>`
     );
@@ -223,7 +224,7 @@ function templatesView(ctx) {
   );
   const cards = list.map(
     (t) =>
-      `<a class="kpi tpl" href="#/template/${t.id}"><span>${esc(t.category)}</span><b>${esc(t.name)}</b>` +
+      `<a class="kpi tpl" href="#/template/${esc(t.id)}"><span>${esc(t.category)}</span><b>${esc(t.name)}</b>` +
       `<small class="muted">${esc(t.blurb)}</small></a>`,
   );
   return (
@@ -249,7 +250,7 @@ function templateField(ctx, field, { values, prepared }) {
   const select = (/** @type {string} */ attrs, /** @type {string[]} */ options) =>
     `<label>${esc(field.label)}<select name="${field.name}"${attrs}>${options.join('')}</select></label>`;
   const named = (/** @type {{ id: string, name: string }} */ x) =>
-    `<option value="${x.id}" ${x.id === value ? 'selected' : ''}>${esc(x.name)}</option>`;
+    `<option value="${esc(x.id)}" ${x.id === value ? 'selected' : ''}>${esc(x.name)}</option>`;
   if (field.type === 'party') {
     return select(' required', ['<option value="">Choose…</option>', ...data.stakeholders.map(named)]);
   }
@@ -314,8 +315,8 @@ function templateView(ctx, id) {
   return (
     `<div class="head"><h1>${esc(t.name)}</h1><span class="tag">${esc(t.category)}</span></div>\n  ` +
     `<p class="muted"><a href="#/templates">‹ All templates</a> · ${esc(t.blurb)}</p>\n  ${prep ? check() : ''}\n  ` +
-    `<section class="card"><form class="grid-form" data-form="tpl" data-id="${t.id}" ` +
-    `data-doc="${existing ? existing.id : ''}">${hidden}${fields.join('')}<button class="btn primary">` +
+    `<section class="card"><form class="grid-form" data-form="tpl" data-id="${esc(t.id)}" ` +
+    `data-doc="${existing ? esc(existing.id) : ''}">${hidden}${fields.join('')}<button class="btn primary">` +
     `${existing ? 'Save and open' : 'Create and open'}</button></form>\n  ` +
     `${data.stakeholders.length ? '' : addParty}</section>`
   );

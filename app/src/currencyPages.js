@@ -22,7 +22,7 @@ const rates = () => /** @type {Row[]} */ (data().fxRates || []);
 const others = () => CURRENCIES.filter((c) => c !== reportingCurrency(data()));
 const locked = () => /** @type {Row[]} */ (data().ledger).some((e) => e.fx || e.entry?.fx);
 const options = (/** @type {string[]} */ list) => list.map((c) => /** @type {[string, string]} */ ([c, c]));
-const figure = (/** @type {number} */ n) => n.toLocaleString('en-US', { maximumFractionDigits: 10 });
+const figure = (/** @type {number} */ n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 10 });
 
 function reportingCard() {
   const current = reportingCurrency(data());

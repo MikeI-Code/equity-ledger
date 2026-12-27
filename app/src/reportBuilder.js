@@ -119,7 +119,7 @@ export function moveColumn(columns, key, dir) {
 
 // ---- HTML renderers. They emit data-bld attributes only; main.js decides how to react. ----
 export function sourcePicker(def) {
-  return `<label>Data source<select data-bld="source">${SOURCES.map(s => `<option value="${s.id}" ${s.id === def.source ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
+  return `<label>Data source<select data-bld="source">${SOURCES.map(s => `<option value="${esc(s.id)}" ${s.id === def.source ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
   <label>As of<input type="date" data-bld="asOf" value="${esc(def.asOf || today())}"></label>`;
 }
 export function columnChecklist(def) {
@@ -148,7 +148,7 @@ export function previewTable(data, def, fmt) {
   const r = runCustom(data, def);
   if (!r.columns.length) return '<p class="muted">Pick at least one column.</p>';
   const cell = (k, v) => fmt ? fmt(k, v) : esc(v);
-  return `<h2>${r.total} row${r.total === 1 ? '' : 's'}${r.total > 50 ? ' (first 50 shown)' : ''}</h2>${r.rows.length ? `<table><thead><tr>${r.columns.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${r.rows.slice(0, 50).map(row => `<tr>${r.columns.map(([k]) => `<td class="${typeof row[k] === 'number' ? 'r' : ''}">${cell(k, row[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="muted">No rows match these filters.</p>'}`;
+  return `<h2>${esc(r.total)} row${r.total === 1 ? '' : 's'}${r.total > 50 ? ' (first 50 shown)' : ''}</h2>${r.rows.length ? `<table><thead><tr>${r.columns.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${r.rows.slice(0, 50).map(row => `<tr>${r.columns.map(([k]) => `<td class="${typeof row[k] === 'number' ? 'r' : ''}">${cell(k, row[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="muted">No rows match these filters.</p>'}`;
 }
 export function saveForm(def) {
   return `<form class="row" data-form="bld-save"><input name="name" required placeholder="Name for your report" aria-label="Report name" value="${esc(def.name || '')}"><button class="btn primary small">${def.id ? 'Save changes' : 'Save report'}</button></form>`;

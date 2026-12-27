@@ -99,7 +99,7 @@ function recorded(ctx) {
     const e = /** @type {any} */ (byId.get(a.id));
     const stored = e?.type === 'anti_dilution' ? e : null;
     const change = stored ? `${ctx.price(stored.priceBefore)} → ${ctx.price(stored.priceAfter)}` : 'corrected';
-    return `<li>${a.date}: ${ctx.clsName(a.classId)} conversion price ${change} · `
+    return `<li>${ctx.esc(a.date)}: ${ctx.clsName(a.classId)} conversion price ${change} · `
       + '<a href="#/ledger">history</a></li>';
   });
   return rows.length ? `<h3>Recorded adjustments</h3><ul>${rows.join('')}</ul>` : '';

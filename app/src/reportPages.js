@@ -70,13 +70,14 @@ function formatter(ctx) {
  */
 function reportCard(ctx, report, saved) {
   const remove = (/** @type {string} */ id) =>
-    `<button class="btn ghost small" data-act="rp-del" data-id="${id}">Remove</button>`;
+    `<button class="btn ghost small" data-act="rp-del" data-id="${ctx.esc(id)}">Remove</button>`;
   return (
     `<li><b>${ctx.esc(saved ? saved.name : report.name)}</b><span class="muted">` +
     `${ctx.esc(saved ? `Based on ${report.name}` : report.blurb)}</span><span class="row">` +
-    `<a class="btn small" href="#/report/${report.id}${saved ? '?custom=' + saved.id : ''}">Customise</a>` +
-    `<button class="btn small primary" data-act="rp-gen" data-id="${report.id}" ` +
-    `data-custom="${saved ? saved.id : ''}">Generate</button>${saved ? remove(saved.id) : ''}</span></li>`
+    `<a class="btn small" href="#/report/${ctx.esc(report.id)}` +
+    `${saved ? '?custom=' + ctx.esc(saved.id) : ''}">Customise</a>` +
+    `<button class="btn small primary" data-act="rp-gen" data-id="${ctx.esc(report.id)}" ` +
+    `data-custom="${saved ? ctx.esc(saved.id) : ''}">Generate</button>${saved ? remove(saved.id) : ''}</span></li>`
   );
 }
 
@@ -106,10 +107,11 @@ function savedReports(ctx, match) {
     .map(
       (/** @type {SavedReport} */ c) =>
         `<li><b>${ctx.esc(c.name)}</b><span class="muted">Custom report</span><span class="row">` +
-        `<a class="btn small" href="#/report-builder?custom=${c.id}">Edit</a>` +
-        `<button class="btn small primary" data-act="bld-csv-saved" data-id="${c.id}">Download (CSV)</button>` +
-        `<button class="btn small" data-act="bld-xlsx-saved" data-id="${c.id}">Excel</button>` +
-        `<button class="btn ghost small" data-act="rp-del" data-id="${c.id}">Remove</button></span></li>`,
+        `<a class="btn small" href="#/report-builder?custom=${ctx.esc(c.id)}">Edit</a>` +
+        `<button class="btn small primary" data-act="bld-csv-saved" ` +
+        `data-id="${ctx.esc(c.id)}">Download (CSV)</button>` +
+        `<button class="btn small" data-act="bld-xlsx-saved" data-id="${ctx.esc(c.id)}">Excel</button>` +
+        `<button class="btn ghost small" data-act="rp-del" data-id="${ctx.esc(c.id)}">Remove</button></span></li>`,
     );
   const basedItems = all
     .filter((c) => !isBuilderDef(c) && match(c.name))
@@ -187,10 +189,10 @@ function optionsCard(ctx, { report, options, result, saved }) {
   const id = report.id;
   const chosen = new Set(result.columns.map((/** @type {string[]} */ c) => c[0]));
   const date = (/** @type {string} */ label, /** @type {string} */ name, /** @type {string} */ value) =>
-    `<label>${label}<input name="${name}" type="date" value="${value}"></label>`;
+    `<label>${label}<input name="${name}" type="date" value="${esc(value)}"></label>`;
   const period = report.period ? date('From', 'from', options.from) + date('To', 'to', options.to) : '';
   const months = report.months
-    ? `<label>Months ahead<input name="months" type="number" min="1" max="36" value="${options.months}"></label>`
+    ? `<label>Months ahead<input name="months" type="number" min="1" max="36" value="${esc(options.months)}"></label>`
     : '';
   const columns = result.allColumns.map(
     (/** @type {string[]} */ [key, label]) =>
@@ -322,14 +324,15 @@ function onPrint(ctx, state, button) {
   const { columns, rows } = runReport(data, report, options);
   const format = formatter(ctx);
   const span = `${options.from || 'start'} to ${options.to || options.asOf}`;
-  const period = options.from || options.to ? ` · period ${span}` : '';
+  const period = options.from || options.to ? ` · period ${ctx.esc(span)}` : '';
   const heads = columns.map((/** @type {string[]} */ [, label]) => `<th>${esc(label)}</th>`);
   const lines = rows.map(
     (/** @type {Record<string, unknown>} */ row) =>
       `<tr>${columns.map((/** @type {string[]} */ [key]) => `<td>${format(key, row[key])}</td>`).join('')}</tr>`,
   );
   const body =
-    `<h1>${esc(report.name)}</h1><p class="sub">${esc(data.company.name)} · as of ${options.asOf}${period}</p>\n` +
+    `<h1>${esc(report.name)}</h1><p class="sub">${esc(data.company.name)} · ` +
+    `as of ${ctx.esc(options.asOf)}${period}</p>\n` +
     `    <table><tr>${heads.join('')}</tr>${lines.join('')}</table>`;
   ctx.showHtml(page(report.name, body), report.name);
 }

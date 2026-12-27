@@ -183,7 +183,7 @@ function cashOutForm(/** @type {PageContext} */ ctx, /** @type {Row} */ g) {
       + `<b>${ctx.money(built.entries[0].amount, 2)}</b>, recorded here and paid outside the app. Nothing is recorded `
       + 'yet.</p>' : '';
   return `<h2>Cash out vested units</h2><form class="stack" data-form="cash-out" data-id="${ctx.esc(g.id)}">
-    ${input(key, 'units', 'Vested units', { type: 'number', attrs: `min="1" max="${g.exercisable}"` })}
+    ${input(key, 'units', 'Vested units', { type: 'number', attrs: `min="1" max="${ctx.esc(g.exercisable)}"` })}
     ${input(key, 'pricePerUnit', 'Price per unit', { type: 'number', attrs: 'step="any" min="0"' })}
     ${input(key, 'date', 'Date', { type: 'date', value: ctx.ui.asOf })}${preview}
     <button class="btn"${g.exercisable > 0 ? '' : ' disabled'}>${preview ? 'Record' : 'Preview'} cash-out</button>
