@@ -116,9 +116,9 @@ const env = { DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), NODE_ENV: 't
   const error = console.error;
   console.error = () => {};
   const read = () => fetch(url).then((r) => r.arrayBuffer()).then(() => 'whole', () => 'broken');
-  same([await read(), await read()], ['broken', 'broken'],
-    'a download whose source stops is cut, and the server goes on');
+  const got = [await read(), await read()];
   console.error = error;
+  same(got, ['broken', 'broken'], 'a download whose source stops is cut, and the server goes on');
   server.close();
 }
 
@@ -128,6 +128,8 @@ const env = { DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), NODE_ENV: 't
   const accounts = new MemoryAccountStore();
   const signing = new MemorySigningStore();
   const now = Date.now();
+  const companies = /** @type {any} */ (accounts.d.companies);
+  for (const id of ['coA', 'coB']) companies[id] = { id, name: id, createdAt: 1 };
   /** @type {string[]} */
   const calls = [];
   const real = globalThis.fetch;
@@ -135,7 +137,8 @@ const env = { DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), NODE_ENV: 't
     calls.push(String(u));
     return Response.json({ url: 'https://sign.test/embed/x' });
   };
-  const e = { ...env, PORTAL_URL: 'https://portal.test', SIGNUDOC_URL: 'https://sign.test', SIGNUDOC_API_KEY: 'k' };
+  const e = { ...env, PORTAL_URL: 'https://portal.test', APP_ORIGIN: 'https://portal.test',
+    SIGNUDOC_URL: 'https://sign.test', SIGNUDOC_API_KEY: 'k' };
   await recordCreated(signing,
     { id: 'env_1', status: 'sent', signers: [{ id: 's1', email: 'ada@a.test', status: 'pending' }] },
     { companyId: 'coA', docRef: 'grant:g1', createdBy: 'u', now });
@@ -170,10 +173,11 @@ const env = { DATA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), NODE_ENV: 't
   const error = console.error;
   console.error = () => {};
   const [ada, zed] = [await signIn('coA', 'ada'), await signIn('coB', 'zed')];
-  same([await ask(zed, '/embed-link', { signerId: 's1' }), await ask(zed, '/files/signed'), calls.length],
-    [403, 403, 0], "a page naming another company's envelope opens nothing");
-  same(await ask(ada, '/embed-link', { signerId: 's1' }), 200, 'its own signer still signs');
+  const other = [await ask(zed, '/embed-link', { signerId: 's1' }), await ask(zed, '/files/signed'), calls.length];
+  const own = await ask(ada, '/embed-link', { signerId: 's1' });
   console.error = error;
+  same(other, [403, 403, 0], "a page naming another company's envelope opens nothing");
+  same(own, 200, 'its own signer still signs');
   globalThis.fetch = real;
 }
 
