@@ -64,6 +64,13 @@ const str = (v, n) => (typeof v === 'string' ? v : v == null ? '' : String(v)).s
 const inject = (meta, scope) => ({ ...(meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {}), companyId: scope.companyId, ...(scope.docRef ? { docRef: scope.docRef } : {}) });
 const docRefOf = (req, url, meta) => str(req.headers.get('x-doc-ref') || url.searchParams.get('docRef') || (meta && typeof meta === 'object' ? meta.docRef : ''), 200).trim();
 
+// Every signer who gets an emailed link must also enter a one-time code SignuDoc emails them when they open it. It is set
+// here, whatever the request says, so no screen can leave it out. SignuDoc refuses it for signing on screen (embedded).
+export function requireEmailCodes(data) {
+  if (data?.send?.delivery === 'embedded' || !Array.isArray(data?.signers)) return data;
+  return { ...data, signers: data.signers.map(s => (s && typeof s === 'object' ? { ...s, requireEmailCode: true } : s)) };
+}
+
 // scope = {companyId, userId, ctx, url, now} in server mode (metadata is rewritten and a row is stored), else null.
 async function createEnvelope(req, env, scope = null) {
   const ct = req.headers.get('content-type') || '';
@@ -80,24 +87,20 @@ async function createEnvelope(req, env, scope = null) {
     return out;
   };
   if (ct.startsWith('application/json')) { // the browser already uploaded the PDF (see /uploads)
-    const raw = await readBody(req);
-    let out = raw;
-    if (scope) {
-      let b; try { b = JSON.parse(new TextDecoder().decode(raw)); } catch { return err(400, 'invalid_request', 'Invalid JSON.'); }
-      if (!b || typeof b !== 'object' || Array.isArray(b)) return err(400, 'invalid_request', 'Invalid JSON.');
-      scope.docRef = docRefOf(req, scope.url, b.metadata); out = JSON.stringify({ ...b, metadata: inject(b.metadata, scope) });
-    }
-    return done(await upstream(env, '/envelopes', { method: 'POST', headers: { ...h, 'content-type': 'application/json' }, body: out }));
+    let b; try { b = JSON.parse(new TextDecoder().decode(await readBody(req))); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return err(400, 'invalid_request', 'Invalid JSON.');
+    if (scope) { scope.docRef = docRefOf(req, scope.url, b.metadata); b = { ...b, metadata: inject(b.metadata, scope) }; }
+    return done(await upstream(env, '/envelopes', { method: 'POST', headers: { ...h, 'content-type': 'application/json' }, body: JSON.stringify(requireEmailCodes(b)) }));
   }
   const body = await readBody(req);
-  if (!scope && body.length <= SMALL_PDF_LIMIT) // multipart passthrough, byte for byte
-    return done(await upstream(env, '/envelopes', { method: 'POST', headers: { ...h, 'content-type': ct }, body }));
-  const form = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body }).formData();
+  let form; try { form = await new Request('http://x/', { method: 'POST', headers: { 'content-type': ct }, body }).formData(); } catch { return err(400, 'invalid_request', 'The form could not be read.'); }
   const file = form.get('file'); let data = {};
   try { data = JSON.parse(String(form.get('data') || '{}')); } catch { return err(400, 'invalid_request', 'Invalid "data" part.'); }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return err(400, 'invalid_request', 'Invalid "data" part.');
   if (!file || typeof file === 'string') return err(400, 'invalid_request', 'Missing "file" part.');
   if (scope) { scope.docRef = docRefOf(req, scope.url, data.metadata); data = { ...data, metadata: inject(data.metadata, scope) }; }
-  if (body.length <= SMALL_PDF_LIMIT) { // small: same multipart, with the metadata rewritten
+  data = requireEmailCodes(data);
+  if (body.length <= SMALL_PDF_LIMIT) { // small: same multipart, with the data part rewritten
     const out = new FormData();
     for (const [k, v] of form.entries()) if (k !== 'data') out.append(k, v);
     out.append('data', JSON.stringify(data));

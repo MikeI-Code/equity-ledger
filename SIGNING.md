@@ -301,6 +301,20 @@ instance are found by a 4 second re-check. A fresh page load should also list `G
 **Holder portal.** `portalSignedFile` (`app/api/_lib/portal.js` "Sign here" downloads) serves the stored copy when
 there is one, and only falls back to SignuDoc when there is not.
 
+## The emailed code
+
+Everyone who is emailed a signing link must also enter a one-time code before the document opens. When they open the link,
+SignuDoc offers to email a 6-digit code to the address the request was sent to; it works for 10 minutes. After the right
+code, that browser can open the link for 8 hours without another one. The certificate of completion then lists "one-time
+code sent by email" next to the signer.
+
+- The bridge sets this (`requireEmailCode`) on every signer of every emailed envelope, whatever the browser sent. There is
+  no setting to turn it off.
+- Signing on screen (`delivery: 'embedded'`, "Sign here") has no code: SignuDoc refuses it there, because the app decides
+  who signs. Envelopes sent before this was added keep working without one.
+- It shows that the person signing can read that mailbox at that moment, so a forwarded link alone is not enough. It does
+  not prove who the person is, and signers who share a mailbox can each read the other's code.
+
 ## 6. Local development
 
 ```sh
@@ -343,5 +357,5 @@ against a live SignuDoc install.
 
 Any PDF under **Documents > Uploaded documents** has **Send for signature**: add the signers, click the page where each
 one signs, dates or initials, then send. The boxes are placed in Equity Ledger and go to SignuDoc with the file (20 MB at
-most). **Email each signer a link** needs an email provider set up in SignuDoc, and signers need to be able to open
+most). **Email each signer a link** (with a one-time code, see "The emailed code") needs an email provider set up in SignuDoc, and signers need to be able to open
 SignuDoc's address. Signing on screen needs neither provider nor email.

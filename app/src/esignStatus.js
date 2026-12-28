@@ -92,7 +92,7 @@ export function installEsignStatus(app, c) {
     st.busy = 'test'; st.result = null; ctx.render();
     try {
       const { envelope, me } = await sendTest(delivery);
-      st.result = { ok: true, at: Date.now(), message: delivery === 'embedded' ? 'Test envelope created. The signing page opens next.' : `Test envelope sent to ${me.email}. It appears under Documents, Signatures, and its status updates when you sign it (that is the webhook working).` };
+      st.result = { ok: true, at: Date.now(), message: delivery === 'embedded' ? 'Test envelope created. The signing page opens next.' : `Test envelope sent to ${me.email}. Open its link and enter the one-time code that is emailed to you. It appears under Documents, Signatures, and its status updates when you sign it (that is the webhook working).` };
       st.busy = ''; ctx.render();
       if (delivery === 'embedded') {
         const { openEmbeddedDrawer } = await import('./signing.js');

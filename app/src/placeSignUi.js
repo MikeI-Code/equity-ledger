@@ -31,6 +31,7 @@ export async function openPlaceSign({ doc, bytes, people = [], send }) {
       <h3>3. Send</h3>
       <label>Title<input name="title" maxlength="200" value="${esc(doc.filename.replace(/\.pdf$/i, ''))}"></label>
       <label>How they sign<select name="delivery"><option value="email">Email each signer a link</option><option value="embedded">On this screen, with me</option></select></label>
+      <p class="muted">With an emailed link, each signer also gets a one-time code by email and must enter it before the document opens. Signing on this screen asks for no code.</p>
       <p class="error" role="alert" data-ps-error></p>
       <button class="btn primary">Send for signature</button>
     </form>

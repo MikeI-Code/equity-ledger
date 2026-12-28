@@ -63,6 +63,8 @@ const analyze = (e, o = {}) => SI.analyzeEnvelope({ signed: e.signedFile, certif
   assert(c.recognized && c.completed && c.kind === 'completion' && c.envelopeId === 'env_8f3kq2xw' && c.title === 'Northwind SAFE', 'certificate: the envelope id, title and completed status are read from the drawn text');
   assert(c.signedSha256 === sha(E1.signed) && c.completedAt === '2025-05-02T14:22:10.000Z', 'certificate: the signed document hash and completion time are read (UTC)');
   assert(c.signers.length === 2 && c.signers[0].name === 'Dana Founder' && c.signers[0].email === 'dana@example.test' && c.signers[0].ip === '203.0.113.7' && c.signers[0].signedAt === '2025-05-02T14:10:00.000Z' && c.signers[1].name === 'Northwind Seed Fund' && c.signers[1].ip === '198.51.100.4', 'certificate: signers with name, email, signing time and IP address');
+  const checked = SI.parseCertificateText(text.replaceAll('Signed from IP', 'Identified by: possession of the emailed signing link, one-time code sent by email\nSigned from IP'));
+  assert(checked.signers.length === 2 && JSON.stringify(checked) === JSON.stringify(c), 'certificate: signers who also entered an emailed code are read the same way');
   assert(!SI.parseCertificateText('Dear team, lunch is at noon.').recognized && !SI.parseCertificateText('').recognized, 'certificate: other text is not a certificate');
 }
 {

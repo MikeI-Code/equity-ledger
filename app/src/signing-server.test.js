@@ -8,7 +8,7 @@ import { MemorySigningStore } from '../api/_lib/signing/store.js';
 import * as svc from '../api/_lib/accounts/service.js';
 import { loadKeys, encryptBytes, decryptBytes } from '../api/_lib/accounts/datakey.js';
 import * as sg from '../api/_lib/signing/service.js';
-import { handleSign, portalSignedFile } from '../api/_lib/bridge.js';
+import { handleSign, portalSignedFile, SMALL_PDF_LIMIT } from '../api/_lib/bridge.js';
 import { signWebhook, _resetSeen } from '../api/_lib/webhook.js';
 
 let failed = 0;
@@ -35,6 +35,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.origin !== 'http://sign.test') throw new Error('unexpected network call to ' + u);
   if (up.down) throw new Error('connection refused');
   const J = (status, b) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+  if (method === 'POST' && u.pathname === '/api/v1/uploads' && up.slot) return J(200, { uploadId: 'slot1', url: 'http://sign.test/put' });
+  if (method === 'PUT' && u.pathname === '/put') return new Response(null, { status: 200 });
   if (method === 'POST' && u.pathname === '/api/v1/envelopes') {
     let data;
     if (init.body instanceof FormData) data = JSON.parse(String(init.body.get('data'))); else data = JSON.parse(typeof init.body === 'string' ? init.body : new TextDecoder().decode(init.body));
@@ -123,6 +125,41 @@ assert(r.status === 403, 'viewer cannot create');
 const before = up.calls.length;
 r = await call(vera, 'POST', '/uploads', { body: {}, headers: { 'x-company-id': co } });
 assert(r.status === 403 && up.calls.length === before, 'viewer cannot get an upload slot');
+
+// ================= the emailed code =================
+const two = [{ ref: 'a', name: 'Ann', email: 'ann@x.test' }, { ref: 'b', name: 'Bo', email: 'bo@x.test', requireEmailCode: false }];
+const codes = () => up.lastCreate.signers.map(s => s.requireEmailCode);
+const both = (v) => JSON.stringify(codes()) === JSON.stringify([v, v]);
+const emailed = { title: 'Code', signers: two, send: { expiresInDays: 7, permittedUseConfirmed: true } };
+const onScreen = { ...emailed, signers: two.map(({ requireEmailCode: _, ...s }) => s), send: { ...emailed.send, delivery: 'embedded' } };
+r = await create(alice, emailed);
+assert(r.status === 201 && both(true), 'code: every signer of an emailed envelope needs one, even when the request says no');
+assert(up.lastCreate.signers[1].email === 'bo@x.test' && up.lastCreate.send.expiresInDays === 7, 'code: the rest of the request is kept');
+await create(alice, { ...emailed, send: { ...emailed.send, delivery: 'email' } });
+assert(both(true), 'code: also when delivery is given as email');
+await call(alice, 'POST', '/envelopes', { body: { ...emailed, uploadId: 'up2' }, headers: { 'x-company-id': co } });
+assert(up.lastCreate.uploadId === 'up2' && both(true), 'code: required on the JSON (uploadId) path');
+await create(alice, onScreen);
+assert(!up.lastCreate.signers.some(s => 'requireEmailCode' in s), 'code: not asked for on screen, where SignuDoc refuses it');
+const big = () => { const f = multipart(emailed); f.set('file', new Blob([PDF, new Uint8Array(SMALL_PDF_LIMIT + 1)], { type: 'application/pdf' }), 'big.pdf'); return f; };
+r = await call(alice, 'POST', '/envelopes', { form: big(), headers: { 'x-company-id': co } });
+assert(r.status === 201 && !up.lastCreate.uploadId && both(true), 'code: required for a large PDF when the install takes it in the form');
+up.slot = true;
+r = await call(alice, 'POST', '/envelopes', { form: big(), headers: { 'x-company-id': co } });
+assert(r.status === 201 && up.lastCreate.uploadId === 'slot1' && both(true), 'code: required for a large PDF sent through an upload slot');
+up.slot = false;
+const plain = { ...env, SIGNING_AUTH: 'off' };
+r = await handleSign(new Request(ORIGIN + '/api/sign/envelopes', { method: 'POST', headers: { origin: ORIGIN }, body: multipart(emailed) }), plain);
+assert(r.status === 201 && both(true) && !up.lastCreate.metadata, 'code: required in browser-only mode (form), nothing else added');
+r = await handleSign(new Request(ORIGIN + '/api/sign/envelopes', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(emailed) }), plain);
+assert(r.status === 201 && both(true), 'code: required in browser-only mode (JSON)');
+for (const [name, headers, body] of [['JSON', { 'content-type': 'application/json' }, '{nope'], ['a JSON list', { 'content-type': 'application/json' }, '[]'], ['form', { 'content-type': 'multipart/form-data; boundary=x' }, 'nope']]) {
+  const n = up.calls.length;
+  r = await handleSign(new Request(ORIGIN + '/api/sign/envelopes', { method: 'POST', headers: { origin: ORIGIN, ...headers }, body }), plain);
+  assert(r.status === 400 && up.calls.length === n, `create: ${name} that cannot be read -> 400, nothing sent on`);
+}
+r = await create(alice, null);
+assert(r.status === 400, 'create: an empty data part -> 400');
 
 // ================= roles on the original routes =================
 r = await call(vera, 'POST', `/envelopes/${E1}/void`, { body: { reason: 'nope' } });

@@ -78,7 +78,7 @@ export function holderSnapshot(data, holderId, asOf = todayLocal()) {
     const open = OPEN.has(s.status);
     signatures.push({ envelopeId: s.envelopeId, title: s.title || s.docId || 'Document', status: s.status, delivery: s.delivery || 'email', sentOn: s.sentOn || '', completedOn: s.completedOn || '', signers });
     const me = signers.find(x => x.mine);
-    if (open && me.status !== 'signed' && me.status !== 'declined') tasks.push({ id: 'sign-' + s.envelopeId, kind: 'sign', date: s.sentOn || asOf, title: `Sign: ${s.title || s.docId}`, detail: s.delivery === 'embedded' ? 'Use the "Sign here" button on this page.' : 'Check your email for the signing link from the company.', envelopeId: s.envelopeId, signerId: me.id, embedded: s.delivery === 'embedded' });
+    if (open && me.status !== 'signed' && me.status !== 'declined') tasks.push({ id: 'sign-' + s.envelopeId, kind: 'sign', date: s.sentOn || asOf, title: `Sign: ${s.title || s.docId}`, detail: s.delivery === 'embedded' ? 'Use the "Sign here" button on this page.' : 'Check your email for the signing link from the company. When you open it, ask for the one-time code and enter it to see the document.', envelopeId: s.envelopeId, signerId: me.id, embedded: s.delivery === 'embedded' });
   }
 
   const documents = [
