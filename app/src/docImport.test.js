@@ -5,7 +5,8 @@
 // "nothing is applied without confirmation", the EIN masking helpers, and the encrypted document store.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { classifyDocument, extractFields, analyzeDocument, parseDate, LOW_CONFIDENCE, DOC_TYPES, TYPE_IDS, fieldLabel, fieldKind, EXPECTED_FIELDS } from './docTypes.js';
+import { classifyDocument, extractFields, analyzeDocument, signedElsewhere, parseDate, LOW_CONFIDENCE, DOC_TYPES, TYPE_IDS, fieldLabel, fieldKind, EXPECTED_FIELDS } from './docTypes.js';
+import { signedElsewhereHtml } from './docImportUi.js';
 import { proposeChanges, applyChanges as applyUnchecked, defaultSelection, NotConfirmedError, findHolder } from './docApply.js';
 import { checkSave } from './ledgerCheck.js';
 import { maskEin, maskValue, maskEinsInText, scrubEins, exportableData, isSensitiveField } from './docSensitive.js';
@@ -368,6 +369,7 @@ assert(TYPE_IDS.length === 25 && Object.keys(DOC_TYPES).every((t) => typeof DOC_
   eq([classifyDocument(mfn).type, v(extractFields('safe', mfn), 'safeKind')], ['safe', 'mfn'], 'the rendered YC MFN form is a SAFE of kind mfn');
 }
 // ======================================================================================== FAST advisor agreement (Skala + SignWell)
+let fastText = ''; // a complete one, for the server test further down
 {
   const ID = '00000000-aaaa-4bbb-8ccc-000000000001';
   const block = (who) => `Signatures COMPANY Signature {{signature: 1:y:::::40}} Date {{autofill_date_signed:1:y:::::20}} Company Example Test, Inc Name Alex Founder Title CEO Email alex@example.test Address 1 Sample Road, Springfield ${who} Signature {{signature: 2:y:::::40}} Date {{autofill_date_signed:2:y:::::20}} Name Robin Q. Adviser Email Robin@advice.test Address 2 Sample Road, Springfield [ Remainder of Page Intentionally Left Blank ] Mar 14, 2026 Mar 09, 2026 Document ID: ${ID}`;
@@ -398,6 +400,14 @@ ${ev('Mar 14, 2026', '18:38:03', 'Robin Q. Adviser first viewed document (robin@
   assert(analyzeDocument(FAST + AUDIT.replaceAll(ID, ID.replace(/1$/, '2'))).warnings.some((w) => /may belong to another document/.test(w)), "FAST: another document's audit report is noticed");
   assert(analyzeDocument(FAST.replace('Means 48,000', 'Means 84,000') + AUDIT).warnings.some((w) => /84,000/.test(w)), 'FAST: two different share counts are noticed');
   eq(['vestingMonths', 'vestingCliff'].map((n) => v(analyzeDocument(FAST.replace('Cliff: Yes: 3 months Vesting: Yes: 2-year monthly', 'Cliff: No Vesting: No') + AUDIT), n)), [0, 0], 'FAST: no cliff and no vesting are read as none');
+
+  // the signature state shown in Documents: read from the stored text, only when the report covers every party
+  const sig = (text, type = 'fast_agreement') => signedElsewhere({ type, text });
+  eq(sig(r.text), { service: 'SignWell', id: ID, signers: [{ name: 'Alex Founder', on: '2026-03-09' }, { name: 'Robin Q. Adviser', on: '2026-03-14' }] }, 'FAST: a stored agreement shows who signed on SignWell');
+  eq([sig(half.text), sig(none.text), sig(FAST + AUDIT.replaceAll(ID, ID.replace(/1$/, '2'))), sig(r.text, 'safe'), sig(''), signedElsewhere(null)], [null, null, null, null, null, null], 'FAST: one side unsigned, no report, another document\'s report, another type or no text is not shown as signed');
+  fastText = r.text;
+  const cell = signedElsewhereHtml({ service: 'SignWell', signers: [{ name: '<img src=x onerror=1>', on: '2026-03-09' }] });
+  assert(/Signed on SignWell/.test(cell) && !cell.includes('<img'), 'FAST: a name read from the file is escaped');
 
   // the proposal: a stakeholder and equity in waiting, never the ledger
   const co = () => { const d = emptyCompany('Example Test, Inc.'); d.classes = [{ id: 'cs', name: 'Common Stock', kind: 'common', authorized: 10000000, par: 0.0001 }]; return d; };
@@ -699,6 +709,11 @@ const rspaData = () => { const d = fresh(); return d; };
   assert(!raw.includes(MARK) && !raw.includes('00-0000001') && !raw.includes('cp575') && !raw.includes(Buffer.from(MARK).toString('base64').slice(0, 12)), 'store: neither the file nor the record (filename, text, EIN) is stored in clear');
   assert(!JSON.stringify(store.d.data).includes(MARK), 'store: the PDF bytes are not inside the company JSON');
   r = await V.call('GET', `/companies/${CO}/documents`); assert(r.status === 200 && r.body.documents.length === 1 && r.body.documents[0].filename === rec.filename && !('text' in r.body.documents[0]), 'store: a viewer lists the documents (without the extracted text)');
+  assert(r.body.documents[0].signedElsewhere === null, 'store: a document no other service signed says so');
+  await A.call('PUT', `/companies/${CO}/documents/${DOC}`, { record: { ...rec, type: 'fast_agreement', text: fastText, fields: {} } });
+  r = await V.call('GET', `/companies/${CO}/documents`);
+  eq(r.body.documents[0].signedElsewhere?.signers.map((x) => x.name), ['Alex Founder', 'Robin Q. Adviser'], 'store: the list says who signed a stored agreement, whenever it was filed');
+  await A.call('PUT', `/companies/${CO}/documents/${DOC}`, { record: rec });
   r = await V.call('GET', `/companies/${CO}/documents/${DOC}`); assert(r.status === 200 && r.body.document.text.includes('00-0000001') && r.body.document.snippets.ein === 'EIN 00-0000001', 'store: a viewer reads the record, with its text and snippets');
   r = await V.call('GET', `/companies/${CO}/documents/${DOC}/file`); assert(r.status === 200 && Buffer.compare(r.body, pdf) === 0 && r.headers.get('content-type') === 'application/pdf' && /attachment/.test(r.headers.get('content-disposition')) && r.headers.get('x-content-type-options') === 'nosniff', 'store: a viewer downloads the exact bytes, as an attachment');
   r = await M.call('GET', `/companies/${CO}/documents/${DOC}/file`); assert(r.status === 404, 'store: a non-member cannot download');

@@ -597,14 +597,16 @@ function extractFast(t) {
   const printed = block ? datesIn(block[0]) : [];
   const signed = [...report.matchAll(new RegExp(`(${DATE_SRC}) (\\d{2}:\\d{2}):\\d{2} UTC ([^()]{2,80}?) signed the document \\((\\S+?@\\S+?)\\)`, 'gi'))].map((m) => ({ m: m[0], on: parseDate(m[1]), at: m[2], name: m[3].trim(), email: m[4].toLowerCase() }));
   const id = report.match(/Document ID:\s*([0-9a-f-]{20,40})/i);
+  const otherId = !!id && [...body.matchAll(/Document ID:\s*([0-9a-f-]{20,40})/gi)].some((m) => m[1] !== id[1]);
   if (!report) c.warn("SignWell's audit report was not found in this file, so there is no record here of who signed and when.");
   else {
     if (id) c.add('signingId', id[1], id, 0.95);
     if (signed.length) c.add('signatures', signed.map((s) => `${s.name} (${s.email}) ${s.on} ${s.at} UTC`).join('; '), signed[signed.length - 1].m, 0.95);
     const missing = [co, adv].filter((p) => p && !signed.some((s) => s.email === p[3].toLowerCase())).map((p) => p[2].trim());
     if (missing.length) c.warn(`SignWell's audit report does not show a signature by ${missing.join(' or ')}.`);
-    if (id && [...body.matchAll(/Document ID:\s*([0-9a-f-]{20,40})/gi)].some((m) => m[1] !== id[1])) c.warn("The document ID on the pages is not the one in SignWell's audit report. The report may belong to another document.");
+    if (otherId) c.warn("The document ID on the pages is not the one in SignWell's audit report. The report may belong to another document.");
     const both = co && adv && !missing.length;
+    if (both && id && !otherId) c.signedElsewhere = { service: 'SignWell', id: id[1], signers: signed.map(({ name, on }) => ({ name, on })) };
     if (both) { const last = signed.reduce((a, s) => (s.on > a.on ? s : a)); c.add('date', last.on, last.m, 0.95); if (printed.length && [...printed].sort().pop() !== last.on) c.warn(`The later date printed by the signatures is ${[...printed].sort().pop()}, but SignWell's audit report shows the last signature on ${last.on}.`); }
   }
   if (!c.fields.date) {
@@ -806,6 +808,18 @@ export function extractFields(type, text) {
   // snippets are substrings of the normalized text with its whitespace collapsed
   const { fields, warnings } = ex(normalizeOcrText(text).replace(/\s+/g, ' '));
   return { fields, warnings };
+}
+
+/**
+ * Who signed a stored document with another signing service, read again from its text, so a document filed before this
+ * existed is covered too and a field edited by hand does not count. Only a report that shows every party's signature and
+ * carries the document's own ID is used. It is what the report says; the signatures themselves are not checked.
+ * @param {{ type?: string, text?: string }} rec a stored document's record
+ * @returns {{ service: string, id: string, signers: { name: string, on: string }[] } | null} null when it is not shown
+ */
+export function signedElsewhere(rec) {
+  if (rec?.type !== 'fast_agreement' || !rec.text) return null;
+  return extractFast(normalizeOcrText(rec.text).replace(/\s+/g, ' ')).signedElsewhere || null;
 }
 
 // ---------------------------------------------------------------------------------------------- labels for the review table

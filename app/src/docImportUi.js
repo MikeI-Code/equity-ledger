@@ -12,7 +12,7 @@
 import { conflictsFromProposal, resolutionList } from './conflicts.js';
 import { conflictViewerHtml, chooseConflict, confirmUnresolved, refocus } from './conflictsUi.js';
 import { openDrawer, closeOverlays, toast, confirmDialog } from './ui.js';
-import { analyzeDocument, DOC_TYPES, TYPE_IDS, LOW_CONFIDENCE, fieldLabel, fieldKind, EXPECTED_FIELDS } from './docTypes.js';
+import { analyzeDocument, signedElsewhere, DOC_TYPES, TYPE_IDS, LOW_CONFIDENCE, fieldLabel, fieldKind, EXPECTED_FIELDS } from './docTypes.js';
 import { proposeChanges, applyChanges, defaultSelection } from './docApply.js';
 import { maskValue, maskEinsInText, isSensitiveField } from './docSensitive.js';
 import { sha256Hex, newDocId, MAX_FILE_BYTES, saveBlob } from './docStore.js';
@@ -229,17 +229,24 @@ export function openDocImport(ctx, { file = null, fallbackType = null } = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------- what a stored document holds
+/**
+ * The signature cell for a document signed with another service.
+ * @param {{ service: string, signers: { name: string, on: string }[] }} s who signed, from signedElsewhere
+ * @returns {string} markup
+ */
+export const signedElsewhereHtml = (s) => `<span class="tag signed">Signed on ${esc(s.service)}</span><br><span class="muted">${s.signers.map((x) => `${esc(x.name)}, ${esc(x.on)}`).join('<br>')}</span>`;
 export async function openDocDetails(ctx, doc) {
   const layer = openDrawer({ title: doc.filename, wide: true, html: '<p class="muted" role="status">Loading…</p>' });
   const body = layer.querySelector('.overlay-body'); const revealed = new Set();
   let rec;
   try { rec = await ctx.store.get(doc.id); } catch (e) { body.innerHTML = `<p class="error" role="alert">${esc(e?.message || 'Could not open this document.')}</p>`; return layer; }
   const fv = {}; for (const [n, v] of Object.entries(rec.fields || {})) fv[n] = { value: v, snippet: (rec.snippets || {})[n] || '', confidence: 1, found: true, edited: !(rec.snippets || {})[n] };
-  const order = Object.keys(fv);
+  const order = Object.keys(fv), signed = signedElsewhere(rec);
   const paint = () => {
     body.innerHTML = `<p class="muted">${esc(rec.typeLabel || DOC_TYPES[rec.type] || 'Document')} · uploaded ${esc(when(rec.uploadedAt))} by ${esc(rec.uploadedBy || 'unknown')} · ${size(rec.size || 0)}</p>
       <p class="muted">SHA-256 <code>${esc(rec.sha256 || '')}</code></p>
       <div class="row"><button type="button" class="btn" data-dd-download>Download the original</button>${ctx.canWrite ? '<button type="button" class="btn danger ghost" data-dd-delete>Delete</button>' : ''}</div>
+      ${signed ? `<section class="card"><h2>Signatures</h2><p>${signedElsewhereHtml(signed)}</p><p class="muted">Read from ${esc(signed.service)}'s report inside the file. Equity Ledger does not check the signatures themselves.</p></section>` : ''}
       <section class="card"><h2>What was applied</h2>${(rec.applied || []).length ? `<ul class="docimp-items">${rec.applied.map((a) => `<li><b>${esc(a.label)}</b>${a.detail ? ` <span class="muted">${esc(maskEinsInText(a.detail))}</span>` : ''}</li>`).join('')}</ul>` : '<p class="muted">Nothing was applied: the document is filed with its fields and text only.</p>'}</section>
       <section class="card"><h2>Fields and where they were found</h2>${fieldTable(fv, order, revealed, true)}</section>
       <section class="card"><details><summary>The extracted text</summary><pre class="docimp-text">${esc(revealed.has('*') ? rec.text || '' : maskEinsInText(rec.text || ''))}</pre></details></section>`;

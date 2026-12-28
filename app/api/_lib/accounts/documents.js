@@ -10,6 +10,7 @@ import { newId } from '../portal/crypto.js';
 import { encryptBytes, decryptBytes } from './datakey.js';
 import { AccountError, requireRole, validId } from './service.js';
 import { requireView } from './accessCheck.js';
+import { signedElsewhere } from '../../../src/docTypes.js';
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_RECORD_BYTES = 3 * 1024 * 1024;
@@ -70,8 +71,8 @@ export async function putDocumentRecord(store, keys, auth, companyId, docId, rec
 }
 
 const readRecord = (keys, companyId, row) => JSON.parse(decryptBytes(keys, companyId, row.rec, recScope(row.id)).toString('utf8'));
-// the list view: every record minus the long text and snippets
-const summary = (rec, row) => ({ id: row.id, filename: rec.filename, type: rec.type, typeLabel: rec.typeLabel, size: row.size, mime: row.mime, uploadedAt: rec.uploadedAt, uploadedBy: rec.uploadedBy, sha256: rec.sha256, applied: rec.applied || [], status: rec.status || 'filed', formation: rec.formation ? { importId: rec.formation.importId, path: rec.formation.path || '' } : null });
+// the list view: every record minus the long text and snippets, plus who signed it with another service (read from the text)
+const summary = (rec, row) => ({ id: row.id, filename: rec.filename, type: rec.type, typeLabel: rec.typeLabel, size: row.size, mime: row.mime, uploadedAt: rec.uploadedAt, uploadedBy: rec.uploadedBy, sha256: rec.sha256, applied: rec.applied || [], signedElsewhere: signedElsewhere(rec), status: rec.status || 'filed', formation: rec.formation ? { importId: rec.formation.importId, path: rec.formation.path || '' } : null });
 
 export async function listDocuments(store, keys, auth, companyId) {
   await requireView(store, keys, auth.user.id, companyId, 'documents');

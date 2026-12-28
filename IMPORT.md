@@ -129,7 +129,9 @@ A FAST (Founder Advisor Standard Template) made and signed on Skala is one PDF: 
 agreement, and SignWell's audit report as the last page. The effective date is the later signature in that report; it is
 left empty unless the report shows both sides signed. An advisor is matched by name or email address. Importing the same
 agreement again adds nothing. The audit report is read as text: the import does not prove that the PDF or its signatures
-are genuine, and SignWell's PDFs carry no digital seal to check. If the file holds a signed stock purchase agreement, a
+are genuine, and a digital seal in the PDF is not checked. Documents shows such a file as "Signed on SignWell" with the
+names and dates, and does not offer to send it for signature again, when the report shows every party's signature and
+carries the agreement's own document ID. This is read from the stored text, so files imported earlier are covered. If the file holds a signed stock purchase agreement, a
 note asks you to settle with counsel whether the shares were already sold.
 
 ## Where the files are kept
