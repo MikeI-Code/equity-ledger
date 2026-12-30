@@ -66,6 +66,10 @@ assert(acts(env({ status: 'completed' }), { canWrite: true }) === 'status,downlo
 assert(acts(env({ status: 'voided' }), { canWrite: true }) === 'status' && acts(null, {}) === '', 'actions: nothing more for voided or no envelope');
 assert(h.embedSigners(env()).map(s => s.id).join() === 'a', 'embedSigners: only the signer whose turn it is');
 
+// ---- sending an uploaded file ----
+assert([null, ...['declined', 'voided', 'expired', 'draft'].map(status => env({ status }))].every(h.canSendUpload), 'upload: can be sent, or sent again after it was declined, voided or expired');
+assert(!h.canSendUpload(env()) && !h.canSendUpload(env({ status: 'completed' })), 'upload: not while it is out, and not once everyone has signed');
+
 // ---- postMessage ----
 const frame = {}; const ORIGIN = 'https://sign.example.com';
 const msg = (o) => ({ origin: ORIGIN, source: frame, data: { type: 'signudoc:signed' }, ...o });

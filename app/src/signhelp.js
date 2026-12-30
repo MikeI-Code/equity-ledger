@@ -73,6 +73,8 @@ export const forDocRef = (envs, ref) => sortNewest(envs.filter(e => e.docRef ===
 
 // An envelope that is out and waiting on someone.
 export const isOpen = (e) => !!e && !isFinal(e) && e.status !== 'draft';
+// May an uploaded file be sent for signature? The file never changes, so once everyone has signed there is nothing left to send.
+export const canSendUpload = (e) => !isOpen(e) && e?.status !== 'completed';
 // Board consent effective when its envelope completes. Display only: the ledger's own approval tally is unchanged.
 export const consentEffective = (envs) => { const done = sortNewest(envs || []).find(e => e.status === 'completed'); return done ? { effective: true, on: done.completedAt || done.updatedAt, envelope: done } : { effective: false }; };
 

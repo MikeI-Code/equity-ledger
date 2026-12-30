@@ -9,7 +9,7 @@ import { TEMPLATES, renderTemplate } from './templates.js';
 import { electionDoc, electionDiffers, electionSteps } from './election83b.js';
 import { envelopeRequest, applySignuDoc, idempotencyKey } from './esign.js';
 import { sendForSignature, sendUploadedPdf, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText, fetchSignedBytes } from './signing.js';
-import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, signerLabel, isOpen } from './signhelp.js';
+import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, signerLabel, canSendUpload } from './signhelp.js';
 import { envelopes as serverEnvelopes, syncInfo, onSignChange, ensureSync, stopSync, requestRefresh, patchEnvelope, signConfig, cachedConfig } from './signsync.js';
 import { REPORTS } from './reports.js';
 import { toOCF } from './ocf.js';
@@ -2505,7 +2505,7 @@ function uploadsSection() {
   const body = uploads.error ? `<p class="error" role="alert">${esc(uploads.error)}</p>`
     : list === null ? '<p class="muted">Loading…</p>'
     : !list.length ? '<p class="muted">Nothing uploaded yet. Choose Import a document to read an EIN letter, a certificate of incorporation, a consent, a purchase agreement, an 83(b) election or a SAFE.</p>'
-    : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td>${uploadSigCell(d)}</td><td>${d.mime === 'application/pdf' && storeCanWrite() && !isOpen(sigFor('upload', d.id)) && !d.signedElsewhere ? `<button class="btn small primary" data-docimp="sign" data-id="${esc(d.id)}">Send for signature</button> ` : ''}<button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button>${sigMenu('upload', d.id) ? ' ' + rowMenu(d.filename, sigMenu('upload', d.id)) : ''}</td></tr>`).join('')}</tbody></table>`;
+    : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td>${uploadSigCell(d)}</td><td>${d.mime === 'application/pdf' && storeCanWrite() && !sigLoading() && canSendUpload(sigFor('upload', d.id)) && !d.signedElsewhere ? `<button class="btn small primary" data-docimp="sign" data-id="${esc(d.id)}">Send for signature</button> ` : ''}<button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button>${sigMenu('upload', d.id) ? ' ' + rowMenu(d.filename, sigMenu('upload', d.id)) : ''}</td></tr>`).join('')}</tbody></table>`;
   return `<section class="card scroll"><div class="row between"><h2>Uploaded documents</h2>${storeCanWrite() ? '<span><button class="btn small" data-docimp="formation">Import a formation record</button> <button class="btn small primary" data-docimp="import">Import a document</button></span>' : ''}</div>
     <p class="muted">The original is kept with the company, encrypted. Fields are read from it and nothing changes until you review and confirm.</p>${body}</section>
   ${signedImportsSection({ canWrite: storeCanWrite() }, uploads.signed, uploads.signedError)}`;
@@ -2519,6 +2519,7 @@ app.addEventListener('click', async (ev) => {
   if (what === 'formation') { startFormationImport(); return; }
   const doc = (uploads.list || []).find(x => x.id === b.dataset.id);
   if (what === 'sign' && doc) {
+    if (!canSendUpload(sigFor('upload', doc.id))) { toast('This document is already signed or out for signature.', 'info'); render(); return; }
     try {
       const { openPlaceSign } = await import('./placeSignUi.js');
       const file = await docCtx().store.file(doc.id);
