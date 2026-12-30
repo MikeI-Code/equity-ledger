@@ -54,6 +54,12 @@ const row = (r) => r && {
 const COLS = `e.envelope_id, e.company_id, e.doc_ref, e.title, e.status, e.signers, e.created_by, e.created_at, e.updated_at, e.completed_at, e.last_event_at,
   ARRAY(SELECT kind FROM sign_files f WHERE f.envelope_id = e.envelope_id ORDER BY kind) AS files`;
 const params = (r) => [r.envelopeId, r.companyId, r.docRef ?? null, r.title ?? null, r.status, JSON.stringify(r.signers || []), r.createdBy ?? null, ts(r.createdAt), ts(r.updatedAt), ts(r.completedAt), ts(r.lastEventAt)];
+const INSERT = `INSERT INTO sign_envelopes (envelope_id, company_id, doc_ref, title, status, signers, created_by, created_at, updated_at, completed_at, last_event_at)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (envelope_id) DO NOTHING`;
+// Postgres refuses a value the statement never uses, so this one has its own list. created_at never changes.
+const UPDATE = `UPDATE sign_envelopes SET doc_ref=$3, title=$4, status=$5, signers=$6, created_by=$7, updated_at=$8, completed_at=$9, last_event_at=$10
+  WHERE envelope_id=$1 AND company_id=$2`;
+const updateParams = (r) => { const p = params(r); p.splice(7, 1); return p; };
 
 export class PgSigningStore {
   constructor(pool) { this.pool = pool; }
@@ -63,17 +69,17 @@ export class PgSigningStore {
   q(sql, args) { return this.pool.query(sql, args); }
   async getEnvelope(id) { return row((await this.q(`SELECT ${COLS} FROM sign_envelopes e WHERE e.envelope_id=$1`, [id])).rows[0]); }
   async insertEnvelope(r) {
-    const x = await this.q(`INSERT INTO sign_envelopes (envelope_id, company_id, doc_ref, title, status, signers, created_by, created_at, updated_at, completed_at, last_event_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (envelope_id) DO NOTHING`, params(r));
-    return x.rowCount === 1;
+    return (await this.q(INSERT, params(r))).rowCount === 1;
   }
   async mutate(id, fn) {
     const c = await this.pool.connect();
     try {
       await c.query('BEGIN');
-      const cur = row((await c.query(`SELECT ${COLS} FROM sign_envelopes e WHERE e.envelope_id=$1 FOR UPDATE OF e`, [id])).rows[0]);
-      const next = fn(cur);
-      if (next) await c.query(`UPDATE sign_envelopes SET doc_ref=$3, title=$4, status=$5, signers=$6, updated_at=$9, completed_at=$10, last_event_at=$11 WHERE envelope_id=$1 AND company_id=$2`, params(next));
+      const read = async () => row((await c.query(`SELECT ${COLS} FROM sign_envelopes e WHERE e.envelope_id=$1 FOR UPDATE OF e`, [id])).rows[0]);
+      let cur = await read(), next = fn(cur);
+      // No row to lock yet: if another request adds it first, start again from that one.
+      if (next && !cur && !(await c.query(INSERT, params(next))).rowCount) { cur = await read(); next = fn(cur); }
+      if (next && cur) await c.query(UPDATE, updateParams(next));
       await c.query('COMMIT');
     } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
     return this.getEnvelope(id);

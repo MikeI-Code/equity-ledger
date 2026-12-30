@@ -64,6 +64,7 @@ export async function recordCreated(store, env, { companyId, docRef, createdBy, 
 // Upsert from a webhook event or an upstream read. Only rows that already exist (made by us) are updated, unless
 // `adopt` = {companyId, docRef} says the event proves the company (metadata.companyId verified by the caller).
 // Idempotent: replaying the same event changes nothing, including updatedAt.
+/** @param {any} store @param {any} env @param {{ now?: number, eventAt?: number | null, adopt?: { companyId: string, docRef?: string | null } | null }} [opts] */
 export async function applyEnvelope(store, env, { now = Date.now(), eventAt = null, adopt = null } = {}) {
   if (!env || !env.id) return null;
   let changed = false;

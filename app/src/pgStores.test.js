@@ -11,6 +11,8 @@ import { loadKeys } from '../api/_lib/accounts/datakey.js';
 import { accountOwner, holderOwner, isSealed, openSecret } from '../api/_lib/twoStepSecret.js';
 import { convertSecrets } from '../server/two-step-secrets.mjs';
 import { noticeStore } from '../api/_lib/notices/store.js';
+import { MemorySigningStore, PgSigningStore } from '../api/_lib/signing/store.js';
+import { applyEnvelope, recordCreated } from '../api/_lib/signing/service.js';
 
 const assert = asserter();
 const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => (
@@ -162,6 +164,34 @@ async function accountSuite(accounts, /** @type {string} */ on) {
     && await notices.get('co1', 'settings', 'company') === null, `${on}: deleting the company deletes its records`);
 }
 
+/** Signing status, as SignuDoc's events change it. @param {any} signing a signing store */
+async function signingSuite(signing, /** @type {string} */ on) {
+  const at = Date.parse('2026-12-23T00:00:00Z');
+  const env = (/** @type {string} */ id, /** @type {string} */ status, /** @type {string} */ signer) => ({
+    id, status, title: 'Consent', createdAt: new Date(at).toISOString(),
+    completedAt: status === 'completed' ? new Date(at + 5).toISOString() : null,
+    signers: [{ id: 's1', name: 'Ada Example', email: 'ada@example.test', status: signer }],
+  });
+  const adopt = { companyId: 'co2', docRef: 'upload:d1' };
+  await recordCreated(signing, env('e1', 'sent', 'pending'), { ...adopt, createdBy: 'u2', now: at });
+  await applyEnvelope(signing, env('e1', 'completed', 'signed'), { now: at + 5, eventAt: at + 5, adopt });
+  await applyEnvelope(signing, env('e1', 'sent', 'notified'), { now: at + 6, eventAt: at + 1, adopt });
+  const done = await signing.getEnvelope('e1');
+  assert(done.status === 'completed' && done.signers[0].status === 'signed' && done.completedAt === at + 5
+    && done.createdBy === 'u2' && done.createdAt === at, `${on}: a signed document is recorded, and stays signed`);
+
+  await applyEnvelope(signing, env('e2', 'sent', 'notified'), { now: at, eventAt: at, adopt });
+  assert((await signing.getEnvelope('e2'))?.companyId === 'co2', `${on}: an event that comes first makes the record`);
+  await recordCreated(signing, env('e2', 'sent', 'pending'), { ...adopt, createdBy: 'u2', now: at + 1 });
+  assert((await signing.getEnvelope('e2'))?.createdBy === 'u2', `${on}: and who sent it is added after`);
+
+  await Promise.all([['sent', 'notified'], ['completed', 'signed'], ['sent', 'notified']].map(([status, signer]) => (
+    applyEnvelope(signing, env('e3', status, signer), { now: at, eventAt: at, adopt }))));
+  assert((await signing.getEnvelope('e3'))?.status === 'completed', `${on}: events at once keep the furthest status`);
+  assert(await applyEnvelope(signing, env('e4', 'sent', 'notified')) == null
+    && !(await signing.getEnvelope('e4')), `${on}: an event for an unknown company makes nothing`);
+}
+
 /** The command that encrypts older two-step secrets, and its way back. */
 async function secretSuite(/** @type {any} */ accounts, /** @type {any} */ portal) {
   const keys = loadKeys({ DATA_ENCRYPTION_KEY: 'ab'.repeat(32) });
@@ -188,6 +218,7 @@ async function secretSuite(/** @type {any} */ accounts, /** @type {any} */ porta
 
 await portalSuite(new MemoryStore(), 'memory');
 await accountSuite(new MemoryAccountStore(), 'memory');
+await signingSuite(new MemorySigningStore(), 'memory');
 
 const url = process.env.PG_TEST_DB;
 if (url) {
@@ -203,6 +234,14 @@ if (url) {
   await portalSuite(portal, 'postgres');
   await accountSuite(accounts, 'postgres');
   await secretSuite(accounts, portal);
+  const at = Date.now();
+  await accounts.insertUser({ id: 'u2', email: 'dee@example.test', name: 'Dee Example' });
+  await accounts.insertCompany({ id: 'co2', name: 'Signing Test Inc.', createdBy: 'u2', createdAt: at },
+    { userId: 'u2', companyId: 'co2', role: 'owner', createdAt: at },
+    { companyId: 'co2', version: 1, ...box(), updatedAt: at, updatedBy: 'u2' });
+  const signing = await PgSigningStore.connect(url, env);
+  await signingSuite(signing, 'postgres');
+  await signing.pool.end();
   await accounts.pool.end();
   await portal.pool.end();
 } else console.log('--- postgres not run (set PG_TEST_DB)');
