@@ -3,6 +3,8 @@
 //   RESEND_API_KEY      the bearer key SignuDoc must send
 //   EDGE_EMAIL_FROM     the one address mail goes out from; only the requested display name is kept
 //   SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY
+//   EDGE_SEAL_HELP_URL  optional: the https page that publishes the seal's certificate; finished documents then arrive
+//                       with the steps for checking the seal in Adobe Acrobat
 // Answers POST /emails, POST /emails/batch and the /domains calls SignuDoc uses to decide whether email is ready.
 // Every message is built here as MIME, so nothing a caller sends can add a header. Nothing logs an address or content.
 // A repeated Idempotency-Key is not sent twice for 24 hours. That memory is held in the process: a restart forgets it,
@@ -91,6 +93,24 @@ const untracked = (html) => html.replace(/<a(?=\s)(?![^>]*\sses:no-track)/gi, '<
 // SignuDoc builds the sender's "review the envelope" link from the public address, which only serves signers. Those links
 // go to the private address instead; signing and download links are left alone.
 const adminLinks = ({ publicUrl, internalUrl } = {}) => (text) => publicUrl && internalUrl ? text.replaceAll(`${publicUrl}/envelopes/`, `${internalUrl}/envelopes/`) : text;
+// The email that brings a finished document (SignuDoc tags it completion_notification) also says how to check the seal in
+// Adobe Acrobat or Foxit. The certificate is inside the PDF, so there is no file to send. The sender's own notice has the same tag
+// but only links to the envelope, so it is left alone.
+const SEAL_INTRO = 'Optional: check the seal in Adobe Acrobat or Foxit PDF Reader on a computer';
+const SEAL_WHY = 'The PDF carries a digital seal that shows where it came from and whether it has changed since. Your PDF reader may say the signer\'s identity is unknown until you trust the seal\'s certificate once:';
+const SEAL_STEPS = ['Open the signed PDF in Acrobat or Acrobat Reader, click the signature (or open the Signature Panel) and choose Signature Properties.', 'Click Show Signer\'s Certificate. On the Details tab, compare the SHA-256 digest with the one published at the address below. Stop if they differ.',
+  'If they match, open the Trust tab, click Add to Trusted Certificates and click OK.', 'Close the PDF and open it again. The Signature Panel should show the signature as valid and the document as unchanged.'];
+const SEAL_FOXIT = 'In Foxit PDF Reader, right-click the signature, choose Signature Properties, then Show Certificate. Compare the SHA-256 in the same way before you trust the certificate on the Trust tab. Menu names vary a little between versions.';
+const SEAL_NOTE = 'The seal is not each signer\'s own certificate. Who signed, and when, is in the certificate that comes with the document.';
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`).replaceAll('&#38;', '&amp;');
+function sealHelp(m, { sealHelpUrl: url } = {}) {
+  const finished = Array.isArray(m.tags) && m.tags.some((t) => t?.name === 'category' && t.value === 'completion_notification');
+  if (!url || !finished || `${m.text} ${m.html}`.includes('/envelopes/')) return { text: '', html: '' };
+  return {
+    text: `\n\n${SEAL_INTRO}\n\n${SEAL_WHY}\n${SEAL_STEPS.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\n${SEAL_FOXIT}\n\nPublished SHA-256: ${url}\n\n${SEAL_NOTE}\n`,
+    html: `<p><strong>${SEAL_INTRO}</strong></p><p>${escapeHtml(SEAL_WHY)}</p><ol>${SEAL_STEPS.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol><p>${escapeHtml(SEAL_FOXIT)}</p><p>Published SHA-256: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p><p>${escapeHtml(SEAL_NOTE)}</p>`,
+  };
+}
 // One message of the Resend API -> {to, cc, bcc, mime}
 export function buildMessage(m, from, sites) {
   const relink = adminLinks(sites);
@@ -99,9 +119,9 @@ export function buildMessage(m, from, sites) {
   const to = list(m.to), cc = list(m.cc), bcc = list(m.bcc), replyTo = list(m.reply_to);
   if (!to.length || to.length + cc.length + bcc.length > 50) throw invalid('Give between 1 and 50 recipients.');
   if (typeof m.subject !== 'string' || !m.subject.trim()) throw invalid('A subject is required.');
-  const alt = [];
-  if (typeof m.text === 'string' && m.text) alt.push(textPart('text/plain', relink(m.text)));
-  if (typeof m.html === 'string' && m.html) alt.push(textPart('text/html', untracked(relink(m.html))));
+  const alt = [], help = sealHelp(m, sites);
+  if (typeof m.text === 'string' && m.text) alt.push(textPart('text/plain', relink(m.text) + help.text));
+  if (typeof m.html === 'string' && m.html) alt.push(textPart('text/html', untracked(relink(m.html) + help.html)));
   if (!alt.length) throw invalid('A text or html body is required.');
   if (m.attachments != null && !Array.isArray(m.attachments)) throw invalid('Invalid attachments.');
   const files = (m.attachments || []).map(attachmentPart);
@@ -154,7 +174,9 @@ export function mailRelayConfig(env = process.env) {
   let from; try { from = parseAddress(c.from); } catch { from = null; }
   if (!from || from.name) throw new Error('EDGE_EMAIL_FROM must be a bare email address.');
   const site = (v) => { try { return new URL(v).origin; } catch { return null; } };
-  return { ...c, from: from.address, publicUrl: site(env.PUBLIC_SIGN_URL), internalUrl: site(env.EDGE_INTERNAL_URL) };
+  const page = site(env.EDGE_SEAL_HELP_URL) && new URL(env.EDGE_SEAL_HELP_URL);
+  const sealHelpUrl = page && page.protocol === 'https:' ? page.href : null;
+  return { ...c, sealHelpUrl, from: from.address, publicUrl: site(env.PUBLIC_SIGN_URL), internalUrl: site(env.EDGE_INTERNAL_URL) };
 }
 
 export function createMailRelay(cfg, { fetch: f = fetch, now = Date.now, log = console.error } = {}) {

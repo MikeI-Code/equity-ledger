@@ -156,6 +156,9 @@ user allowed to send **raw** messages (`ses:SendEmail` and `ses:SendRawEmail`).
   `Idempotency-Key` is sent once for 24 hours, remembered in memory only (a restart forgets it; if SES never answers, a
   retry can send twice). Messages over 2 MB are handled one at a time. Addresses and content are not logged. Open and click tracking and Resend webhooks do not exist
   here, and bounces go to whatever SES is set up to do with them.
+- **Checking the seal:** set `EDGE_SEAL_HELP_URL` in `/etc/signudoc-edge.env` to an https page that publishes the seal
+  certificate's SHA-256 fingerprint, then restart `signudoc-edge`. The email that brings each signer the finished document then
+  ends with the steps for trusting the seal in Adobe Acrobat or Foxit. Unset (the default), or not an https address, adds nothing.
 - **A slow last signature:** SignuDoc answers the last signer's Finish only after sending every completion email. The
   service waits 10 minutes for that, but Cloudflare gives up sooner (about 100 seconds by default; not tested here). The
   signer then sees an error although the signature is recorded; reloading the page shows it.

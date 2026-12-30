@@ -262,6 +262,24 @@ assert((await startEdge({ PUBLIC_SIGN_URL: `https://${HOST}` }).catch((e) => e.m
   assert(/^From: "Equity Ledger"(\r\n)? <sign@example\.test>/.test(m), 'relay: a bare sender gets a name');
 }
 
+{ // the email that brings a signer the finished document explains how to check its seal in Adobe Acrobat
+  const sites = { publicUrl: 'https://sign.example.test', sealHelpUrl: 'https://keys.example.test/seal?a=1&b=2' };
+  const tag = (value) => [{ name: 'category', value }];
+  const done = { to: 'a@example.test', from: 'sign@example.test', subject: 's', text: 'Signed PDF: https://sign.example.test/api/download/y', html: '<p><a href="https://sign.example.test/api/download/y">d</a></p>', tags: tag('completion_notification') };
+  const bodies = (m, s = sites) => [...buildMessage(m, 'sign@example.test', s).mime.matchAll(/Content-Type: text\/(?:plain|html);[^]*?\r\n\r\n([A-Za-z0-9+/=\r\n]+)/g)].map((x) => Buffer.from(x[1], 'base64').toString());
+  const explained = (m, s) => bodies(m, s).filter((b) => b.includes('Adobe Acrobat')).length;
+  const [text, html] = bodies(done);
+  assert(text.startsWith(done.text) && text.includes(sites.sealHelpUrl) && text.includes('Show Signer\'s Certificate'), 'seal help: the steps follow the plain text');
+  assert(html.includes('<a ses:no-track href="https://keys.example.test/seal?a=1&amp;b=2">') && html.includes('<ol>') && [text, html].every((b) => b.includes('Foxit')), 'seal help: the steps follow the html, with the link escaped and untracked');
+  assert(explained({ ...done, attachments: [{ filename: 'a.pdf', content: 'aGk=' }] }) === 2, 'seal help: also when the document is attached');
+  const own = 'https://sign.example.test/envelopes/1';
+  assert(explained({ ...done, text: own, html: `<a href="${own}">o</a>` }) === 0, 'seal help: not in the sender\'s notice, which brings no document');
+  assert(['signing_invitation', 'signing_code', 'download_links'].every((k) => explained({ ...done, tags: tag(k) }) === 0) && [undefined, null, 'x', [null]].every((tags) => explained({ ...done, tags }) === 0), 'seal help: in no other email');
+  assert(bodies(done, { publicUrl: sites.publicUrl }).join() === [done.text, done.html.replace('<a ', '<a ses:no-track ')].join(), 'seal help: nothing is added without the setting');
+  const help = (EDGE_SEAL_HELP_URL) => mailRelayConfig({ ...ENV, EDGE_SEAL_HELP_URL }).sealHelpUrl;
+  assert(help('https://keys.example.test/seal') === 'https://keys.example.test/seal' && [undefined, '', 'nonsense', 'http://keys.example.test/', 'javascript:alert(1)'].every((v) => help(v) === null), 'seal help: only an https address counts, and a bad one never stops the service');
+}
+
 { // the sender's envelope link opens on the private address; a signer's links stay public
   const sites = { publicUrl: 'https://sign.example.test', internalUrl: 'https://inside.example.test' };
   const own = 'https://sign.example.test/envelopes/1', sign = 'https://sign.example.test/sign/x', dl = 'https://sign.example.test/api/download/y';

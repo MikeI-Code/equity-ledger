@@ -4,6 +4,7 @@
 # mail relay to Amazon SES on 127.0.0.1:3011) and points SignuDoc at them. See SIGNING.md, "Signing from outside".
 #   PUBLIC_SIGN_URL=https://sign.example.com   (required: the public address the Cloudflare Tunnel will serve)
 #   EDGE_EMAIL_FROM=sign@example.com           (default: the address already used, else EMAIL_FROM of the app)
+#   EDGE_SEAL_HELP_URL=https://example.com/seal (optional: see SIGNING.md; default: the address already used)
 # The service runs its own root-owned copy of those files in /opt/signudoc-edge (its user cannot read the app's folder),
 # so run this again after deploying new app code. The SES settings are copied from /etc/equity-ledger.env without being printed. Safe to run again. It does not touch
 # Cloudflare: add the tunnel's public hostname (to http://127.0.0.1:3010) BEFORE running this, or new signing links lead
@@ -60,6 +61,8 @@ INTERNAL=$(get "$SENV" BETTER_AUTH_URL); [ -n "$INTERNAL" ] || INTERNAL=$(get "$
 SAFE='^[^[:space:]"'\''\\$`]+$'
 FROM=${EDGE_EMAIL_FROM:-$(get "$ENV" EDGE_EMAIL_FROM)}; [ -n "$FROM" ] || FROM=$(get "$AENV" EMAIL_FROM)
 [[ $FROM =~ ^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "set EDGE_EMAIL_FROM (or EMAIL_FROM in $AENV) to a bare sender address that SES may send from."
+HELP=${EDGE_SEAL_HELP_URL:-$(get "$ENV" EDGE_SEAL_HELP_URL)}
+[ -z "$HELP" ] || [[ $HELP =~ ^https:// && $HELP =~ $SAFE ]] || die "EDGE_SEAL_HELP_URL must be an https address."
 declare -A SES
 for k in SES_REGION SES_ACCESS_KEY_ID SES_SECRET_ACCESS_KEY; do
   SES[$k]=$(get "$AENV" $k); [[ ${SES[$k]} =~ $SAFE ]] || die "$k is missing from $AENV (or holds spaces or quotes)."
@@ -83,6 +86,7 @@ EDGE_SIGN_PORT=3010
 EDGE_RELAY_PORT=3011
 RESEND_API_KEY=$KEY
 EDGE_EMAIL_FROM=$FROM
+EDGE_SEAL_HELP_URL=$HELP
 SES_REGION=${SES[SES_REGION]}
 SES_ACCESS_KEY_ID=${SES[SES_ACCESS_KEY_ID]}
 SES_SECRET_ACCESS_KEY=${SES[SES_SECRET_ACCESS_KEY]}
