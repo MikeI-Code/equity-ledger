@@ -362,3 +362,7 @@ Any PDF under **Documents > Uploaded documents** has **Send for signature**: add
 one signs, dates or initials, then send. The boxes are placed in Equity Ledger and go to SignuDoc with the file (20 MB at
 most). **Email each signer a link** (with a one-time code, see "The emailed code") needs an email provider set up in SignuDoc, and signers need to be able to open
 SignuDoc's address. Signing on screen needs neither provider nor email.
+
+To save several at once, tick them and choose **Download selected**. The zip holds the signed PDF of each document everyone
+has signed and the original of any other; **Include signing certificates** adds the certificates. If any file cannot be
+fetched, nothing is saved.

@@ -35,9 +35,9 @@ export async function sha256Hex(content) {
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 // A title that is safe as a file name on every system: no path characters, no control characters, no "..", no
-// colon (the zip writer refuses those), at most 80 characters, never empty.
-export function safeTitle(title, fallback = 'Document') {
-  const t = String(title ?? '').normalize('NFC').replace(/[\u0000-\u001f\u007f\\/:*?"<>|]+/g, ' ').replace(/\.{2,}/g, '.').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 80).trim();
+// colon (the zip writer refuses those), at most `max` characters, never empty.
+export function safeTitle(title, fallback = 'Document', max = 80) {
+  const t = String(title ?? '').normalize('NFC').replace(/[\u0000-\u001f\u007f\\/:*?"<>|]+/g, ' ').replace(/\.{2,}/g, '.').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '').slice(0, max).trim();
   return t || fallback;
 }
 // 'NN - Title.ext', numbered from 1 and padded to two digits (three when the package has 100 or more files).

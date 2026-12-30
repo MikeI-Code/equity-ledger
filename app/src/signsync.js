@@ -80,6 +80,17 @@ export async function ensureSync() {
 export function stopSync() { loop.stop(); if (S.companyId) reset(null); }
 // Read the list now (after sending, voiding...), outside the loop.
 export const requestRefresh = () => refresh().catch(() => {});
+// Reads the statuses again and throws when they cannot be known, for work that must not take a signed document for an
+// unsigned one. A failed /config is cached without an origin, so it is asked again here.
+export async function confirmStatuses() {
+  try {
+    if (!S.config || !('signudocOrigin' in S.config)) S.config = await get('/config');
+    if (!S.config.configured) return;
+    await refresh();
+    if (S.loaded) return;
+  } catch (e) { console.warn('[signing] statuses:', e.message); }
+  throw new Error('Nothing was downloaded, because the signature statuses could not be checked. Try again in a moment.');
+}
 export const syncPause = () => loop.stop();
 
 // The tab was hidden: stop (the request in flight is aborted). Visible again: refresh and resume.

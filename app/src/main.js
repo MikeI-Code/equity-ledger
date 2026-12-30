@@ -10,7 +10,7 @@ import { electionDoc, electionDiffers, electionSteps } from './election83b.js';
 import { envelopeRequest, applySignuDoc, idempotencyKey } from './esign.js';
 import { sendForSignature, sendUploadedPdf, refreshSignatures, signPill, envPill, signMenuItems, statusDrawerHtml, openEmbeddedDrawer, remind, voidEnvelope, downloadSigned, whenText, fetchSignedBytes } from './signing.js';
 import { docRef, fromLocalSignature, toSignuDoc, latestFor, forDocRef, sortNewest, parseDocRef, signerLabel, canSendUpload } from './signhelp.js';
-import { envelopes as serverEnvelopes, syncInfo, onSignChange, ensureSync, stopSync, requestRefresh, patchEnvelope, signConfig, cachedConfig } from './signsync.js';
+import { envelopes as serverEnvelopes, syncInfo, onSignChange, ensureSync, stopSync, requestRefresh, patchEnvelope, signConfig, cachedConfig, confirmStatuses } from './signsync.js';
 import { REPORTS } from './reports.js';
 import { toOCF } from './ocf.js';
 import { exportOcf } from './ocfExportUi.js';
@@ -20,6 +20,8 @@ import { openFillFromDocument } from './fillFromDoc.js';
 import { openFormationImport, openFormationReview } from './formationImportUi.js';
 import { holdersOfDoc } from './formationImport.js';
 import { createDocStore } from './docStore.js';
+import { downloadPlan, buildUploadsZip, downloadBar, downloadLabel } from './uploadDownload.js';
+import { safeTitle } from './packages.js';
 import { defuseFormula } from './csv.js';
 import { saveRows } from './sheetExport.js';
 import { capExportButtons } from './capTableExport.js';
@@ -2442,7 +2444,9 @@ function download(name, text, type) {
 // ---------------- Document import ----------------
 // Upload a PDF or image, read it in the browser, review the fields and the proposed changes, apply on confirmation, and
 // file the original (encrypted per company on the server, or in IndexedDB in a browser-only account).
-const uploads = { key: null, list: null, error: '', signed: null, signedError: '' };
+// picked and certificates: what is ticked for the zip. Kept here because a signing update redraws the page.
+const uploads = { key: null, list: null, error: '', signed: null, signedError: '', picked: new Set(), certificates: false };
+const pickedUploads = () => (uploads.list || []).filter(d => uploads.picked.has(d.id));
 // Signed envelopes imported from other SignuDoc instances (SIGNED-IMPORT.md).
 function signedCtx() {
   const cur = serverMode() ? currentCompany() : null;
@@ -2505,11 +2509,33 @@ function uploadsSection() {
   const body = uploads.error ? `<p class="error" role="alert">${esc(uploads.error)}</p>`
     : list === null ? '<p class="muted">Loading…</p>'
     : !list.length ? '<p class="muted">Nothing uploaded yet. Choose Import a document to read an EIN letter, a certificate of incorporation, a consent, a purchase agreement, an 83(b) election or a SAFE.</p>'
-    : `<table><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr${selAttrs(d.id)}><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td>${uploadSigCell(d)}</td><td>${d.mime === 'application/pdf' && storeCanWrite() && !sigLoading() && canSendUpload(sigFor('upload', d.id)) && !d.signedElsewhere ? `<button class="btn small primary" data-docimp="sign" data-id="${esc(d.id)}">Send for signature</button> ` : ''}<button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button>${sigMenu('upload', d.id) ? ' ' + rowMenu(d.filename, sigMenu('upload', d.id)) : ''}</td></tr>`).join('')}</tbody></table>`;
+    : `${downloadBar({ chosen: pickedUploads().length, certificates: uploads.certificates, loading: sigLoading() })}<table><thead><tr><th class="exp"><input type="checkbox" data-upall aria-label="Select all uploaded documents"${pickedUploads().length === list.length ? ' checked' : ''}></th><th>File</th><th>Type</th><th>Uploaded</th><th>What was applied</th><th>Signature</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => `<tr${selAttrs(d.id)}><td class="exp"><input type="checkbox" data-uppick="${esc(d.id)}" aria-label="Select ${esc(d.filename)}"${uploads.picked.has(d.id) ? ' checked' : ''}></td><td>${esc(d.filename)}</td><td>${esc(d.typeLabel || d.type)}</td><td>${new Date(d.uploadedAt).toISOString().slice(0, 10)}<span class="muted"> by ${esc(d.uploadedBy || '')}</span></td><td>${d.applied?.length ? esc(d.applied.map(a => a.label).join('; ')) : '<span class="muted">Filed only</span>'}</td><td>${uploadSigCell(d)}</td><td>${d.mime === 'application/pdf' && storeCanWrite() && !sigLoading() && canSendUpload(sigFor('upload', d.id)) && !d.signedElsewhere ? `<button class="btn small primary" data-docimp="sign" data-id="${esc(d.id)}">Send for signature</button> ` : ''}<button class="btn small" data-docimp="open" data-id="${esc(d.id)}">Details</button> <button class="btn small" data-docimp="download" data-id="${esc(d.id)}">Download</button>${sigMenu('upload', d.id) ? ' ' + rowMenu(d.filename, sigMenu('upload', d.id)) : ''}</td></tr>`).join('')}</tbody></table>`;
   return `<section class="card scroll"><div class="row between"><h2>Uploaded documents</h2>${storeCanWrite() ? '<span><button class="btn small" data-docimp="formation">Import a formation record</button> <button class="btn small primary" data-docimp="import">Import a document</button></span>' : ''}</div>
     <p class="muted">The original is kept with the company, encrypted. Fields are read from it and nothing changes until you review and confirm.</p>${body}</section>
   ${signedImportsSection({ canWrite: storeCanWrite() }, uploads.signed, uploads.signedError)}`;
 }
+async function downloadPickedUploads(button) {
+  button.disabled = true;
+  try {
+    if (serverMode()) await confirmStatuses();
+    const plan = downloadPlan(pickedUploads(), (id) => forDocRef(sigEnvs(), docRef('upload', id)), { certificates: uploads.certificates });
+    const store = docCtx().store, name = `${safeTitle(data.company.name)} - documents ${today()}.zip`;
+    const zip = await buildUploadsZip(plan, { original: async (id) => new Uint8Array(await (await store.file(id)).blob.arrayBuffer()), signed: fetchSignedBytes }, today());
+    downloadBytes(name, zip, 'application/zip');
+  } catch (e) { toast(e?.message || 'Download failed.', 'error'); }
+  finally { button.disabled = !pickedUploads().length; }
+}
+// Ticking a row changes only the button and the boxes: a redraw would move the keyboard focus.
+app.addEventListener('change', (ev) => {
+  const box = ev.target;
+  if (box.matches('[data-upcert]')) { uploads.certificates = box.checked; return; }
+  if (box.matches('[data-uppick]')) { if (box.checked) uploads.picked.add(box.dataset.uppick); else uploads.picked.delete(box.dataset.uppick); }
+  else if (box.matches('[data-upall]')) { uploads.picked = new Set(box.checked ? (uploads.list || []).map(d => d.id) : []); app.querySelectorAll('[data-uppick]').forEach(x => { x.checked = box.checked; }); }
+  else return;
+  const chosen = pickedUploads().length, all = app.querySelector('[data-upall]'), button = app.querySelector('[data-docimp="zip"]');
+  if (all) all.checked = chosen === (uploads.list || []).length;
+  if (button) { button.disabled = !chosen || sigLoading(); button.textContent = downloadLabel(chosen); }
+});
 app.addEventListener('click', async (ev) => {
   const sg = ev.target.closest('[data-sgi-act]');
   if (sg && user && data && !sg.closest('.overlay, [role="dialog"]')) { await handleSignedAct(signedCtx(), sg, uploads.signed); return; }
@@ -2517,6 +2543,7 @@ app.addEventListener('click', async (ev) => {
   const what = b.dataset.docimp;
   if (what === 'import') { startDocImport(null); return; }
   if (what === 'formation') { startFormationImport(); return; }
+  if (what === 'zip') { await downloadPickedUploads(b); return; }
   const doc = (uploads.list || []).find(x => x.id === b.dataset.id);
   if (what === 'sign' && doc) {
     if (!canSendUpload(sigFor('upload', doc.id))) { toast('This document is already signed or out for signature.', 'info'); render(); return; }
@@ -2601,5 +2628,5 @@ setHotkeys({
   chords: { g: Object.fromEntries(Object.entries(GO_KEYS).map(([p, k]) => [k, () => { if (user && data) go(p); }])) },
 });
 
-installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { forgetTyped(); resetDealRooms(); resetValuationUi(); resetPackagesUi(); portalLoaded = null; ui.expanded.clear(); uploads.key = null; } });
+installCompanyHandlers(app, { render: () => render(), go, user: () => user, reviewImport: reviewPendingImport, onSwitch: () => { forgetTyped(); resetDealRooms(); resetValuationUi(); resetPackagesUi(); portalLoaded = null; ui.expanded.clear(); uploads.key = null; uploads.picked.clear(); } });
 initStore().then((mode) => { if (mode === 'server') installSyncBar(render); }).finally(render);
